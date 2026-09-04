@@ -36,7 +36,8 @@
   const state = {
     queue: [],
     playback: { speed: 1, keySemitones: 0 },
-    settings: { restrictQueueControlsToAdmin: false },
+    settings: { restrictQueueControlsToAdmin: false, autoAdvance: true },
+    nowPlaying: null,
     lastSongs: [],
     connected: false,
     isAdmin: false,
@@ -281,6 +282,34 @@
     });
   }
 
+  // ---- Now playing ----
+
+  function renderNowPlaying() {
+    const titleEl = document.getElementById('now-playing-title');
+    const artistEl = document.getElementById('now-playing-artist');
+    const skipButton = document.getElementById('skip-button');
+    const song = state.nowPlaying;
+    if (song) {
+      titleEl.textContent = song.title;
+      titleEl.removeAttribute('data-i18n'); // no longer the static placeholder
+      artistEl.textContent = song.artist || '';
+    } else {
+      titleEl.textContent = t('nowPlaying.nothing');
+      artistEl.textContent = '';
+    }
+    skipButton.disabled = !song;
+  }
+
+  function initNowPlaying() {
+    document.getElementById('skip-button').addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/playback/next');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
   // ---- Playback controls ----
 
   function renderPlayback() {
@@ -351,9 +380,12 @@
         state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
       } else if (msg.type === 'settings') {
-        state.settings = { restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin };
+        state.settings = { restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin, autoAdvance: msg.autoAdvance };
         renderQueue(); // queue-controls visibility depends on this
         updateAdminSettingsPanel();
+      } else if (msg.type === 'nowPlaying') {
+        state.nowPlaying = msg.nowPlaying;
+        renderNowPlaying();
       }
     });
 
@@ -384,26 +416,34 @@
     updateAdminSettingsPanel();
   }
 
+  const SETTINGS_CHECKBOXES = {
+    'restrict-queue-controls-checkbox': 'restrictQueueControlsToAdmin',
+    'auto-advance-checkbox': 'autoAdvance',
+  };
+
   function updateAdminSettingsPanel() {
-    const checkbox = document.getElementById('restrict-queue-controls-checkbox');
-    checkbox.checked = state.settings.restrictQueueControlsToAdmin;
+    for (const [elementId, settingKey] of Object.entries(SETTINGS_CHECKBOXES)) {
+      document.getElementById(elementId).checked = state.settings[settingKey];
+    }
   }
 
   function initAdminSettings() {
-    const checkbox = document.getElementById('restrict-queue-controls-checkbox');
-    checkbox.addEventListener('change', async () => {
-      const desired = checkbox.checked;
-      try {
-        await api('POST', '/api/settings', { restrictQueueControlsToAdmin: desired });
-        // No local state update here — the server broadcasts the change
-        // back over WebSocket (to this client too), which is what actually
-        // updates state.settings and re-renders. Keeps a single source of
-        // truth instead of updating optimistically and then reconciling.
-      } catch (err) {
-        checkbox.checked = !desired; // revert the optimistic native checkbox toggle
-        showToast(err.message);
-      }
-    });
+    for (const [elementId, settingKey] of Object.entries(SETTINGS_CHECKBOXES)) {
+      const checkbox = document.getElementById(elementId);
+      checkbox.addEventListener('change', async () => {
+        const desired = checkbox.checked;
+        try {
+          await api('POST', '/api/settings', { [settingKey]: desired });
+          // No local state update here — the server broadcasts the change
+          // back over WebSocket (to this client too), which is what actually
+          // updates state.settings and re-renders. Keeps a single source of
+          // truth instead of updating optimistically and then reconciling.
+        } catch (err) {
+          checkbox.checked = !desired; // revert the optimistic native checkbox toggle
+          showToast(err.message);
+        }
+      });
+    }
   }
 
   // Tokens don't survive a server restart (see src/auth.js) — a token in
@@ -558,6 +598,7 @@
     document.addEventListener('i18n:applied', () => {
       renderSearchResults(state.lastSongs);
       renderQueue();
+      renderNowPlaying();
       updateConnectionDot();
       updateAdminUI();
     });
@@ -573,10 +614,12 @@
     initSearch();
     initQueue();
     initPlayback();
+    initNowPlaying();
     initAdmin();
     initAdminSettings();
     initQrModal();
     renderSearchResults([]);
+    renderNowPlaying();
     updateConnectionDot();
     updateAdminUI();
     checkAdminSession();

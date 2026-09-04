@@ -69,6 +69,15 @@
     </section>
 
     <section id="tab-queue" class="tab-panel">
+      <div class="now-playing">
+        <div class="now-playing-info">
+          <span class="now-playing-label" data-i18n="nowPlaying.label">Now Playing</span>
+          <div id="now-playing-title" class="now-playing-title" data-i18n="nowPlaying.nothing">Nothing playing</div>
+          <div id="now-playing-artist" class="song-artist"></div>
+        </div>
+        <button type="button" id="skip-button" class="modal-button primary admin-only" data-i18n="nowPlaying.skip" disabled>Skip</button>
+      </div>
+
       <div class="playback-controls">
         <div class="control-row">
           <label for="speed-slider"><span data-i18n="playback.speed">Speed</span> <span id="speed-value">1.00x</span></label>
@@ -85,6 +94,10 @@
         <label class="switch-row">
           <span data-i18n="settings.restrictQueueControls">Restrict queue controls to admins only</span>
           <input type="checkbox" id="restrict-queue-controls-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.autoAdvance">Auto-advance to the next song</span>
+          <input type="checkbox" id="auto-advance-checkbox" />
         </label>
       </div>
 
