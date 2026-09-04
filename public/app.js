@@ -1,0 +1,320 @@
+(function () {
+  'use strict';
+
+  // ---- Pure helpers (exported at the bottom for node:test; no DOM here) ----
+
+  function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    })[ch]);
+  }
+
+  function formatSpeed(speed) {
+    return `${speed.toFixed(2)}x`;
+  }
+
+  function formatKey(semitones) {
+    if (semitones === 0) return '0';
+    return semitones > 0 ? `+${semitones}` : `${semitones}`;
+  }
+
+  function songLabel(song) {
+    return song.artist ? `${song.artist} — ${song.title}` : song.title;
+  }
+
+  // ---- Browser-only code below; skipped entirely under node:test ----
+
+  if (typeof document === 'undefined') {
+    module.exports = { escapeHtml, formatSpeed, formatKey, songLabel };
+    return;
+  }
+
+  const state = { queue: [], playback: { speed: 1, keySemitones: 0 }, lastSongs: [], connected: false };
+  const t = (key) => window.i18n.t(key);
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!res.ok) throw new Error(data?.error || `${method} ${path} failed (${res.status})`);
+    return data;
+  }
+
+  function showToast(message) {
+    const toast = document.getElementById('toast');
+    toast.textContent = message;
+    toast.hidden = false;
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => {
+      toast.hidden = true;
+    }, 3000);
+  }
+
+  // ---- Tabs ----
+
+  function initTabs() {
+    const buttons = document.querySelectorAll('.tab-button');
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        buttons.forEach((b) => {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-selected', String(b === btn));
+        });
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.classList.toggle('active', panel.id === `tab-${btn.dataset.tab}`);
+        });
+      });
+    });
+  }
+
+  // ---- Search ----
+
+  // The empty-state message depends on whether a query has been typed, not
+  // just on the result count, so it's derived fresh each render (and
+  // re-derived on a language switch, via the i18n:applied listener below)
+  // rather than being a static data-i18n string.
+  function renderSearchResults(songs) {
+    state.lastSongs = songs;
+    const list = document.getElementById('search-results');
+    const empty = document.getElementById('search-empty');
+    list.innerHTML = songs
+      .map(
+        (song) => `
+      <li class="song-item" data-id="${escapeHtml(song.id)}">
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(song.title)}</div>
+          <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+        </div>
+        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">+</button>
+      </li>`,
+      )
+      .join('');
+
+    const hasQuery = document.getElementById('search-input').value.trim().length > 0;
+    empty.hidden = songs.length > 0;
+    empty.textContent = songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+  }
+
+  function initSearch() {
+    const input = document.getElementById('search-input');
+    let debounceTimer = null;
+
+    async function runSearch() {
+      const q = input.value.trim();
+      if (!q) {
+        renderSearchResults([]);
+        return;
+      }
+      try {
+        const songs = await api('GET', `/api/songs?q=${encodeURIComponent(q)}`);
+        renderSearchResults(songs);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    input.addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(runSearch, 250);
+    });
+
+    document.getElementById('search-results').addEventListener('click', async (e) => {
+      const songId = e.target?.dataset?.add;
+      if (!songId) return;
+      try {
+        await api('POST', '/api/queue', { songId });
+        showToast(t('toast.addedToQueue'));
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  // ---- Queue ----
+
+  let sortable = null;
+
+  function renderQueue() {
+    const list = document.getElementById('queue-list');
+    const empty = document.getElementById('queue-empty');
+    const countBadge = document.getElementById('queue-count');
+
+    list.innerHTML = state.queue
+      .map(
+        (item) => `
+      <li class="song-item" data-id="${escapeHtml(item.id)}">
+        <span class="drag-handle" aria-hidden="true">☰</span>
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(item.title)}</div>
+          <div class="song-artist">${escapeHtml(item.artist || '')}</div>
+        </div>
+        <button type="button" class="song-action remove" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
+      </li>`,
+      )
+      .join('');
+
+    empty.hidden = state.queue.length > 0;
+    countBadge.hidden = state.queue.length === 0;
+    countBadge.textContent = String(state.queue.length);
+
+    if (!sortable && window.Sortable) {
+      sortable = window.Sortable.create(list, {
+        handle: '.drag-handle',
+        animation: 150,
+        onEnd: onQueueReordered,
+      });
+    }
+  }
+
+  async function onQueueReordered() {
+    const orderedIds = Array.from(document.querySelectorAll('#queue-list .song-item')).map((li) => li.dataset.id);
+    try {
+      await api('POST', '/api/queue/reorder', { orderedIds });
+    } catch {
+      showToast(t('toast.queueChangedRefreshing'));
+      await refreshQueue();
+    }
+  }
+
+  async function refreshQueue() {
+    try {
+      state.queue = await api('GET', '/api/queue');
+      renderQueue();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function initQueue() {
+    document.getElementById('queue-list').addEventListener('click', async (e) => {
+      const id = e.target?.dataset?.remove;
+      if (!id) return;
+      try {
+        await api('DELETE', `/api/queue/${encodeURIComponent(id)}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  // ---- Playback controls ----
+
+  function renderPlayback() {
+    const speedSlider = document.getElementById('speed-slider');
+    const keySlider = document.getElementById('key-slider');
+    if (document.activeElement !== speedSlider) speedSlider.value = String(state.playback.speed);
+    if (document.activeElement !== keySlider) keySlider.value = String(state.playback.keySemitones);
+    document.getElementById('speed-value').textContent = formatSpeed(state.playback.speed);
+    document.getElementById('key-value').textContent = formatKey(state.playback.keySemitones);
+  }
+
+  function initPlayback() {
+    const speedSlider = document.getElementById('speed-slider');
+    const keySlider = document.getElementById('key-slider');
+    const status = document.getElementById('playback-status');
+
+    speedSlider.addEventListener('input', () => {
+      document.getElementById('speed-value').textContent = formatSpeed(Number(speedSlider.value));
+    });
+    keySlider.addEventListener('input', () => {
+      document.getElementById('key-value').textContent = formatKey(Number(keySlider.value));
+    });
+
+    speedSlider.addEventListener('change', async () => {
+      try {
+        status.hidden = true;
+        await api('POST', '/api/playback/speed', { speed: Number(speedSlider.value) });
+      } catch (err) {
+        status.hidden = false;
+        status.textContent = err.message;
+      }
+    });
+    keySlider.addEventListener('change', async () => {
+      try {
+        status.hidden = true;
+        await api('POST', '/api/playback/key', { semitones: Number(keySlider.value) });
+      } catch (err) {
+        status.hidden = false;
+        status.textContent = err.message;
+      }
+    });
+  }
+
+  // ---- WebSocket ----
+
+  function updateConnectionDot() {
+    const dot = document.getElementById('connection-dot');
+    dot.classList.toggle('connected', state.connected);
+    dot.classList.toggle('disconnected', !state.connected);
+    dot.title = t(state.connected ? 'connection.connected' : 'connection.disconnected');
+  }
+
+  function connectWebSocket() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}`);
+
+    ws.addEventListener('open', () => {
+      state.connected = true;
+      updateConnectionDot();
+    });
+
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'queue') {
+        state.queue = msg.queue;
+        renderQueue();
+      } else if (msg.type === 'playback') {
+        state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
+        renderPlayback();
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      state.connected = false;
+      updateConnectionDot();
+      setTimeout(connectWebSocket, 2000);
+    });
+
+    ws.addEventListener('error', () => ws.close());
+  }
+
+  // ---- Language switcher ----
+
+  function initLanguage() {
+    const select = document.getElementById('lang-select');
+    select.value = window.i18n.getLocale();
+    select.addEventListener('change', () => window.i18n.setLocale(select.value));
+
+    // Re-render everything that embeds translated text in generated HTML
+    // (search/queue item aria-labels, the query-dependent empty-state
+    // message, the connection dot's title) — applyTranslations() only
+    // covers static [data-i18n] elements already in the DOM.
+    document.addEventListener('i18n:applied', () => {
+      renderSearchResults(state.lastSongs);
+      renderQueue();
+      updateConnectionDot();
+    });
+  }
+
+  // ---- Init ----
+
+  document.addEventListener('DOMContentLoaded', () => {
+    window.i18n.applyTranslations();
+    initLanguage();
+    initTabs();
+    initSearch();
+    initQueue();
+    initPlayback();
+    renderSearchResults([]);
+    updateConnectionDot();
+    connectWebSocket();
+  });
+})();

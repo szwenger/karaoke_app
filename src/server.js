@@ -1,16 +1,52 @@
 const http = require('node:http');
+const path = require('node:path');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
 const { scanMediaFolder, SongIndex } = require('./songIndex');
+const { PlaybackController } = require('./playback');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
 
-function createApp(queue, songIndex = new SongIndex()) {
+// Queue items only store an opaque songId (see src/queue.js — it doesn't
+// know about songs on purpose). Clients need title/artist to display
+// anything meaningful, so the server resolves it here before responding,
+// rather than making every client fetch each song individually.
+function enrichQueueSnapshot(snapshot, songIndex) {
+  return snapshot.map((item) => {
+    const song = songIndex.getById(item.songId);
+    return { ...item, title: song ? song.title : item.songId, artist: song ? song.artist : null };
+  });
+}
+
+function createApp(queue, songIndex = new SongIndex(), playback = new PlaybackController(null)) {
   const app = express();
   app.use(express.json());
+  app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  app.get('/api/playback', (req, res) => {
+    res.json(playback.getState());
+  });
+
+  app.post('/api/playback/speed', async (req, res) => {
+    try {
+      res.json(await playback.setSpeed(Number(req.body?.speed)));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      res.status(503).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/playback/key', async (req, res) => {
+    try {
+      res.json(await playback.setKey(Number(req.body?.semitones)));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      res.status(503).json({ error: err.message });
+    }
+  });
 
   app.get('/api/songs', (req, res) => {
     res.json(songIndex.search(req.query.q));
@@ -23,7 +59,7 @@ function createApp(queue, songIndex = new SongIndex()) {
   });
 
   app.get('/api/queue', (req, res) => {
-    res.json(queue.snapshot());
+    res.json(enrichQueueSnapshot(queue.snapshot(), songIndex));
   });
 
   app.post('/api/queue', (req, res) => {
@@ -52,20 +88,22 @@ function createApp(queue, songIndex = new SongIndex()) {
   return app;
 }
 
-function attachWebSocketServer(server, queue) {
+function attachWebSocketServer(server, queue, songIndex = new SongIndex(), playback = new PlaybackController(null)) {
   const wss = new WebSocketServer({ server });
 
-  const broadcastQueue = (snapshot) => {
-    const payload = JSON.stringify({ type: 'queue', queue: snapshot });
+  const broadcast = (payload) => {
+    const message = JSON.stringify(payload);
     for (const client of wss.clients) {
-      if (client.readyState === client.OPEN) client.send(payload);
+      if (client.readyState === client.OPEN) client.send(message);
     }
   };
 
-  queue.on('change', broadcastQueue);
+  queue.on('change', (snapshot) => broadcast({ type: 'queue', queue: enrichQueueSnapshot(snapshot, songIndex) }));
+  playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
 
   wss.on('connection', (ws) => {
-    ws.send(JSON.stringify({ type: 'queue', queue: queue.snapshot() }));
+    ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
+    ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
   });
 
   return wss;
@@ -110,16 +148,17 @@ async function buildSongIndex() {
 async function main() {
   const queue = new Queue();
   const songIndex = await buildSongIndex();
-  const app = createApp(queue, songIndex);
-  const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue);
   const mpv = connectMpv();
+  const playback = new PlaybackController(mpv);
+  const app = createApp(queue, songIndex, playback);
+  const server = http.createServer(app);
+  const wss = attachWebSocketServer(server, queue, songIndex, playback);
 
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
   });
 
-  return { app, server, wss, queue, songIndex, mpv };
+  return { app, server, wss, queue, songIndex, playback, mpv };
 }
 
 if (require.main === module) {

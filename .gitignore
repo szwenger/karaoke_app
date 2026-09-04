@@ -21,7 +21,9 @@ build/
 tmp/
 .cache/
 
-# Bundled/vendored platform binaries (mpv, etc.) — fetched per-machine, not committed
+# Vendored/bundled binaries and scripts — fetched or copied per-machine
+# (mpv binaries, and public/vendor/ third-party JS copied from node_modules
+# by scripts/copy-vendor.js via postinstall), not committed
 vendor/
 bin/mpv*
 
