@@ -6,6 +6,8 @@ const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
 const { scanMediaFolder, SongIndex } = require('./songIndex');
 const { PlaybackController } = require('./playback');
+const { AdminAuth } = require('./auth');
+const { buildHostInfo } = require('./hostInfo');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -21,16 +23,42 @@ function enrichQueueSnapshot(snapshot, songIndex) {
   });
 }
 
-function createApp(queue, songIndex = new SongIndex(), playback = new PlaybackController(null)) {
+function createApp(
+  queue,
+  songIndex = new SongIndex(),
+  playback = new PlaybackController(null),
+  adminAuth = new AdminAuth(),
+  hostInfo = { pin: adminAuth.getPin(), url: null, qrDataUrl: null },
+) {
   const app = express();
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
+
+  // Public: this is exactly what's meant to be shown on the TV/host screen
+  // (public/host.html fetches it), so there's nothing to gate — the PIN is
+  // already visible to the whole room by design.
+  app.get('/api/admin/display-info', (req, res) => {
+    res.json(hostInfo);
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const token = adminAuth.login(String(req.body?.pin ?? ''));
+    if (!token) return res.status(401).json({ error: 'incorrect PIN' });
+    res.json({ token });
+  });
+
+  // Lets a phone that already has a token (from localStorage, a previous
+  // server run) find out whether it's still valid — tokens don't survive a
+  // server restart, so a stale one must be detected and cleared client-side.
+  app.get('/api/admin/session', adminAuth.middleware(), (req, res) => {
+    res.json({ ok: true });
+  });
 
   app.get('/api/playback', (req, res) => {
     res.json(playback.getState());
   });
 
-  app.post('/api/playback/speed', async (req, res) => {
+  app.post('/api/playback/speed', adminAuth.middleware(), async (req, res) => {
     try {
       res.json(await playback.setSpeed(Number(req.body?.speed)));
     } catch (err) {
@@ -39,7 +67,7 @@ function createApp(queue, songIndex = new SongIndex(), playback = new PlaybackCo
     }
   });
 
-  app.post('/api/playback/key', async (req, res) => {
+  app.post('/api/playback/key', adminAuth.middleware(), async (req, res) => {
     try {
       res.json(await playback.setKey(Number(req.body?.semitones)));
     } catch (err) {
@@ -68,13 +96,13 @@ function createApp(queue, songIndex = new SongIndex(), playback = new PlaybackCo
     res.status(201).json(queue.add(songId, addedBy));
   });
 
-  app.delete('/api/queue/:id', (req, res) => {
+  app.delete('/api/queue/:id', adminAuth.middleware(), (req, res) => {
     const removed = queue.remove(req.params.id);
     if (!removed) return res.status(404).json({ error: 'not found' });
     res.status(204).end();
   });
 
-  app.post('/api/queue/reorder', (req, res) => {
+  app.post('/api/queue/reorder', adminAuth.middleware(), (req, res) => {
     const { orderedIds } = req.body || {};
     if (!Array.isArray(orderedIds)) return res.status(400).json({ error: 'orderedIds must be an array' });
     try {
@@ -150,15 +178,19 @@ async function main() {
   const songIndex = await buildSongIndex();
   const mpv = connectMpv();
   const playback = new PlaybackController(mpv);
-  const app = createApp(queue, songIndex, playback);
+  const adminAuth = new AdminAuth();
+  const hostInfo = await buildHostInfo(platform, PORT, adminAuth);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback);
 
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
+    console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);
+    if (!hostInfo.url) console.warn('Could not determine a LAN IP — host display QR code will be unavailable.');
   });
 
-  return { app, server, wss, queue, songIndex, playback, mpv };
+  return { app, server, wss, queue, songIndex, playback, adminAuth, hostInfo, mpv };
 }
 
 if (require.main === module) {

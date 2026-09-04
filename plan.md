@@ -234,8 +234,57 @@ business logic.
     entry for details (key-set-parity test, `i18n:applied` re-render hook, what's
     deliberately left untranslated).
 
-### Phase 4 — Admin/PIN Flow + QR Generation
+### Phase 4 — Admin/PIN Flow + QR Generation — DONE (2026-09-04)
 - PIN generation and display, token issuance, QR code generation on boot.
+- **Result:** `src/auth.js` (`AdminAuth`: 4-digit PIN, in-memory bearer tokens, an Express
+  middleware), `src/hostInfo.js` (resolves a LAN URL + QR data URL once at boot), and
+  `public/host.html` (a separate page — open on the host machine, put on the TV — showing
+  the QR code and PIN large). Gated `DELETE /api/queue/:id`, `POST /api/queue/reorder`,
+  `POST /api/playback/speed`, `POST /api/playback/key` behind the new
+  `POST /api/admin/login {pin}` → `Authorization: Bearer <token>` flow; `GET
+  /api/admin/session` lets a returning phone check a `localStorage`-cached token is still
+  valid (tokens don't survive a server restart). `GET /api/admin/display-info` is
+  deliberately public — it's exactly what's shown on the TV already. Main app
+  (`public/index.html`/`app.js`) gained an Admin button + PIN modal in the header;
+  admin-only controls (drag handle, remove button, speed/key sliders) are hidden for
+  guests via a `body.is-admin` CSS class plus Sortable's own `disabled` option as a second
+  layer.
+  - **No rate limiting on PIN attempts, deliberately.** 4 digits (10,000 combinations)
+    is trivially brute-forceable by a script with no limiter — acceptable here because
+    only people already on the host's LAN/hotspot (i.e. already invited) can even reach
+    the login endpoint, and this is a courtesy gate per the plan's "no real security
+    requirement" framing, not a defense against a determined attacker. Revisit if that
+    threat model ever changes (e.g. if this stops being LAN-only).
+  - **DELETE was folded into admin, by inference.** The plan's Core Components section
+    says "regular phones append; admin phones and the host can reorder" — remove/delete
+    isn't mentioned either way. Treated it as admin-only anyway (same "modify someone
+    else's queue entry" class of action as reorder), since letting any phone delete
+    anyone's queued song seemed like an obvious griefing vector at a party. Worth
+    reconsidering if that reading turns out wrong.
+  - **Two real network-detection bugs, found by actually booting the server on this dev
+    machine and reading the logged PIN/URL, not by code review or unit tests alone:**
+    1. The network-interface fallback (used when the platform adapter doesn't already
+       know the hotspot IP) picked a 169.254.x.x link-local/APIPA address from a
+       Tailscale adapter — unreachable from any other device. Fixed by excluding
+       169.254.0.0/16 outright.
+    2. Even after that fix, it then picked a WSL/Hyper-V `vEthernet` adapter
+       (172.30.80.1) over the real Wi-Fi adapter (192.168.0.5), purely because of
+       `os.networkInterfaces()`'s object-key iteration order — nothing about the address
+       itself was wrong. Fixed by deprioritizing interface names matching a
+       virtual-adapter pattern (vEthernet, Hyper-V, WSL, Tailscale, VPN, Docker, etc.)
+       rather than trusting scan order at all. Both fixes and regression tests are in
+       `src/hostInfo.js` / `test/hostInfo.test.js`. This class of bug — multiple
+       real+virtual adapters on one machine — is very easy to miss with mocked unit tests
+       alone; it only showed up once the actual boot log was read on real hardware. Any
+       future adapter/network code on this project should get the same real-boot check,
+       not just unit tests with hand-picked fixtures.
+  - **Manual verification:** Playwright again (see Phase 3), covering: host.html shows
+    the correct PIN and a QR image; guest view has sliders disabled and no drag
+    handle/remove button on a real queue item; wrong PIN shows an inline error without
+    closing the modal; correct PIN unlocks, persists across a reload (session-check
+    flow), and actually enables a real remove action end to end; logging out reverts to
+    the guest view. Zero unexpected console errors (the one seen was the intentionally
+    triggered wrong-PIN 401, same pattern as the mpv-503 case in Phase 3).
 
 ### Phase 5 — Windows Integration Testing
 - Real files, real TV via HDMI, multiple real phones joining the Windows-hosted

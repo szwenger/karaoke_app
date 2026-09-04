@@ -7,10 +7,11 @@ const { createApp, attachWebSocketServer } = require('../src/server');
 const { Queue } = require('../src/queue');
 const { SongIndex } = require('../src/songIndex');
 const { PlaybackController } = require('../src/playback');
+const { AdminAuth } = require('../src/auth');
 
-async function startServer({ songIndex, playback } = {}) {
+async function startServer({ songIndex, playback, adminAuth, hostInfo } = {}) {
   const queue = new Queue();
-  const app = createApp(queue, songIndex, playback);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo);
   const server = http.createServer(app);
   attachWebSocketServer(server, queue, songIndex, playback);
   server.listen(0);
@@ -28,7 +29,7 @@ function closeServer(server) {
 // in a pooled dispatcher by default, which leaves sockets open past the end
 // of each test and hangs `node --test`'s process exit. A plain http.request
 // with Connection: close avoids that entirely.
-function request(baseUrl, method, path, body) {
+function request(baseUrl, method, path, body, { token } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
     const req = http.request(
@@ -37,6 +38,7 @@ function request(baseUrl, method, path, body) {
         method,
         headers: {
           ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
           connection: 'close',
         },
       },
@@ -127,10 +129,12 @@ test('POST /api/queue without songId returns 400', async () => {
 });
 
 test('reorder conflict returns 409', async () => {
-  const { server, baseUrl } = await startServer();
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ adminAuth });
   try {
     await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
-    const res = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: ['not-a-real-id'] });
+    const res = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: ['not-a-real-id'] }, { token });
     assert.equal(res.status, 409);
   } finally {
     closeServer(server);
@@ -188,25 +192,27 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
     sendCommand: async (command) => calls.push(['sendCommand', command]),
   };
   const playback = new PlaybackController(fakeMpv);
-  const { server, baseUrl, wsUrl } = await startServer({ playback });
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl, wsUrl } = await startServer({ playback, adminAuth });
   try {
     const ws = new WebSocket(wsUrl);
     const inbox = collectMessages(ws);
     await once(ws, 'open');
     await inbox.waitFor(2);
 
-    const speedRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.5 });
+    const speedRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.5 }, { token });
     assert.equal(speedRes.status, 200);
     assert.deepEqual(speedRes.json(), { speed: 1.5, keySemitones: 0 });
 
-    const keyRes = await request(baseUrl, 'POST', '/api/playback/key', { semitones: -3 });
+    const keyRes = await request(baseUrl, 'POST', '/api/playback/key', { semitones: -3 }, { token });
     assert.equal(keyRes.status, 200);
     assert.deepEqual(keyRes.json(), { speed: 1.5, keySemitones: -3 });
 
     const getRes = await request(baseUrl, 'GET', '/api/playback');
     assert.deepEqual(getRes.json(), { speed: 1.5, keySemitones: -3 });
 
-    const badRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 99 });
+    const badRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 99 }, { token });
     assert.equal(badRes.status, 400);
 
     // Both changes should have broadcast over the already-open WS connection.
@@ -221,12 +227,76 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
   }
 });
 
-test('playback endpoints return 503 when mpv is not connected', async () => {
+test('playback endpoints return 503 when mpv is not connected (with a valid admin token)', async () => {
   const playback = new PlaybackController(null);
-  const { server, baseUrl } = await startServer({ playback });
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ playback, adminAuth });
   try {
-    const res = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 });
+    const res = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 }, { token });
     assert.equal(res.status, 503);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('admin-gated endpoints reject without a valid token', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const noToken = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: [] });
+    assert.equal(noToken.status, 401);
+
+    const badToken = await request(baseUrl, 'DELETE', '/api/queue/some-id', undefined, { token: 'not-a-real-token' });
+    assert.equal(badToken.status, 401);
+
+    const speedNoToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 });
+    assert.equal(speedNoToken.status, 401);
+
+    // Unauthenticated actions that were never gated stay open.
+    const searchRes = await request(baseUrl, 'GET', '/api/songs');
+    assert.equal(searchRes.status, 200);
+    const addRes = await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
+    assert.equal(addRes.status, 201);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('admin login flow: correct PIN issues a working token, wrong PIN is rejected, session check reflects both', async () => {
+  const adminAuth = new AdminAuth('4242');
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const wrongLogin = await request(baseUrl, 'POST', '/api/admin/login', { pin: '0000' });
+    assert.equal(wrongLogin.status, 401);
+
+    const rightLogin = await request(baseUrl, 'POST', '/api/admin/login', { pin: '4242' });
+    assert.equal(rightLogin.status, 200);
+    const { token } = rightLogin.json();
+    assert.equal(typeof token, 'string');
+
+    const sessionWithToken = await request(baseUrl, 'GET', '/api/admin/session', undefined, { token });
+    assert.equal(sessionWithToken.status, 200);
+
+    const sessionWithoutToken = await request(baseUrl, 'GET', '/api/admin/session');
+    assert.equal(sessionWithoutToken.status, 401);
+
+    // Now actually use the token on a gated route, end to end.
+    const reorderRes = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: [] }, { token });
+    assert.equal(reorderRes.status, 200);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/admin/display-info is public and returns the PIN', async () => {
+  const adminAuth = new AdminAuth('4242');
+  const hostInfo = { pin: adminAuth.getPin(), url: 'http://192.168.137.1:3000', qrDataUrl: 'data:image/png;base64,xyz' };
+  const { server, baseUrl } = await startServer({ adminAuth, hostInfo });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/admin/display-info');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), hostInfo);
   } finally {
     closeServer(server);
   }

@@ -33,18 +33,63 @@
     return;
   }
 
-  const state = { queue: [], playback: { speed: 1, keySemitones: 0 }, lastSongs: [], connected: false };
+  const state = {
+    queue: [],
+    playback: { speed: 1, keySemitones: 0 },
+    lastSongs: [],
+    connected: false,
+    isAdmin: false,
+    adminToken: null,
+  };
   const t = (key) => window.i18n.t(key);
+  const ADMIN_TOKEN_STORAGE_KEY = 'karaoke.adminToken';
+
+  function loadStoredAdminToken() {
+    try {
+      return localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    } catch {
+      return null; // private mode, blocked site data, etc.
+    }
+  }
+
+  function setAdminToken(token) {
+    state.adminToken = token;
+    try {
+      localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+  }
+
+  function clearAdminToken() {
+    state.adminToken = null;
+    state.isAdmin = false;
+    try {
+      localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore, see setAdminToken
+    }
+  }
 
   async function api(method, path, body) {
-    const res = await fetch(path, {
-      method,
-      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    const headers = {};
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (state.adminToken) headers.authorization = `Bearer ${state.adminToken}`;
+    const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
-    if (!res.ok) throw new Error(data?.error || `${method} ${path} failed (${res.status})`);
+    if (!res.ok) {
+      // A 401 on a request that carried a token means that token is no
+      // longer valid (most likely: the server restarted, which invalidates
+      // every in-memory token) — drop it rather than keep failing silently
+      // on every subsequent admin action. A 401 with no token attached
+      // (e.g. a wrong-PIN login attempt) isn't this case.
+      if (res.status === 401 && state.adminToken) {
+        clearAdminToken();
+        updateAdminUI();
+      }
+      throw new Error(data?.error || `${method} ${path} failed (${res.status})`);
+    }
     return data;
   }
 
@@ -151,12 +196,12 @@
       .map(
         (item) => `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
-        <span class="drag-handle" aria-hidden="true">☰</span>
+        <span class="drag-handle admin-only" aria-hidden="true">☰</span>
         <div class="song-info">
           <div class="song-title">${escapeHtml(item.title)}</div>
           <div class="song-artist">${escapeHtml(item.artist || '')}</div>
         </div>
-        <button type="button" class="song-action remove" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
+        <button type="button" class="song-action remove admin-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
       </li>`,
       )
       .join('');
@@ -169,8 +214,11 @@
       sortable = window.Sortable.create(list, {
         handle: '.drag-handle',
         animation: 150,
+        disabled: !state.isAdmin,
         onEnd: onQueueReordered,
       });
+    } else if (sortable) {
+      sortable.option('disabled', !state.isAdmin);
     }
   }
 
@@ -196,7 +244,7 @@
   function initQueue() {
     document.getElementById('queue-list').addEventListener('click', async (e) => {
       const id = e.target?.dataset?.remove;
-      if (!id) return;
+      if (!id || !state.isAdmin) return;
       try {
         await api('DELETE', `/api/queue/${encodeURIComponent(id)}`);
       } catch (err) {
@@ -286,6 +334,83 @@
     ws.addEventListener('error', () => ws.close());
   }
 
+  // ---- Admin ----
+
+  function updateAdminUI() {
+    document.body.classList.toggle('is-admin', state.isAdmin);
+    const toggle = document.getElementById('admin-toggle');
+    toggle.textContent = t(state.isAdmin ? 'admin.logout' : 'admin.unlock');
+    toggle.classList.toggle('is-admin', state.isAdmin);
+    if (sortable) sortable.option('disabled', !state.isAdmin);
+    document.getElementById('speed-slider').disabled = !state.isAdmin;
+    document.getElementById('key-slider').disabled = !state.isAdmin;
+  }
+
+  // Tokens don't survive a server restart (see src/auth.js) — a token in
+  // localStorage from a previous run must be checked, not just trusted.
+  async function checkAdminSession() {
+    state.adminToken = loadStoredAdminToken();
+    if (!state.adminToken) {
+      updateAdminUI();
+      return;
+    }
+    try {
+      await api('GET', '/api/admin/session');
+      state.isAdmin = true;
+    } catch {
+      // api() already cleared the stale token on a 401.
+      state.isAdmin = false;
+    }
+    updateAdminUI();
+  }
+
+  function initAdmin() {
+    const toggle = document.getElementById('admin-toggle');
+    const modal = document.getElementById('admin-modal');
+    const pinInput = document.getElementById('admin-pin-input');
+    const pinError = document.getElementById('admin-pin-error');
+
+    function openModal() {
+      pinInput.value = '';
+      pinError.hidden = true;
+      modal.hidden = false;
+      pinInput.focus();
+    }
+    function closeModal() {
+      modal.hidden = true;
+    }
+
+    toggle.addEventListener('click', () => {
+      if (state.isAdmin) {
+        clearAdminToken();
+        updateAdminUI();
+        showToast(t('admin.loggedOutToast'));
+      } else {
+        openModal();
+      }
+    });
+
+    document.getElementById('admin-pin-cancel').addEventListener('click', closeModal);
+
+    async function submitPin() {
+      try {
+        const { token } = await api('POST', '/api/admin/login', { pin: pinInput.value.trim() });
+        setAdminToken(token);
+        state.isAdmin = true;
+        closeModal();
+        updateAdminUI();
+        showToast(t('admin.unlockedToast'));
+      } catch {
+        pinError.hidden = false;
+      }
+    }
+
+    document.getElementById('admin-pin-submit').addEventListener('click', submitPin);
+    pinInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitPin();
+    });
+  }
+
   // ---- Language switcher ----
 
   function initLanguage() {
@@ -301,6 +426,7 @@
       renderSearchResults(state.lastSongs);
       renderQueue();
       updateConnectionDot();
+      updateAdminUI();
     });
   }
 
@@ -313,8 +439,11 @@
     initSearch();
     initQueue();
     initPlayback();
+    initAdmin();
     renderSearchResults([]);
     updateConnectionDot();
+    updateAdminUI();
+    checkAdminSession();
     connectWebSocket();
   });
 })();

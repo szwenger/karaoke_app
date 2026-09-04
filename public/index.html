@@ -15,9 +15,22 @@
         <option value="de">Deutsch</option>
         <option value="ru">Русский</option>
       </select>
+      <button type="button" id="admin-toggle" class="admin-toggle" data-i18n="admin.unlock">Admin</button>
       <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
     </div>
   </header>
+
+  <div id="admin-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="admin.pinPromptTitle">Enter Admin PIN</h2>
+      <input id="admin-pin-input" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" data-i18n-placeholder="admin.pinPlaceholder" placeholder="PIN" autocomplete="off" />
+      <p id="admin-pin-error" class="modal-error" hidden data-i18n="admin.incorrectPin">Incorrect PIN</p>
+      <div class="modal-actions">
+        <button type="button" id="admin-pin-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
+        <button type="button" id="admin-pin-submit" class="modal-button primary" data-i18n="admin.submit">Unlock</button>
+      </div>
+    </div>
+  </div>
 
   <nav class="tab-bar" role="tablist">
     <button type="button" class="tab-button active" data-tab="search" role="tab" aria-selected="true" data-i18n="tab.search">Search</button>

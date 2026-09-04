@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phases 1 (shared backend core), 2 (song index + search), and 3 (frontend webapp) are
-done — see `plan.md` → Build Phases for what's done and what's next. `plan.md` is the
-authoritative design doc — read it in full before starting any implementation work; the
-summary below exists so you don't have to re-read it on every task, but defer to
-`plan.md` itself if anything here goes stale.
+Phases 1 (shared backend core), 2 (song index + search), 3 (frontend webapp), and 4
+(admin/PIN flow + QR generation) are done — see `plan.md` → Build Phases for what's done
+and what's next. `plan.md` is the authoritative design doc — read it in full before
+starting any implementation work; the summary below exists so you don't have to re-read
+it on every task, but defer to `plan.md` itself if anything here goes stale.
 
 ## Commands
 
@@ -57,7 +57,9 @@ silently defeated `el.hidden = true` on badge elements (they stayed visible). Fo
 actually screenshotting the page (see `plan.md` → Phase 3), not by code review. Fix
 pattern: add an explicit `.your-class[hidden] { display: none }` override, as done for
 `.badge` in `public/styles.css`. Check for this whenever a class with its own `display`
-gets toggled via `.hidden`.
+gets toggled via `.hidden` — it recurred with `.modal-overlay` in Phase 4 (caught this
+time by reviewing the CSS before shipping, since the pattern was already known) and will
+recur again for any future `display`-setting class toggled the same way.
 
 ## What this is
 
@@ -113,8 +115,8 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
 - **Backend** (`src/server.js`, implemented): Node/Express + `ws`, in-memory state (no
   database). Server-authoritative FIFO queue (`src/queue.js`); broadcasts the full queue
   snapshot to all connected phones over WebSocket on every change (`{ type: 'queue',
-  queue: [...] }`). REST surface: `GET/POST /api/queue`, `DELETE /api/queue/:id`, `POST
-  /api/queue/reorder`. No auth on these routes yet — that's Phase 4.
+  queue: [...] }`). REST surface: `GET/POST /api/queue`, `DELETE /api/queue/:id` (admin),
+  `POST /api/queue/reorder` (admin).
 - **Race-safety** (implemented): `Queue.reorder()` takes the client's full ordered list of
   ids and rejects with `ConflictError` (→ HTTP 409) unless it's an exact permutation of the
   queue's *current* ids. A concurrent add/remove between the client's last fetch and its
@@ -172,18 +174,54 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     so those two providers get artist/title swapped. Left as a known limitation rather
     than guessed at, because it doesn't break search (Fuse.js matches both fields) and a
     wrong per-provider heuristic risks being worse than an honest, consistent swap.
-- **Admin auth**: random PIN generated at boot and shown on the TV/host screen, no real
-  accounts. Phones exchange the PIN once for an admin token kept in `localStorage`, sent
-  as a header on privileged requests.
-- **QR code**: generated at boot (`qrcode` package) alongside the PIN, encoding the
-  host's LAN/hotspot IP and port.
+- **Admin auth** (`src/auth.js`, implemented): random 4-digit PIN generated at boot
+  (`AdminAuth`), no real accounts. `POST /api/admin/login {pin}` issues an opaque
+  in-memory token (`Authorization: Bearer <token>`); `GET /api/admin/session` (itself
+  admin-gated) lets a phone check whether a token it already has (from `localStorage`)
+  is still valid — tokens don't survive a server restart, only the process lifetime, same
+  as the PIN itself. Gated routes: `DELETE /api/queue/:id`, `POST /api/queue/reorder`,
+  `POST /api/playback/speed`, `POST /api/playback/key`. `GET /api/queue`, `POST
+  /api/queue` (add), and all of `/api/songs` stay open — the plan's split is "regular
+  phones append; admin phones reorder queue, set key/speed" (delete was folded into
+  admin too, by inference: it's the same "modify someone else's queue entry" class of
+  action as reorder, not explicitly called out in `plan.md` either way). No rate limiting
+  on login attempts — deliberate, not an oversight: this is a courtesy gate for a private
+  LAN/hotspot with people already in the room, not a defense against a real attacker (see
+  `plan.md` → Phase 4 and its Explicitly Out of Scope section).
+- **QR code / host display** (`src/hostInfo.js`, `public/host.html`, implemented):
+  `buildHostInfo()` resolves a LAN URL once at boot — tries the platform adapter's hotspot
+  IP detection first, then falls back to scanning `os.networkInterfaces()` — and renders
+  it as a QR code (`qrcode` package, data URL, no network call). `public/host.html` is a
+  separate page (open it in a browser on the host machine, put that on the TV) showing
+  the QR code and PIN large. `GET /api/admin/display-info` (intentionally public, not
+  gated — it's the same info meant to be visible to the whole room) serves `{pin, url,
+  qrDataUrl}` to it.
+
+  The network-interface fallback needed two real fixes, both found by actually booting
+  the server on this dev machine and reading the logged PIN/URL line, not by code review:
+  a naive "first non-internal IPv4" pick returned a 169.254.x.x (link-local/APIPA)
+  address from a Tailscale adapter — unreachable from any other device — and even after
+  excluding link-local addresses, it then picked a WSL/Hyper-V `vEthernet` adapter over
+  the real Wi-Fi adapter, purely because of `os.networkInterfaces()`'s object-key
+  iteration order. Fixed by deprioritizing interface names matching
+  `VIRTUAL_ADAPTER_NAME_PATTERN` (vEthernet, Hyper-V, WSL, Tailscale, VPN, Docker, etc.)
+  rather than trusting scan order — see `src/hostInfo.js`. This is exactly the kind of
+  dev-machine-specific network quirk that's easy to miss without booting the real thing;
+  keep that habit for anything touching network interface enumeration.
 - **Frontend** (`public/index.html`, `public/app.js`, `public/styles.css`, implemented):
   mobile-first single page, vanilla JS, no bundler/build step, served via
   `express.static`. Search tab (debounced `GET /api/songs?q=`, tap to add) and Queue tab
   (live via WebSocket, remove buttons, Sortable.js-driven drag-and-drop reorder posting
   the new id order to `POST /api/queue/reorder` and refetching on a 409 conflict, speed/key
-  sliders). No admin gating — every connected phone can do everything, since Phase 4's PIN
-  auth doesn't exist yet. `public/app.js` structures its pure helpers (`escapeHtml`,
+  sliders). Admin-only controls (drag handle, remove button, both sliders) are CSS-hidden
+  for guests via a `body.is-admin` class toggle (`.admin-only` in `styles.css` — the
+  elements stay in the DOM either way, simpler than conditional templates) plus
+  Sortable's own `disabled` option as a second layer, both driven by `state.isAdmin` in
+  `app.js`'s `updateAdminUI()`. The header's Admin button opens a PIN-entry modal
+  (`#admin-modal`) wired to `src/auth.js`'s login flow; a successful login's token is
+  cached in `localStorage` and re-checked against `GET /api/admin/session` on every page
+  load (a stale token from a previous server run gets silently cleared, not surfaced as
+  an error). `public/app.js` structures its pure helpers (`escapeHtml`,
   `formatSpeed`, `formatKey`, `songLabel`) to also load under `node:test` (checks
   `typeof document === 'undefined'` and exports via `module.exports` in that branch) —
   see `test/app.test.js`; that's the only part of the frontend with automated test

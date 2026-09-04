@@ -50,6 +50,107 @@ body {
   font-size: 0.85rem;
 }
 
+.admin-toggle {
+  background: var(--surface);
+  color: var(--text-dim);
+  border: 1px solid var(--surface-2);
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.admin-toggle.is-admin {
+  background: var(--ok);
+  color: #0a1f13;
+  border-color: var(--ok);
+  font-weight: 600;
+}
+
+/* Hidden from guests; shown once state.isAdmin is true (see app.js
+   updateAdminUI, which toggles body.is-admin). */
+.admin-only {
+  display: none;
+}
+
+body.is-admin .admin-only {
+  display: revert;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 10;
+}
+
+/* Same [hidden]-vs-own-display gotcha as .badge (see CLAUDE.md) — this
+   element sets its own `display`, so it needs an explicit override too. */
+.modal-overlay[hidden] {
+  display: none;
+}
+
+.modal {
+  background: var(--surface);
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 20rem;
+}
+
+.modal h2 {
+  margin: 0 0 1rem;
+  font-size: 1.1rem;
+}
+
+.modal input {
+  width: 100%;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--surface-2);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 1.5rem;
+  text-align: center;
+  letter-spacing: 0.5rem;
+}
+
+.modal-error {
+  color: var(--danger);
+  font-size: 0.85rem;
+  margin: 0.5rem 0 0;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.modal-button {
+  flex: 1;
+  padding: 0.65rem;
+  border: none;
+  border-radius: 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.modal-button.primary {
+  background: var(--accent);
+  color: white;
+}
+
+.modal-button.secondary {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .connection-dot {
   width: 0.65rem;
   height: 0.65rem;

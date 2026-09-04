@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Karaoke Queue — Host Display</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/host.css" />
+</head>
+<body class="host-body">
+  <main class="host-main">
+    <h1>🎤 <span data-i18n="app.title">Karaoke Queue</span></h1>
+
+    <div id="host-content" hidden>
+      <p class="host-scan-hint" data-i18n="host.scanToJoin">Scan to join</p>
+      <img id="host-qr" alt="QR code to join" />
+      <div class="host-pin-block">
+        <span class="host-pin-label" data-i18n="host.adminPin">Admin PIN</span>
+        <span id="host-pin" class="host-pin"></span>
+      </div>
+    </div>
+
+    <p id="host-no-network" class="host-scan-hint" hidden data-i18n="host.noNetwork">
+      Could not detect a network address. Connect phones to this host's network, then open this
+      server's address manually.
+    </p>
+  </main>
+
+  <script src="/i18n.js"></script>
+  <script src="/host.js"></script>
+</body>
+</html>
