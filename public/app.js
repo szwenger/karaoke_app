@@ -36,11 +36,18 @@
   const state = {
     queue: [],
     playback: { speed: 1, keySemitones: 0 },
+    settings: { restrictQueueControlsToAdmin: false },
     lastSongs: [],
     connected: false,
     isAdmin: false,
     adminToken: null,
   };
+
+  // Reorder/remove are open to everyone unless an admin has restricted them
+  // (see src/settings.js) — an admin can always use them regardless.
+  function queueControlsVisible() {
+    return state.isAdmin || !state.settings.restrictQueueControlsToAdmin;
+  }
   const t = (key) => window.i18n.t(key);
   const ADMIN_TOKEN_STORAGE_KEY = 'karaoke.adminToken';
 
@@ -172,15 +179,34 @@
     });
 
     document.getElementById('search-results').addEventListener('click', async (e) => {
-      const songId = e.target?.dataset?.add;
+      const btn = e.target?.closest?.('[data-add]');
+      const songId = btn?.dataset?.add;
       if (!songId) return;
       try {
         await api('POST', '/api/queue', { songId });
         showToast(t('toast.addedToQueue'));
+        flashAdded(btn);
       } catch (err) {
         showToast(err.message);
       }
     });
+  }
+
+  // Brief per-button confirmation on top of the toast (which is easy to
+  // miss) — swaps the "+" for a checkmark and turns it green for ~1.5s.
+  function flashAdded(btn) {
+    if (btn.dataset.flashing) return; // already mid-animation, don't stack timers
+    btn.dataset.flashing = '1';
+    const original = btn.textContent;
+    btn.textContent = '✓';
+    btn.classList.add('added');
+    btn.disabled = true;
+    setTimeout(() => {
+      btn.textContent = original;
+      btn.classList.remove('added');
+      btn.disabled = false;
+      delete btn.dataset.flashing;
+    }, 1500);
   }
 
   // ---- Queue ----
@@ -196,12 +222,12 @@
       .map(
         (item) => `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
-        <span class="drag-handle admin-only" aria-hidden="true">☰</span>
+        <span class="drag-handle queue-controls-only" aria-hidden="true">☰</span>
         <div class="song-info">
           <div class="song-title">${escapeHtml(item.title)}</div>
           <div class="song-artist">${escapeHtml(item.artist || '')}</div>
         </div>
-        <button type="button" class="song-action remove admin-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
+        <button type="button" class="song-action remove queue-controls-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
       </li>`,
       )
       .join('');
@@ -210,15 +236,17 @@
     countBadge.hidden = state.queue.length === 0;
     countBadge.textContent = String(state.queue.length);
 
+    const controlsVisible = queueControlsVisible();
+    document.body.classList.toggle('queue-controls-visible', controlsVisible);
     if (!sortable && window.Sortable) {
       sortable = window.Sortable.create(list, {
         handle: '.drag-handle',
         animation: 150,
-        disabled: !state.isAdmin,
+        disabled: !controlsVisible,
         onEnd: onQueueReordered,
       });
     } else if (sortable) {
-      sortable.option('disabled', !state.isAdmin);
+      sortable.option('disabled', !controlsVisible);
     }
   }
 
@@ -244,7 +272,7 @@
   function initQueue() {
     document.getElementById('queue-list').addEventListener('click', async (e) => {
       const id = e.target?.dataset?.remove;
-      if (!id || !state.isAdmin) return;
+      if (!id || !queueControlsVisible()) return;
       try {
         await api('DELETE', `/api/queue/${encodeURIComponent(id)}`);
       } catch (err) {
@@ -322,6 +350,10 @@
       } else if (msg.type === 'playback') {
         state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
+      } else if (msg.type === 'settings') {
+        state.settings = { restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin };
+        renderQueue(); // queue-controls visibility depends on this
+        updateAdminSettingsPanel();
       }
     });
 
@@ -341,9 +373,37 @@
     const toggle = document.getElementById('admin-toggle');
     toggle.textContent = t(state.isAdmin ? 'admin.logout' : 'admin.unlock');
     toggle.classList.toggle('is-admin', state.isAdmin);
-    if (sortable) sortable.option('disabled', !state.isAdmin);
     document.getElementById('speed-slider').disabled = !state.isAdmin;
     document.getElementById('key-slider').disabled = !state.isAdmin;
+    // Login/logout changes queueControlsVisible()'s result too (admins
+    // always see queue controls regardless of the restriction setting), so
+    // re-derive that half of the UI here rather than duplicating the logic.
+    const controlsVisible = queueControlsVisible();
+    document.body.classList.toggle('queue-controls-visible', controlsVisible);
+    if (sortable) sortable.option('disabled', !controlsVisible);
+    updateAdminSettingsPanel();
+  }
+
+  function updateAdminSettingsPanel() {
+    const checkbox = document.getElementById('restrict-queue-controls-checkbox');
+    checkbox.checked = state.settings.restrictQueueControlsToAdmin;
+  }
+
+  function initAdminSettings() {
+    const checkbox = document.getElementById('restrict-queue-controls-checkbox');
+    checkbox.addEventListener('change', async () => {
+      const desired = checkbox.checked;
+      try {
+        await api('POST', '/api/settings', { restrictQueueControlsToAdmin: desired });
+        // No local state update here — the server broadcasts the change
+        // back over WebSocket (to this client too), which is what actually
+        // updates state.settings and re-renders. Keeps a single source of
+        // truth instead of updating optimistically and then reconciling.
+      } catch (err) {
+        checkbox.checked = !desired; // revert the optimistic native checkbox toggle
+        showToast(err.message);
+      }
+    });
   }
 
   // Tokens don't survive a server restart (see src/auth.js) — a token in
@@ -411,6 +471,79 @@
     });
   }
 
+  // ---- Theme ----
+
+  const THEME_STORAGE_KEY = 'karaoke.theme';
+
+  function loadStoredTheme() {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    document.getElementById('theme-toggle').textContent = theme === 'dark' ? '🌙' : '☀️';
+  }
+
+  function initTheme() {
+    // No stored preference yet: follow the OS/browser setting once, then
+    // always explicit from the first toggle onward — this is a simple
+    // two-state toggle per what was asked for, not a three-way
+    // light/dark/system picker.
+    let theme = loadStoredTheme();
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    applyTheme(theme);
+
+    document.getElementById('theme-toggle').addEventListener('click', () => {
+      theme = theme === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, theme);
+      } catch {
+        // per-viewer convenience only; fine if it doesn't persist
+      }
+      applyTheme(theme);
+    });
+  }
+
+  // ---- QR modal ----
+
+  // Same data as public/host.html's dedicated page (GET /api/admin/display-info,
+  // public — see src/server.js), just reachable without leaving the app.
+  function initQrModal() {
+    const modal = document.getElementById('qr-modal');
+    const content = document.getElementById('qr-content');
+    const unavailable = document.getElementById('qr-unavailable');
+
+    async function openModal() {
+      content.hidden = true;
+      unavailable.hidden = true;
+      modal.hidden = false;
+      try {
+        const info = await api('GET', '/api/admin/display-info');
+        if (info.qrDataUrl) {
+          document.getElementById('qr-image').src = info.qrDataUrl;
+          document.getElementById('qr-pin').textContent = info.pin;
+          content.hidden = false;
+        } else {
+          unavailable.hidden = false;
+        }
+      } catch (err) {
+        showToast(err.message);
+        modal.hidden = true;
+      }
+    }
+
+    document.getElementById('qr-toggle').addEventListener('click', openModal);
+    document.getElementById('qr-close').addEventListener('click', () => {
+      modal.hidden = true;
+    });
+  }
+
   // ---- Language switcher ----
 
   function initLanguage() {
@@ -434,12 +567,15 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     window.i18n.applyTranslations();
+    initTheme();
     initLanguage();
     initTabs();
     initSearch();
     initQueue();
     initPlayback();
     initAdmin();
+    initAdminSettings();
+    initQrModal();
     renderSearchResults([]);
     updateConnectionDot();
     updateAdminUI();

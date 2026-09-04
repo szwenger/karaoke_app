@@ -148,6 +148,83 @@ test('scanMediaFolder probes files concurrently, not one at a time', async () =>
   }
 });
 
+test('scanMediaFolder reports progress via onProgress as files complete', async () => {
+  // Regression: a real multi-minute scan produced zero console output until
+  // it finished, which is indistinguishable from a hang (see plan.md Phase
+  // 5). onProgress is what server.js hooks to log a heartbeat during that.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-progress-'));
+  try {
+    const fileCount = 5;
+    for (let i = 0; i < fileCount; i++) {
+      await fs.writeFile(path.join(dir, `Song ${i}.mp4`), '');
+    }
+
+    const calls = [];
+    await scanMediaFolder(dir, { probe: async () => null, concurrency: 2, onProgress: (done, total) => calls.push([done, total]) });
+
+    assert.equal(calls.length, fileCount);
+    assert.deepEqual(
+      calls.map((c) => c[0]).sort((a, b) => a - b),
+      [1, 2, 3, 4, 5],
+    );
+    assert.ok(calls.every(([, total]) => total === fileCount));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('scanMediaFolder calls onFilesFound once with the total, before any probing', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-filesfound-'));
+  try {
+    await fs.writeFile(path.join(dir, 'A.mp4'), '');
+    await fs.writeFile(path.join(dir, 'B.mp4'), '');
+
+    const events = [];
+    let probeCallsBeforeFilesFound = 0;
+    const probe = async () => {
+      events.push('probe');
+      return null;
+    };
+
+    await scanMediaFolder(dir, {
+      probe,
+      onFilesFound: (count) => {
+        events.push(`filesFound:${count}`);
+        probeCallsBeforeFilesFound = events.filter((e) => e === 'probe').length;
+      },
+    });
+
+    assert.equal(events[0], 'filesFound:2');
+    assert.equal(probeCallsBeforeFilesFound, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('scanMediaFolder uses the cache to skip re-probing unchanged files across scans', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-cache-'));
+  try {
+    await fs.writeFile(path.join(dir, 'Artist - Title.mp4'), '');
+
+    let probeCalls = 0;
+    const probe = async () => {
+      probeCalls++;
+      return { title: 'Probed Title', artist: 'Probed Artist', duration: 42 };
+    };
+
+    const cache = {};
+    const first = await scanMediaFolder(dir, { probe, cache });
+    assert.equal(probeCalls, 1);
+    assert.equal(first[0].duration, 42);
+
+    const second = await scanMediaFolder(dir, { probe, cache });
+    assert.equal(probeCalls, 1, 'second scan should hit the cache, not probe again');
+    assert.equal(second[0].duration, 42);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('SongIndex.search returns everything for an empty query and fuzzy-matches otherwise', () => {
   const index = new SongIndex([
     { id: '1', title: 'Bohemian Rhapsody', artist: 'Queen' },
