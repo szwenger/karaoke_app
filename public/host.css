@@ -1,0 +1,53 @@
+.host-body {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+}
+
+.host-main {
+  text-align: center;
+  max-width: 40rem;
+}
+
+.host-main h1 {
+  font-size: 2.5rem;
+  margin: 0 0 2rem;
+}
+
+.host-scan-hint {
+  color: var(--text-dim);
+  font-size: 1.25rem;
+  margin: 0 0 1rem;
+}
+
+#host-qr {
+  width: min(60vw, 320px);
+  height: min(60vw, 320px);
+  background: white;
+  border-radius: 1rem;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.host-pin-block {
+  margin-top: 2rem;
+}
+
+.host-pin-label {
+  display: block;
+  color: var(--text-dim);
+  font-size: 1.1rem;
+  margin-bottom: 0.5rem;
+}
+
+.host-pin {
+  display: inline-block;
+  font-size: 4rem;
+  font-weight: 700;
+  letter-spacing: 0.4rem;
+  background: var(--surface);
+  border-radius: 1rem;
+  padding: 0.5rem 1.5rem;
+}
