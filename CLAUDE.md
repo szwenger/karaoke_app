@@ -4,23 +4,32 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phases 1 (shared backend core) and 2 (song index + search) are done — see `plan.md` →
-Build Phases for what's done and what's next. `plan.md` is the authoritative design doc —
-read it in full before starting any implementation work; the summary below exists so you
-don't have to re-read it on every task, but defer to `plan.md` itself if anything here
-goes stale.
+Phases 1 (shared backend core), 2 (song index + search), and 3 (frontend webapp) are
+done — see `plan.md` → Build Phases for what's done and what's next. `plan.md` is the
+authoritative design doc — read it in full before starting any implementation work; the
+summary below exists so you don't have to re-read it on every task, but defer to
+`plan.md` itself if anything here goes stale.
 
 ## Commands
 
-- `npm install` — install dependencies (`express`, `ws`; no dev dependencies — tests use
-  Node's built-in `node:test` runner).
-- `npm start` — run the server (`src/server.js`), listens on `$PORT` or 3000. Set
-  `$MEDIA_DIR` to a folder of mkv/mp4/m4a files to get a non-empty song index; without it
-  the server still starts, just with an empty index (same graceful-degradation pattern as
-  a missing mpv connection).
+- `npm install` — install dependencies (`express`, `ws`, `fuse.js`, `sortablejs`; no dev
+  dependencies — tests use Node's built-in `node:test` runner). Also runs `postinstall`
+  (`scripts/copy-vendor.js`), which copies browser-ready third-party scripts (currently
+  just Sortable.js) from `node_modules` into `public/vendor/` so the frontend can
+  `<script src>` them with no bundler. `public/vendor/` is gitignored (regenerated, same
+  treatment as `node_modules`) — if it's ever missing, re-run
+  `node scripts/copy-vendor.js` directly rather than assuming something's broken.
+- `npm start` — run the server (`src/server.js`), serves the frontend at `/` and listens
+  on `$PORT` or 3000. Set `$MEDIA_DIR` to a folder of mkv/mp4/m4a files to get a non-empty
+  song index; without it the server still starts, just with an empty index (same
+  graceful-degradation pattern as a missing mpv connection).
 - `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
 - `node --test test/queue.test.js` — run a single test file the same way.
 - No linter/formatter configured yet.
+- No browser-automation tooling is a project dependency (Playwright was used ad hoc from
+  its global npx cache to verify the Phase 3 frontend, not installed here) — if you need
+  to visually verify a frontend change, check whether Playwright or similar is available
+  the same way before assuming you need to add a new dependency for it.
 
 ### Test-writing gotcha specific to this codebase
 
@@ -37,6 +46,18 @@ caused a real hang (not a timeout) when first written; wrong pattern is
 Separately, if a test uses the global `fetch`, call `server.closeAllConnections()` before
 `server.close()` in teardown — undici's keep-alive pool can otherwise leave a socket open
 past the end of the test.
+
+### Frontend gotcha specific to this codebase
+
+Don't give a CSS class an explicit `display` value if that class is also used on elements
+toggled with the DOM `hidden` property/attribute. The browser's default `[hidden] {
+display: none}` rule is user-agent-origin CSS, and author-origin CSS always wins over UA
+CSS regardless of specificity or source order — so `.badge { display: inline-block }`
+silently defeated `el.hidden = true` on badge elements (they stayed visible). Found by
+actually screenshotting the page (see `plan.md` → Phase 3), not by code review. Fix
+pattern: add an explicit `.your-class[hidden] { display: none }` override, as done for
+`.badge` in `public/styles.css`. Check for this whenever a class with its own `display`
+gets toggled via `.hidden`.
 
 ## What this is
 
@@ -106,6 +127,23 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   itself yet (that's a natural next step, not yet wired up); it just connects to an
   already-running mpv's `--input-ipc-server` socket and retries in the background if one
   isn't there.
+- **Playback controls** (`src/playback.js`, implemented): `PlaybackController` wraps an
+  `MpvClient` and is the source of truth for current speed/key — mpv itself has no
+  reliable getter for the rubberband filter's runtime pitch state. Two mechanisms,
+  confirmed empirically against a real mpv+rubberband instance (see `plan.md` → Phase 3),
+  not from documentation:
+  - **Speed** (tempo): mpv's standard `speed` property. Pitch stays constant automatically
+    because `audio-pitch-correction` (on by default) uses the already-loaded rubberband
+    filter for it — no extra wiring needed for that part.
+  - **Key** (pitch only, tempo unaffected): `af-command all pitch-scale <value>`, where
+    `all` is required as the target — the filter's own name (e.g. `"rubberband"`) is *not*
+    a valid label unless explicitly assigned via `--af=@label:rubberband`, and using it
+    directly fails silently with "error running command". `semitonesToPitchScale()`
+    converts the ±12-semitone UI range to the multiplicative scale rubberband expects.
+  REST: `GET /api/playback`, `POST /api/playback/speed` `{speed}`, `POST /api/playback/key`
+  `{semitones}` (400 on out-of-range input, 503 if mpv isn't connected). Changes broadcast
+  over WebSocket as `{type:'playback', speed, keySemitones}`, same pattern as queue
+  changes.
 - **Song index** (`src/songIndex.js`, implemented): boot-time recursive scan of
   `$MEDIA_DIR` for mkv/mp4/m4a, filename parsing (`"Artist - Title.ext"`, requiring
   whitespace around the hyphen so a name like "a-ha" or "Blink-182" isn't split on its own
@@ -139,9 +177,38 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   as a header on privileged requests.
 - **QR code**: generated at boot (`qrcode` package) alongside the PIN, encoding the
   host's LAN/hotspot IP and port.
-- **Frontend**: mobile-first single page — search/browse, add-to-queue, live queue view
-  over WebSocket, admin view (drag-and-drop reorder pushes new order to server, key/speed
-  sliders).
+- **Frontend** (`public/index.html`, `public/app.js`, `public/styles.css`, implemented):
+  mobile-first single page, vanilla JS, no bundler/build step, served via
+  `express.static`. Search tab (debounced `GET /api/songs?q=`, tap to add) and Queue tab
+  (live via WebSocket, remove buttons, Sortable.js-driven drag-and-drop reorder posting
+  the new id order to `POST /api/queue/reorder` and refetching on a 409 conflict, speed/key
+  sliders). No admin gating — every connected phone can do everything, since Phase 4's PIN
+  auth doesn't exist yet. `public/app.js` structures its pure helpers (`escapeHtml`,
+  `formatSpeed`, `formatKey`, `songLabel`) to also load under `node:test` (checks
+  `typeof document === 'undefined'` and exports via `module.exports` in that branch) —
+  see `test/app.test.js`; that's the only part of the frontend with automated test
+  coverage, since there's no DOM-testing library (jsdom etc.) in the project. Verified
+  manually with Playwright (driven ad hoc from its global npx cache — see Commands above)
+  at both desktop and iPhone-13 viewport sizes; screenshots aren't kept in the repo.
+- **i18n** (`public/i18n.js`, implemented): English/German/Russian, added mid-Phase-3 by
+  request. Same load-both-in-browser-and-node:test pattern as `app.js`; see
+  `test/i18n.test.js`, which asserts all three locales carry the exact same key set — the
+  actual failure mode of a hand-maintained translation table is a key added to one locale
+  and forgotten in the others, not a syntax error, so that test is the one worth keeping
+  green. Only static UI chrome is translated (labels, buttons, empty states, aria-labels,
+  the connection-dot title) — dynamic error text from the server (validation messages,
+  "mpv is not connected", etc.) stays in English; translating those properly would mean
+  the API returning error codes instead of message strings, which wasn't worth doing in
+  this pass. Locale picked via `<select id="lang-select">`, persisted to `localStorage`
+  (per-viewer, not server state — correctly so, this is display preference, not shared
+  queue/playback state), defaulting to the browser's language if it's one of the three,
+  else English. `applyTranslations()` only updates static `[data-i18n*]` elements already
+  in the DOM; anything with translated text baked into generated HTML (search/queue item
+  aria-labels, the query-dependent search-empty message) must be re-rendered on language
+  switch too — done via a `document.addEventListener('i18n:applied', ...)` hook in
+  `app.js`'s `initLanguage()`. If you add a new user-facing string anywhere in the
+  frontend, add its key to all three locale objects in `public/i18n.js` in the same pass,
+  not just English — the key-set test will fail otherwise, which is the point.
 
 ## Build order matters
 

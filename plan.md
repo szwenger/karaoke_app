@@ -179,10 +179,60 @@ business logic.
     doesn't break search since Fuse.js matches both fields. Revisit if/when a config step
     or per-folder override becomes worth building.
 
-### Phase 3 — Frontend Webapp
+### Phase 3 — Frontend Webapp — DONE (2026-09-04)
 - Mobile-first single page: search/browse, add-to-queue, queue view.
 - Admin controls: reorder, key/speed.
 - WebSocket client for live updates.
+- **Result:** vanilla JS/HTML/CSS, no bundler, served via `express.static`
+  (`public/index.html`, `public/app.js`, `public/styles.css`). Search tab (debounced
+  search, tap to add) and Queue tab (live via WebSocket, remove, drag-and-drop reorder,
+  speed/key sliders). No admin gating yet — Phase 4 adds that.
+  - **Key/speed backend work needed first:** the plan only had "admin controls: reorder,
+    key/speed" as a UI bullet, but no backend existed yet to actually change mpv's speed
+    or pitch. Added `src/playback.js` + `POST /api/playback/speed` and
+    `POST /api/playback/key`. The actual mpv+rubberband control mechanism was found by
+    spawning a real mpv instance and probing it via IPC (see `src/mpv.js`'s `MpvClient`),
+    not from documentation — my first guesses at the af-command syntax were wrong.
+    Confirmed: `speed` is mpv's normal property (pitch stays constant automatically, since
+    `audio-pitch-correction` uses the already-loaded rubberband filter for it); pitch-only
+    change is `af-command all pitch-scale <value>` — the filter's own name is *not* a
+    valid label unless explicitly assigned, only the special `all` target works
+    out of the box.
+  - **Drag-and-drop needed a real library, not hand-rolled touch code:** native HTML5
+    drag-and-drop is unreliable on touch devices, which is the entire target audience
+    here (phones). Added Sortable.js as a dependency, but since phones may be on a hotspot
+    with **no internet access at all** (a core scenario per this plan), it can't be loaded
+    from a CDN — `scripts/copy-vendor.js` (run via `postinstall`) copies its UMD build from
+    `node_modules` into `public/vendor/`, gitignored and regenerated on `npm install`.
+  - **Real bug: queue items showed a raw id hash, not a song title.** `Queue` only stores
+    an opaque `songId` on purpose (`src/queue.js` doesn't know about songs) — the frontend
+    needs the server to resolve it against the song index before responding. Added
+    `enrichQueueSnapshot()` in `src/server.js`, applied to `GET /api/queue` and both the WS
+    broadcast and initial-connect payloads. Caught by actually building and using the
+    queue view, not by code review.
+  - **Real bug: a CSS class defeated the `hidden` attribute.** `.badge { display:
+    inline-block }` silently out-cascaded the browser's default `[hidden]{display:none}`
+    (author CSS always beats user-agent CSS, regardless of source order or specificity),
+    so the "Queue N" count badge stayed visible even when JS set `.hidden = true` on it.
+    Caught by taking and looking at an actual screenshot (Playwright, driven ad hoc from
+    its already-installed global npx cache — no new project dependency), not by running
+    the test suite; nothing in `node:test` would have caught a purely visual bug like
+    this. Fixed with an explicit `.badge[hidden] { display: none }` override.
+  - **Manual verification:** no browser-automation tooling was a project dependency
+    before this; Playwright was available globally already (with cached Chromium), so it
+    was used directly rather than adding a new devDependency for a one-off verification
+    pass. Verified: search → add → queue shows resolved title/artist, remove button, live
+    WS broadcast on both add and remove, speed slider drag updates the live label,
+    mpv-not-connected correctly surfaces as an inline error (no mpv process is spawned by
+    this app yet, so this is the expected state without real hardware attached), zero
+    console errors, both desktop and iPhone-13 viewport sizes. Not verified: literal touch
+    drag-and-drop gesture simulation (Sortable.js is a mature, dedicated library for this;
+    the reorder *endpoint* itself is covered by `node:test`).
+  - **Mid-phase addition: i18n (English/German/Russian).** Requested after the core
+    frontend was built and verified; added at that point rather than earlier so all UI
+    strings existed already to translate in one pass. See `public/i18n.js` and the CLAUDE.md
+    entry for details (key-set-parity test, `i18n:applied` re-render hook, what's
+    deliberately left untranslated).
 
 ### Phase 4 — Admin/PIN Flow + QR Generation
 - PIN generation and display, token issuance, QR code generation on boot.

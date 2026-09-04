@@ -1,0 +1,130 @@
+(function () {
+  'use strict';
+
+  const SUPPORTED_LOCALES = ['en', 'de', 'ru'];
+  const DEFAULT_LOCALE = 'en';
+  const STORAGE_KEY = 'karaoke.locale';
+
+  // Only static UI chrome is translated. Dynamic error text from the server
+  // (validation messages, "mpv is not connected", etc.) stays in English —
+  // translating arbitrary server-generated strings would need the API to
+  // return error codes instead of messages, which is a bigger change than
+  // this pass. Known limitation, documented in CLAUDE.md.
+  const TRANSLATIONS = {
+    en: {
+      'app.title': 'Karaoke Queue',
+      'tab.search': 'Search',
+      'tab.queue': 'Queue',
+      'search.placeholder': 'Search songs or artists...',
+      'search.empty.initial': 'Start typing to search the song library.',
+      'search.empty.noResults': 'No songs found.',
+      'queue.empty': 'Queue is empty — add a song from Search.',
+      'playback.speed': 'Speed',
+      'playback.key': 'Key',
+      'connection.connected': 'Connected',
+      'connection.disconnected': 'Disconnected — retrying...',
+      'action.addToQueue': 'Add to queue',
+      'action.removeFromQueue': 'Remove from queue',
+      'toast.addedToQueue': 'Added to queue',
+      'toast.queueChangedRefreshing': 'Queue changed — refreshing',
+      'lang.label': 'Language',
+    },
+    de: {
+      'app.title': 'Karaoke-Warteschlange',
+      'tab.search': 'Suche',
+      'tab.queue': 'Warteschlange',
+      'search.placeholder': 'Songs oder Künstler suchen...',
+      'search.empty.initial': 'Beginnen Sie zu tippen, um die Songbibliothek zu durchsuchen.',
+      'search.empty.noResults': 'Keine Songs gefunden.',
+      'queue.empty': 'Die Warteschlange ist leer — fügen Sie einen Song über die Suche hinzu.',
+      'playback.speed': 'Geschwindigkeit',
+      'playback.key': 'Tonart',
+      'connection.connected': 'Verbunden',
+      'connection.disconnected': 'Getrennt — erneuter Versuch...',
+      'action.addToQueue': 'Zur Warteschlange hinzufügen',
+      'action.removeFromQueue': 'Aus der Warteschlange entfernen',
+      'toast.addedToQueue': 'Zur Warteschlange hinzugefügt',
+      'toast.queueChangedRefreshing': 'Warteschlange geändert — wird aktualisiert',
+      'lang.label': 'Sprache',
+    },
+    ru: {
+      'app.title': 'Очередь Караоке',
+      'tab.search': 'Поиск',
+      'tab.queue': 'Очередь',
+      'search.placeholder': 'Поиск песен или исполнителей...',
+      'search.empty.initial': 'Начните вводить текст для поиска в библиотеке песен.',
+      'search.empty.noResults': 'Песни не найдены.',
+      'queue.empty': 'Очередь пуста — добавьте песню через поиск.',
+      'playback.speed': 'Скорость',
+      'playback.key': 'Тональность',
+      'connection.connected': 'Подключено',
+      'connection.disconnected': 'Отключено — переподключение...',
+      'action.addToQueue': 'Добавить в очередь',
+      'action.removeFromQueue': 'Удалить из очереди',
+      'toast.addedToQueue': 'Добавлено в очередь',
+      'toast.queueChangedRefreshing': 'Очередь изменена — обновление',
+      'lang.label': 'Язык',
+    },
+  };
+
+  function detectDefaultLocale(navigatorLanguage) {
+    const lang = (navigatorLanguage || '').slice(0, 2).toLowerCase();
+    return SUPPORTED_LOCALES.includes(lang) ? lang : DEFAULT_LOCALE;
+  }
+
+  function t(key, locale) {
+    return TRANSLATIONS[locale]?.[key] ?? TRANSLATIONS[DEFAULT_LOCALE][key] ?? key;
+  }
+
+  // ---- Browser-only code below; skipped entirely under node:test ----
+
+  if (typeof document === 'undefined') {
+    module.exports = { SUPPORTED_LOCALES, DEFAULT_LOCALE, TRANSLATIONS, detectDefaultLocale, t };
+    return;
+  }
+
+  let currentLocale;
+  try {
+    currentLocale = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    currentLocale = null; // localStorage can throw (private mode, blocked site data)
+  }
+  if (!SUPPORTED_LOCALES.includes(currentLocale)) {
+    currentLocale = detectDefaultLocale(navigator.language);
+  }
+
+  function getLocale() {
+    return currentLocale;
+  }
+
+  function setLocale(locale) {
+    if (!SUPPORTED_LOCALES.includes(locale)) return;
+    currentLocale = locale;
+    try {
+      localStorage.setItem(STORAGE_KEY, locale);
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+    applyTranslations();
+  }
+
+  function translate(key) {
+    return t(key, currentLocale);
+  }
+
+  function applyTranslations() {
+    document.documentElement.lang = currentLocale;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = translate(el.dataset.i18n);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      el.placeholder = translate(el.dataset.i18nPlaceholder);
+    });
+    document.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+      el.setAttribute('aria-label', translate(el.dataset.i18nAriaLabel));
+    });
+    document.dispatchEvent(new CustomEvent('i18n:applied'));
+  }
+
+  window.i18n = { SUPPORTED_LOCALES, getLocale, setLocale, t: translate, applyTranslations };
+})();

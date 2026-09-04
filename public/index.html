@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Karaoke Queue</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>🎤 <span data-i18n="app.title">Karaoke Queue</span></h1>
+    <div class="header-right">
+      <select id="lang-select" aria-label="Language">
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+        <option value="ru">Русский</option>
+      </select>
+      <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
+    </div>
+  </header>
+
+  <nav class="tab-bar" role="tablist">
+    <button type="button" class="tab-button active" data-tab="search" role="tab" aria-selected="true" data-i18n="tab.search">Search</button>
+    <button type="button" class="tab-button" data-tab="queue" role="tab" aria-selected="false">
+      <span data-i18n="tab.queue">Queue</span> <span id="queue-count" class="badge" hidden>0</span>
+    </button>
+  </nav>
+
+  <main>
+    <section id="tab-search" class="tab-panel active">
+      <input id="search-input" type="search" placeholder="Search songs or artists..." data-i18n-placeholder="search.placeholder" autocomplete="off" />
+      <ul id="search-results" class="song-list"></ul>
+      <p id="search-empty" class="empty-state">Start typing to search the song library.</p>
+    </section>
+
+    <section id="tab-queue" class="tab-panel">
+      <div class="playback-controls">
+        <div class="control-row">
+          <label for="speed-slider"><span data-i18n="playback.speed">Speed</span> <span id="speed-value">1.00x</span></label>
+          <input id="speed-slider" type="range" min="0.5" max="2" step="0.05" value="1" />
+        </div>
+        <div class="control-row">
+          <label for="key-slider"><span data-i18n="playback.key">Key</span> <span id="key-value">0</span></label>
+          <input id="key-slider" type="range" min="-12" max="12" step="1" value="0" />
+        </div>
+        <p id="playback-status" class="playback-status" hidden></p>
+      </div>
+
+      <ul id="queue-list" class="song-list sortable"></ul>
+      <p id="queue-empty" class="empty-state" data-i18n="queue.empty">Queue is empty — add a song from Search.</p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/vendor/sortable.min.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
