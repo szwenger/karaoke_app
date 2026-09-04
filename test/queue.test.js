@@ -1,0 +1,50 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Queue, ConflictError } = require('../src/queue');
+
+test('add appends in FIFO order and emits change', () => {
+  const queue = new Queue();
+  const events = [];
+  queue.on('change', (snapshot) => events.push(snapshot.length));
+
+  const a = queue.add('song-a', 'alice');
+  const b = queue.add('song-b', 'bob');
+
+  assert.deepEqual(queue.snapshot().map((i) => i.id), [a.id, b.id]);
+  assert.deepEqual(events, [1, 2]);
+});
+
+test('remove drops the item and returns false for unknown id', () => {
+  const queue = new Queue();
+  const a = queue.add('song-a');
+  const removed = queue.remove(a.id);
+  assert.equal(removed, true);
+  assert.equal(queue.snapshot().length, 0);
+  assert.equal(queue.remove('nonexistent'), false);
+});
+
+test('reorder accepts a permutation of current ids', () => {
+  const queue = new Queue();
+  const a = queue.add('song-a');
+  const b = queue.add('song-b');
+  const c = queue.add('song-c');
+
+  const snapshot = queue.reorder([c.id, a.id, b.id]);
+  assert.deepEqual(snapshot.map((i) => i.id), [c.id, a.id, b.id]);
+});
+
+test('reorder rejects a stale set (race-safety)', () => {
+  const queue = new Queue();
+  const a = queue.add('song-a');
+  const b = queue.add('song-b');
+  queue.add('song-c'); // concurrent add the reordering client didn't know about
+
+  assert.throws(() => queue.reorder([b.id, a.id]), ConflictError);
+});
+
+test('reorder rejects duplicate or unknown ids', () => {
+  const queue = new Queue();
+  const a = queue.add('song-a');
+  assert.throws(() => queue.reorder([a.id, a.id]), ConflictError);
+  assert.throws(() => queue.reorder(['not-a-real-id']), ConflictError);
+});
