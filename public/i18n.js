@@ -42,6 +42,10 @@
       'admin.unlockedToast': 'Admin unlocked',
       'admin.loggedOutToast': 'Logged out',
       'admin.onlyHint': 'Admin only',
+      'theme.toggle': 'Toggle light/dark theme',
+      'qr.show': 'Show join QR code',
+      'qr.title': 'Scan to join',
+      'settings.restrictQueueControls': 'Restrict queue controls to admins only',
     },
     de: {
       'app.title': 'Karaoke-Warteschlange',
@@ -74,6 +78,10 @@
       'admin.unlockedToast': 'Admin freigeschaltet',
       'admin.loggedOutToast': 'Abgemeldet',
       'admin.onlyHint': 'Nur für Admins',
+      'theme.toggle': 'Hell-/Dunkelmodus umschalten',
+      'qr.show': 'QR-Code zum Beitreten anzeigen',
+      'qr.title': 'Zum Beitreten scannen',
+      'settings.restrictQueueControls': 'Warteschlangensteuerung auf Admins beschränken',
     },
     ru: {
       'app.title': 'Очередь Караоке',
@@ -106,6 +114,10 @@
       'admin.unlockedToast': 'Админ-доступ разблокирован',
       'admin.loggedOutToast': 'Вы вышли',
       'admin.onlyHint': 'Только для администратора',
+      'theme.toggle': 'Переключить светлую/тёмную тему',
+      'qr.show': 'Показать QR-код для входа',
+      'qr.title': 'Сканируйте, чтобы присоединиться',
+      'settings.restrictQueueControls': 'Ограничить управление очередью только для администраторов',
     },
   };
 

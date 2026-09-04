@@ -1,5 +1,32 @@
 :root {
   color-scheme: light dark;
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #eceef2;
+  --text: #14161a;
+  --text-dim: #5b616b;
+  --accent: #7c5cff;
+  --danger: #d1293e;
+  --ok: #1f9d55;
+  font-size: 16px;
+}
+
+/* System preference is the default until the user explicitly toggles (see
+   app.js initTheme) — at that point [data-theme] below always wins. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318;
+    --surface: #1b1e26;
+    --surface-2: #262a35;
+    --text: #f1f2f4;
+    --text-dim: #9aa0ac;
+    --accent: #7c5cff;
+    --danger: #ff5c6c;
+    --ok: #3ddc84;
+  }
+}
+
+:root[data-theme="dark"] {
   --bg: #111318;
   --surface: #1b1e26;
   --surface-2: #262a35;
@@ -8,7 +35,6 @@
   --accent: #7c5cff;
   --danger: #ff5c6c;
   --ok: #3ddc84;
-  font-size: 16px;
 }
 
 * {
@@ -50,6 +76,21 @@ body {
   font-size: 0.85rem;
 }
 
+.icon-button {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--surface-2);
+  border-radius: 0.4rem;
+  width: 2rem;
+  height: 2rem;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .admin-toggle {
   background: var(--surface);
   color: var(--text-dim);
@@ -77,6 +118,40 @@ body.is-admin .admin-only {
   display: revert;
 }
 
+/* Drag handle / remove button on a queue item: visible to everyone unless
+   an admin has restricted them (see src/settings.js, app.js
+   queueControlsVisible()) — a *different* condition from .admin-only above,
+   which is always isAdmin regardless of that setting. */
+.queue-controls-only {
+  display: none;
+}
+
+body.queue-controls-visible .queue-controls-only {
+  display: revert;
+}
+
+.admin-settings {
+  background: var(--surface);
+  border-radius: 0.75rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.switch-row input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -100,6 +175,7 @@ body.is-admin .admin-only {
   padding: 1.5rem;
   width: 100%;
   max-width: 20rem;
+  text-align: center;
 }
 
 .modal h2 {
@@ -151,6 +227,38 @@ body.is-admin .admin-only {
   color: var(--text);
 }
 
+#qr-image {
+  width: min(60vw, 220px);
+  height: min(60vw, 220px);
+  background: white;
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+  box-sizing: border-box;
+  margin: 0 auto;
+  display: block;
+}
+
+.qr-pin-block {
+  margin-top: 1rem;
+}
+
+.qr-pin-label {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+
+.qr-pin {
+  display: inline-block;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.3rem;
+  background: var(--surface-2);
+  border-radius: 0.5rem;
+  padding: 0.25rem 0.75rem;
+}
+
 .connection-dot {
   width: 0.65rem;
   height: 0.65rem;
@@ -196,7 +304,7 @@ body.is-admin .admin-only {
   min-width: 1.25rem;
   padding: 0 0.35rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(127, 127, 127, 0.3);
   font-size: 0.75rem;
   line-height: 1.25rem;
 }
@@ -286,11 +394,18 @@ main {
   font-size: 1.1rem;
   font-weight: 700;
   cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
 }
 
 .song-action.add {
   background: var(--accent);
   color: white;
+}
+
+/* Transient confirmation after a successful add (see app.js flashAdded) —
+   on top of the toast, which is easy to miss. */
+.song-action.add.added {
+  background: var(--ok);
 }
 
 .song-action.remove {

@@ -15,6 +15,8 @@
         <option value="de">Deutsch</option>
         <option value="ru">Русский</option>
       </select>
+      <button type="button" id="theme-toggle" class="icon-button" data-i18n-aria-label="theme.toggle" aria-label="Toggle light/dark theme">🌙</button>
+      <button type="button" id="qr-toggle" class="icon-button" data-i18n-aria-label="qr.show" aria-label="Show join QR code">▦</button>
       <button type="button" id="admin-toggle" class="admin-toggle" data-i18n="admin.unlock">Admin</button>
       <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
     </div>
@@ -28,6 +30,26 @@
       <div class="modal-actions">
         <button type="button" id="admin-pin-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
         <button type="button" id="admin-pin-submit" class="modal-button primary" data-i18n="admin.submit">Unlock</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="qr-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="qr.title">Scan to join</h2>
+      <div id="qr-content" hidden>
+        <img id="qr-image" alt="QR code to join" />
+        <div class="qr-pin-block">
+          <span class="qr-pin-label" data-i18n="host.adminPin">Admin PIN</span>
+          <span id="qr-pin" class="qr-pin"></span>
+        </div>
+      </div>
+      <p id="qr-unavailable" class="modal-error" hidden data-i18n="host.noNetwork">
+        Could not detect a network address. Connect phones to this host's network, then open this
+        server's address manually.
+      </p>
+      <div class="modal-actions">
+        <button type="button" id="qr-close" class="modal-button primary" data-i18n="admin.cancel">Cancel</button>
       </div>
     </div>
   </div>
@@ -57,6 +79,13 @@
           <input id="key-slider" type="range" min="-12" max="12" step="1" value="0" />
         </div>
         <p id="playback-status" class="playback-status" hidden></p>
+      </div>
+
+      <div class="admin-settings admin-only">
+        <label class="switch-row">
+          <span data-i18n="settings.restrictQueueControls">Restrict queue controls to admins only</span>
+          <input type="checkbox" id="restrict-queue-controls-checkbox" />
+        </label>
       </div>
 
       <ul id="queue-list" class="song-list sortable"></ul>

@@ -5,10 +5,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project status
 
 Phases 1 (shared backend core), 2 (song index + search), 3 (frontend webapp), and 4
-(admin/PIN flow + QR generation) are done — see `plan.md` → Build Phases for what's done
-and what's next. `plan.md` is the authoritative design doc — read it in full before
-starting any implementation work; the summary below exists so you don't have to re-read
-it on every task, but defer to `plan.md` itself if anything here goes stale.
+(admin/PIN flow + QR generation) are done, plus a round of post-Phase-4 feature requests
+(theme toggle, in-app QR modal, settings-gated queue controls, scan caching — see
+`plan.md`'s "Interim" sections) — see `plan.md` → Build Phases for what's done and what's
+next. `plan.md` is the authoritative design doc — read it in full before starting any
+implementation work; the summary below exists so you don't have to re-read it on every
+task, but defer to `plan.md` itself if anything here goes stale.
 
 ## Commands
 
@@ -22,7 +24,15 @@ it on every task, but defer to `plan.md` itself if anything here goes stale.
 - `npm start` — run the server (`src/server.js`), serves the frontend at `/` and listens
   on `$PORT` or 3000. Set `$MEDIA_DIR` to a folder of mkv/mp4/m4a files to get a non-empty
   song index; without it the server still starts, just with an empty index (same
-  graceful-degradation pattern as a missing mpv connection).
+  graceful-degradation pattern as a missing mpv connection). Pointing it at a large
+  folder means the app is unreachable until the boot-time scan finishes (minutes, not
+  seconds, for a few thousand files) — watch the console for `Song index: scanning...`
+  progress lines rather than assuming it's hung.
+- `launch.bat` (repo root, Windows) — double-click launcher for non-CLI use: prompts for
+  and persists `MEDIA_DIR` via `setx` on first run, starts the server in its own console
+  window, polls until it's reachable, then opens both the main app and `/host.html` (the
+  one to put on a TV) in the default browser. Not run from `npm`/`node` directly; it's a
+  convenience wrapper around the same `npm start`.
 - `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
 - `node --test test/queue.test.js` — run a single test file the same way.
 - No linter/formatter configured yet.
@@ -46,6 +56,31 @@ caused a real hang (not a timeout) when first written; wrong pattern is
 Separately, if a test uses the global `fetch`, call `server.closeAllConnections()` before
 `server.close()` in teardown — undici's keep-alive pool can otherwise leave a socket open
 past the end of the test.
+
+A third, distinct gotcha (`test/mpv.test.js`): `node:events`' `once(emitter, name)` has a
+documented special case — it *also* implicitly races against that emitter's `'error'`
+event, and **rejects** if `'error'` fires first, even when `'error'` already has its own
+separate `.on()` listener elsewhere. `MpvClient` legitimately emits `'error'` on every
+failed connection attempt (see the mpv control entry below), so `await once(client,
+'disconnect')` in a test scenario where every attempt fails (e.g. no server listening at
+all) hits an unhandled promise rejection and **crashes the whole test process** — not a
+timeout, not a failure, a crash, with zero test output. Don't use `once()` for a
+non-`'error'` event on an emitter that's concurrently emitting `'error'`; instead have a
+persistent `.on(name, ...)` listener push into an array and poll/wait on that array's
+length (see `waitForLength()` in `test/mpv.test.js`).
+
+A fourth gotcha, in `test/server.test.js`'s own `startServer()` helper: `createApp()` and
+`attachWebSocketServer()` each default an unpassed `playback`/`settings` argument to
+their *own* `new PlaybackController(null)`/`new Settings()` — correct in production,
+where `main()` always constructs one and passes the same instance to both, but the test
+helper was calling both with the raw (possibly `undefined`) argument, so a test that
+didn't explicitly construct and pass a shared instance got two independent ones. A change
+made through one (e.g. `POST /api/settings`, routed through `createApp`'s instance) then
+never reached the other's WS `'change'` listener, and a test awaiting that broadcast hung
+forever — `startServer()` now does `playback ?? new PlaybackController(null)` /
+`settings ?? new Settings()` once and passes the same instance to both calls. If you add
+another stateful, broadcast-driving object to `createApp`/`attachWebSocketServer`, share
+it the same way in the test helper — don't let each call default independently.
 
 ### Frontend gotcha specific to this codebase
 
@@ -124,11 +159,15 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   trusting client-supplied positions. This is the whole race-safety strategy; there's no
   separate locking.
 - **mpv control** (`src/mpv.js`, implemented): JSON IPC client over the path
-  `getMpvIpcPath()` returns — get/set property, auto-reconnect with a fixed delay on
-  disconnect, request/response correlated by `request_id`. Does not spawn the mpv process
-  itself yet (that's a natural next step, not yet wired up); it just connects to an
-  already-running mpv's `--input-ipc-server` socket and retries in the background if one
-  isn't there.
+  `getMpvIpcPath()` returns — get/set property, auto-reconnect with **exponential backoff**
+  (base `reconnectDelayMs`, doubling each failed attempt up to `maxReconnectDelayMs`,
+  default 30s, resetting to the base on a successful connect), request/response correlated
+  by `request_id`. Does not spawn the mpv process itself yet (that's a natural next step,
+  not yet wired up); it just connects to an already-running mpv's `--input-ipc-server`
+  socket and retries in the background if one isn't there. The backoff isn't cosmetic —
+  a real run produced dozens of "mpv IPC disconnected, retrying..." lines within a couple
+  of minutes at the original fixed 2s retry, since nothing spawns mpv automatically yet
+  and this is every user's experience before Phase 5.
 - **Playback controls** (`src/playback.js`, implemented): `PlaybackController` wraps an
   `MpvClient` and is the source of truth for current speed/key — mpv itself has no
   reliable getter for the rubberband filter's runtime pitch state. Two mechanisms,
@@ -157,7 +196,11 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   doesn't change. Search is `GET /api/songs?q=...` (Fuse.js, empty query returns
   everything); `GET /api/songs/:id` looks up one song. `$MEDIA_DIR` is a stopgap for the
   still-open "media folder location" question below — there's no frontend yet to drive a
-  real first-run config step.
+  real first-run config step. `scanMediaFolder`'s `onProgress(done, total)` callback (used
+  by `buildSongIndex()` in `server.js`, throttled to one log line per 10s) exists because a
+  multi-minute scan with zero output in between is indistinguishable from a hang — a real
+  user hit exactly this confusion pointing `MEDIA_DIR` at a ~8000-file drive and reported
+  "nothing happens" after several minutes of legitimately-still-scanning silence.
 
   All of the above (filename-first precedence, hyphen-in-name handling, karaoke-suffix
   stripping, and probe concurrency) came from testing against the user's real ~8000-file
@@ -179,15 +222,38 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   in-memory token (`Authorization: Bearer <token>`); `GET /api/admin/session` (itself
   admin-gated) lets a phone check whether a token it already has (from `localStorage`)
   is still valid — tokens don't survive a server restart, only the process lifetime, same
-  as the PIN itself. Gated routes: `DELETE /api/queue/:id`, `POST /api/queue/reorder`,
-  `POST /api/playback/speed`, `POST /api/playback/key`. `GET /api/queue`, `POST
-  /api/queue` (add), and all of `/api/songs` stay open — the plan's split is "regular
-  phones append; admin phones reorder queue, set key/speed" (delete was folded into
-  admin too, by inference: it's the same "modify someone else's queue entry" class of
-  action as reorder, not explicitly called out in `plan.md` either way). No rate limiting
-  on login attempts — deliberate, not an oversight: this is a courtesy gate for a private
-  LAN/hotspot with people already in the room, not a defense against a real attacker (see
-  `plan.md` → Phase 4 and its Explicitly Out of Scope section).
+  as the PIN itself. `POST /api/playback/speed`/`key` are unconditionally admin-gated.
+  `DELETE /api/queue/:id` and `POST /api/queue/reorder` are only *conditionally*
+  admin-gated — see Settings below, this changed after initial Phase 4 delivery. `GET
+  /api/queue`, `POST /api/queue` (add), and all of `/api/songs` stay open. No rate
+  limiting on login attempts — deliberate, not an oversight: this is a courtesy gate for a
+  private LAN/hotspot with people already in the room, not a defense against a real
+  attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
+- **Settings** (`src/settings.js`, implemented): small `Settings` class, same
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Currently
+  one flag: `restrictQueueControlsToAdmin`, **defaults to `false`** (open to everyone) —
+  added by explicit request after Phase 4 shipped reorder/remove as unconditionally
+  admin-only; the ask was "open by default, with an admin opt-in to restrict," not the
+  reverse. `GET /api/settings` is public (every client needs to know the current value to
+  decide whether to show its own queue controls); `POST /api/settings` is admin-gated.
+  `requireAdminIfRestricted()` in `server.js` wraps `DELETE /api/queue/:id` and `POST
+  /api/queue/reorder`, checking `settings.getState()` on each request rather than gating
+  unconditionally. Changes broadcast over WebSocket as `{type:'settings',
+  restrictQueueControlsToAdmin}`, same pattern as queue/playback, and are sent as part of
+  the initial three-message burst (`queue`, `playback`, `settings`, in that order) on a
+  new WS connection.
+- **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
+  `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
+  skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →
+  4ms) in this session. The cache key is deliberately `relativePath::size::mtimeMs` with
+  **no `mediaDir` or absolute path in it** — that's what lets the same USB drive hit the
+  cache even if it comes back under a different drive letter next time (the whole point,
+  per the request that prompted this). Caches `null` probe results too, not just truthy
+  ones — a file with no embedded tags is the majority case for this app's real libraries
+  (see the Song index entry above), so skipping that case would defeat most of the
+  benefit. `wrapProbeWithCache()` wraps the real probe function before it reaches
+  `buildSongRecord()`; the directory walk itself is never skipped (needed to correctly
+  detect added/removed files), only the expensive per-file probing.
 - **QR code / host display** (`src/hostInfo.js`, `public/host.html`, implemented):
   `buildHostInfo()` resolves a LAN URL once at boot — tries the platform adapter's hotspot
   IP detection first, then falls back to scanning `os.networkInterfaces()` — and renders
@@ -210,24 +276,53 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   keep that habit for anything touching network interface enumeration.
 - **Frontend** (`public/index.html`, `public/app.js`, `public/styles.css`, implemented):
   mobile-first single page, vanilla JS, no bundler/build step, served via
-  `express.static`. Search tab (debounced `GET /api/songs?q=`, tap to add) and Queue tab
-  (live via WebSocket, remove buttons, Sortable.js-driven drag-and-drop reorder posting
-  the new id order to `POST /api/queue/reorder` and refetching on a 409 conflict, speed/key
-  sliders). Admin-only controls (drag handle, remove button, both sliders) are CSS-hidden
-  for guests via a `body.is-admin` class toggle (`.admin-only` in `styles.css` — the
-  elements stay in the DOM either way, simpler than conditional templates) plus
-  Sortable's own `disabled` option as a second layer, both driven by `state.isAdmin` in
-  `app.js`'s `updateAdminUI()`. The header's Admin button opens a PIN-entry modal
-  (`#admin-modal`) wired to `src/auth.js`'s login flow; a successful login's token is
-  cached in `localStorage` and re-checked against `GET /api/admin/session` on every page
-  load (a stale token from a previous server run gets silently cleared, not surfaced as
-  an error). `public/app.js` structures its pure helpers (`escapeHtml`,
-  `formatSpeed`, `formatKey`, `songLabel`) to also load under `node:test` (checks
-  `typeof document === 'undefined'` and exports via `module.exports` in that branch) —
-  see `test/app.test.js`; that's the only part of the frontend with automated test
-  coverage, since there's no DOM-testing library (jsdom etc.) in the project. Verified
-  manually with Playwright (driven ad hoc from its global npx cache — see Commands above)
-  at both desktop and iPhone-13 viewport sizes; screenshots aren't kept in the repo.
+  `express.static`. Search tab (debounced `GET /api/songs?q=`, tap to add — a successful
+  add also flashes the button to a green checkmark for ~1.5s via `flashAdded()`, on top
+  of the toast, which is easy to miss) and Queue tab (live via WebSocket, remove buttons,
+  Sortable.js-driven drag-and-drop reorder posting the new id order to `POST
+  /api/queue/reorder` and refetching on a 409 conflict, speed/key sliders).
+
+  Two distinct visibility conditions, driven by different state, easy to conflate:
+  - `.admin-only` (CSS class + `body.is-admin`, driven purely by `state.isAdmin`) — the
+    speed/key sliders and the admin settings panel (`.admin-settings`). Always
+    admin-only, unaffected by the setting below.
+  - `.queue-controls-only` (CSS class + `body.queue-controls-visible`, driven by
+    `queueControlsVisible()` = `state.isAdmin || !state.settings.restrictQueueControlsToAdmin`)
+    — the drag handle and remove button on each queue item. Visible to everyone by
+    default; an admin can restrict it via the settings-panel checkbox
+    (`#restrict-queue-controls-checkbox`), which `POST`s to `/api/settings` and relies on
+    the WS `'settings'` broadcast (not an optimistic local update) to actually change
+    `state.settings` and re-render — keeps one source of truth. Both conditions use the
+    same "stays in the DOM, CSS-hidden" approach (simpler than conditional templates)
+    plus Sortable's own `disabled` option as a second layer for the drag case.
+
+  The header's Admin button opens a PIN-entry modal (`#admin-modal`) wired to
+  `src/auth.js`'s login flow; a successful login's token is cached in `localStorage` and
+  re-checked against `GET /api/admin/session` on every page load (a stale token from a
+  previous server run gets silently cleared, not surfaced as an error). A QR button
+  (`#qr-toggle`) opens a modal (`#qr-modal`) fetching the same public
+  `GET /api/admin/display-info` that `host.html` uses — added by explicit request so a
+  phone in-hand doesn't need to navigate to a separate page to find the join code.
+
+  A theme toggle (`#theme-toggle`) switches `<html data-theme>` between `light`/`dark`,
+  persisted to `localStorage`; with nothing stored yet it follows
+  `prefers-color-scheme` once, then always explicit after the first toggle — a plain
+  two-state toggle, not a three-way light/dark/system picker, per what was asked for.
+  `styles.css`'s custom properties are light-first at `:root`, with a
+  `prefers-color-scheme: dark` media query (guarded `:not([data-theme="light"])`) and an
+  explicit `[data-theme="dark"]` block providing the same dark values — the redundancy
+  is deliberate (the explicit block must win over the media query once the user has
+  toggled). Any new themed color needs both blocks kept in sync, not just one.
+
+  `public/app.js` structures its pure helpers (`escapeHtml`, `formatSpeed`, `formatKey`,
+  `songLabel`) to also load under `node:test` (checks `typeof document === 'undefined'`
+  and exports via `module.exports` in that branch) — see `test/app.test.js`; that's the
+  only part of the frontend with automated test coverage, since there's no DOM-testing
+  library (jsdom etc.) in the project. Verified manually with Playwright (driven ad hoc
+  from its global npx cache — see Commands above) at both desktop and iPhone-13 viewport
+  sizes, in both themes, and across two isolated browser contexts to confirm a
+  guest-session's WS-driven UI actually reacts to another (admin) session's settings
+  change; screenshots aren't kept in the repo.
 - **i18n** (`public/i18n.js`, implemented): English/German/Russian, added mid-Phase-3 by
   request. Same load-both-in-browser-and-node:test pattern as `app.js`; see
   `test/i18n.test.js`, which asserts all three locales carry the exact same key set — the

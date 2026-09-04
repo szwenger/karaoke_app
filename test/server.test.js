@@ -8,12 +8,22 @@ const { Queue } = require('../src/queue');
 const { SongIndex } = require('../src/songIndex');
 const { PlaybackController } = require('../src/playback');
 const { AdminAuth } = require('../src/auth');
+const { Settings } = require('../src/settings');
 
-async function startServer({ songIndex, playback, adminAuth, hostInfo } = {}) {
+async function startServer({ songIndex, playback, adminAuth, hostInfo, settings } = {}) {
   const queue = new Queue();
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo);
+  // createApp() and attachWebSocketServer() each default an unpassed
+  // playback/settings to their own new instance — fine in production
+  // (main() always constructs and shares one), but here it would silently
+  // give the two calls different instances, so a change made through one
+  // (e.g. POST /api/settings, routed through createApp's instance) would
+  // never reach the other's WS broadcast listener. Share explicitly instead
+  // of relying on each function's own default.
+  const sharedPlayback = playback ?? new PlaybackController(null);
+  const sharedSettings = settings ?? new Settings();
+  const app = createApp(queue, songIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings);
   const server = http.createServer(app);
-  attachWebSocketServer(server, queue, songIndex, playback);
+  attachWebSocketServer(server, queue, songIndex, sharedPlayback, sharedSettings);
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
@@ -166,17 +176,39 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
     const ws = new WebSocket(wsUrl);
     const inbox = collectMessages(ws);
     await once(ws, 'open');
-    await inbox.waitFor(2);
+    await inbox.waitFor(3);
 
     assert.deepEqual(inbox.messages[0], { type: 'queue', queue: [] });
     assert.deepEqual(inbox.messages[1], { type: 'playback', speed: 1, keySemitones: 0 });
+    assert.deepEqual(inbox.messages[2], { type: 'settings', restrictQueueControlsToAdmin: false });
 
     await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
-    await inbox.waitFor(3);
-    const update = inbox.messages[2];
+    await inbox.waitFor(4);
+    const update = inbox.messages[3];
     assert.equal(update.type, 'queue');
     assert.equal(update.queue.length, 1);
     assert.equal(update.queue[0].songId, 'song-a');
+
+    ws.close();
+    await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('WebSocket clients receive live settings broadcasts', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl, wsUrl } = await startServer({ adminAuth });
+  try {
+    const ws = new WebSocket(wsUrl);
+    const inbox = collectMessages(ws);
+    await once(ws, 'open');
+    await inbox.waitFor(3);
+
+    await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true }, { token });
+    await inbox.waitFor(4);
+    assert.deepEqual(inbox.messages[3], { type: 'settings', restrictQueueControlsToAdmin: true });
 
     ws.close();
     await once(ws, 'close');
@@ -199,7 +231,7 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
     const ws = new WebSocket(wsUrl);
     const inbox = collectMessages(ws);
     await once(ws, 'open');
-    await inbox.waitFor(2);
+    await inbox.waitFor(3);
 
     const speedRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.5 }, { token });
     assert.equal(speedRes.status, 200);
@@ -216,9 +248,9 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
     assert.equal(badRes.status, 400);
 
     // Both changes should have broadcast over the already-open WS connection.
-    await inbox.waitFor(4);
-    assert.deepEqual(inbox.messages[2], { type: 'playback', speed: 1.5, keySemitones: 0 });
-    assert.deepEqual(inbox.messages[3], { type: 'playback', speed: 1.5, keySemitones: -3 });
+    await inbox.waitFor(5);
+    assert.deepEqual(inbox.messages[3], { type: 'playback', speed: 1.5, keySemitones: 0 });
+    assert.deepEqual(inbox.messages[4], { type: 'playback', speed: 1.5, keySemitones: -3 });
 
     ws.close();
     await once(ws, 'close');
@@ -240,24 +272,67 @@ test('playback endpoints return 503 when mpv is not connected (with a valid admi
   }
 });
 
-test('admin-gated endpoints reject without a valid token', async () => {
+test('speed/key stay unconditionally admin-gated regardless of the queue-controls setting', async () => {
   const adminAuth = new AdminAuth('1234');
   const { server, baseUrl } = await startServer({ adminAuth });
   try {
-    const noToken = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: [] });
+    const noToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 });
     assert.equal(noToken.status, 401);
-
-    const badToken = await request(baseUrl, 'DELETE', '/api/queue/some-id', undefined, { token: 'not-a-real-token' });
+    const badToken = await request(baseUrl, 'POST', '/api/playback/key', { semitones: 2 }, { token: 'not-a-real-token' });
     assert.equal(badToken.status, 401);
-
-    const speedNoToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 });
-    assert.equal(speedNoToken.status, 401);
 
     // Unauthenticated actions that were never gated stay open.
     const searchRes = await request(baseUrl, 'GET', '/api/songs');
     assert.equal(searchRes.status, 200);
     const addRes = await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
     assert.equal(addRes.status, 201);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('queue reorder/remove are open to everyone by default (restrictQueueControlsToAdmin defaults to false)', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const created = (await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' })).json();
+    const removeRes = await request(baseUrl, 'DELETE', `/api/queue/${created.id}`);
+    assert.equal(removeRes.status, 204);
+
+    const reorderRes = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: [] });
+    assert.equal(reorderRes.status, 200);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('an admin can restrict queue reorder/remove to admins only via POST /api/settings', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const settings = new Settings();
+  const { server, baseUrl } = await startServer({ adminAuth, settings });
+  try {
+    // GET /api/settings is public.
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/settings')).json(), { restrictQueueControlsToAdmin: false });
+
+    // Changing it requires admin auth.
+    const unauthedChange = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true });
+    assert.equal(unauthedChange.status, 401);
+
+    const changeRes = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true }, { token });
+    assert.equal(changeRes.status, 200);
+    assert.deepEqual(changeRes.json(), { restrictQueueControlsToAdmin: true });
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/settings')).json(), { restrictQueueControlsToAdmin: true });
+
+    // Now reorder/remove require admin auth too.
+    const created = (await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' })).json();
+    const removeNoToken = await request(baseUrl, 'DELETE', `/api/queue/${created.id}`);
+    assert.equal(removeNoToken.status, 401);
+    const removeWithToken = await request(baseUrl, 'DELETE', `/api/queue/${created.id}`, undefined, { token });
+    assert.equal(removeWithToken.status, 204);
+
+    // Invalid setting value is rejected.
+    const badValue = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: 'yes' }, { token });
+    assert.equal(badValue.status, 400);
   } finally {
     closeServer(server);
   }

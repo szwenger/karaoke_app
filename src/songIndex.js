@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const Fuse = require('fuse.js');
+const { wrapProbeWithCache } = require('./scanCache');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
 
@@ -115,23 +116,45 @@ async function walk(dir) {
 // improvement, i.e. this is I/O-bound past that point, not CPU-bound.
 const DEFAULT_PROBE_CONCURRENCY = 8;
 
-async function mapWithConcurrency(items, limit, fn) {
+async function mapWithConcurrency(items, limit, fn, onItemDone) {
   const results = new Array(items.length);
   let nextIndex = 0;
+  let completed = 0;
   async function worker() {
     for (;;) {
       const index = nextIndex++;
       if (index >= items.length) return;
       results[index] = await fn(items[index], index);
+      completed++;
+      onItemDone?.(completed, items.length);
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
 }
 
-async function scanMediaFolder(mediaDir, { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY } = {}) {
+// A multi-thousand-file scan takes minutes (see the concurrency comment
+// above) with zero output otherwise — found via real use that this is
+// genuinely indistinguishable from a hang without something in between
+// "started" and "found N songs". onFilesFound fires once, right after the
+// (fast) directory walk completes and before any probing starts, so a
+// caller can warn upfront about scan time; onProgress is optional and
+// unthrottled here; callers should throttle their own logging (see
+// buildSongIndex in server.js), since calling back on every single file
+// would just trade one silent wait for a different kind of flood.
+//
+// `cache`, if given (see src/scanCache.js), is a plain object threaded
+// through to wrap the probe function — repeated scans of the same files
+// (by relative path + size + mtime, not by mediaDir) skip ffprobe entirely
+// on a cache hit. Mutated in place; the caller owns loading/saving it.
+async function scanMediaFolder(
+  mediaDir,
+  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache } = {},
+) {
   const filePaths = await walk(mediaDir);
-  return mapWithConcurrency(filePaths, concurrency, (filePath) => buildSongRecord(mediaDir, filePath, probe));
+  onFilesFound?.(filePaths.length);
+  const effectiveProbe = cache ? wrapProbeWithCache(probe, cache, mediaDir) : probe;
+  return mapWithConcurrency(filePaths, concurrency, (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe), onProgress);
 }
 
 class SongIndex {

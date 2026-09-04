@@ -12,17 +12,28 @@ class MpvClient extends EventEmitter {
   #nextRequestId = 1;
   #pending = new Map();
   #reconnectDelayMs;
+  #maxReconnectDelayMs;
+  #currentReconnectDelayMs;
   #reconnectTimer = null;
   #closed = true;
 
-  constructor(ipcPath, { reconnectDelayMs = 2000 } = {}) {
+  // Backs off exponentially (capped) rather than retrying at a fixed
+  // interval forever. Found via real use: with mpv not auto-launched yet
+  // (see the comment on connectMpv() in server.js), a fixed 2s retry floods
+  // the console with "mpv IPC disconnected, retrying..." indefinitely for
+  // anyone running the server without mpv already up — which is everyone
+  // before Phase 5. Resets to the base delay on a successful connect.
+  constructor(ipcPath, { reconnectDelayMs = 2000, maxReconnectDelayMs = 30_000 } = {}) {
     super();
     this.#path = ipcPath;
     this.#reconnectDelayMs = reconnectDelayMs;
+    this.#maxReconnectDelayMs = maxReconnectDelayMs;
+    this.#currentReconnectDelayMs = reconnectDelayMs;
   }
 
   connect() {
     this.#closed = false;
+    this.#currentReconnectDelayMs = this.#reconnectDelayMs;
     this.#openSocket();
   }
 
@@ -60,7 +71,10 @@ class MpvClient extends EventEmitter {
     const socket = net.createConnection(this.#path);
     this.#socket = socket;
 
-    socket.on('connect', () => this.emit('connect'));
+    socket.on('connect', () => {
+      this.#currentReconnectDelayMs = this.#reconnectDelayMs;
+      this.emit('connect');
+    });
     socket.on('data', (chunk) => this.#handleData(chunk));
     // 'close' always follows 'error' for a socket, so reconnect scheduling
     // lives only in the 'close' handler to avoid double-scheduling.
@@ -76,7 +90,8 @@ class MpvClient extends EventEmitter {
 
   #scheduleReconnect() {
     clearTimeout(this.#reconnectTimer);
-    this.#reconnectTimer = setTimeout(() => this.#openSocket(), this.#reconnectDelayMs);
+    this.#reconnectTimer = setTimeout(() => this.#openSocket(), this.#currentReconnectDelayMs);
+    this.#currentReconnectDelayMs = Math.min(this.#currentReconnectDelayMs * 2, this.#maxReconnectDelayMs);
   }
 
   #handleData(chunk) {

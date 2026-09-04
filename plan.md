@@ -286,6 +286,98 @@ business logic.
     the guest view. Zero unexpected console errors (the one seen was the intentionally
     triggered wrong-PIN 401, same pattern as the mpv-503 case in Phase 3).
 
+### Interim — first real double-click launch (2026-09-04)
+
+Between Phase 4 and Phase 5: the user tried actually launching the app outside a CLI for
+the first time (connecting an external display), which surfaced two real gaps no test
+suite had caught, plus prompted a small deliverable neither Phase 1-4 covered:
+
+- **`launch.bat` added** (repo root, Windows) — there was no non-CLI way to start this at
+  all before. Prompts for and permanently saves `MEDIA_DIR` via `setx` on first run,
+  starts the server in its own console window, polls until reachable, then opens both the
+  main app and `/host.html` in the default browser. Caught and fixed a real quoting bug
+  while writing it (nested quotes around the script's own path would've broken if it ever
+  lived somewhere with spaces) before ever running it.
+- **Pointed `MEDIA_DIR` at the full ~8000-file `D:\` drive and it looked hung.** It
+  wasn't — `Song index: found 8077 song(s) in D:\` and `karaoke server listening...`
+  both eventually printed — but the boot-time scan (Phase 2's ~5-minute estimate,
+  confirmed accurate here) produces **zero console output** while it runs, which is
+  genuinely indistinguishable from a hang. Fixed with a time-throttled (one line per 10s,
+  not per-file) `onProgress` callback threaded through `scanMediaFolder` →
+  `buildSongIndex()` in `server.js`. While diagnosing this live, a competing scan was
+  accidentally started against the same drive to investigate — confirmed via per-process
+  CPU-time tracking that it wasn't the cause and wasn't slowing down the user's real scan,
+  then killed before it could interfere further.
+- **The mpv reconnect loop floods the console.** With no mpv process auto-spawned yet
+  (see mpv control in `CLAUDE.md`), every user before Phase 5 sees
+  "mpv IPC disconnected, retrying..." at a fixed 2s interval — the user's own real log
+  had dozens of these within a couple of minutes. Fixed with exponential backoff (2s → 4s
+  → ... capped at 30s, resetting to 2s on a successful connect) in `src/mpv.js`.
+- **A genuine Node.js testing pitfall found writing the backoff test:** `events.once()`
+  implicitly races against an emitter's `'error'` event and rejects if it fires first,
+  even with a separate `.on('error', ...)` listener already registered — crashed the test
+  process outright (unhandled rejection, zero output) the first time this was written,
+  reliably, in the "no server listening at all" scenario where every attempt legitimately
+  errors. Documented in `CLAUDE.md`; fixed by polling a persistent listener's array
+  instead of `once()` for events on emitters that also emit `'error'`.
+
+Two leftover `node --test` processes from earlier in this session were also found still
+running (from an unrelated earlier crash) while investigating the "hung" report and
+cleaned up — unrelated to the app itself, a housekeeping note only.
+
+### Interim — feedback from showing the frontend to a real second user (2026-09-04)
+
+The user showed the Phase 3/4 frontend to their wife, which produced five concrete
+requirements, plus one more added moments later. All implemented and tested (79 tests
+passing) in the same pass:
+
+1. **Better visible feedback when adding a song.** The toast alone was easy to miss.
+   Added a transient green-checkmark flash on the "+" button itself
+   (`flashAdded()` in `app.js`, ~1.5s), on top of the existing toast.
+2. **Light/dark theme toggle.** `styles.css` previously only had dark values despite
+   declaring `color-scheme: light dark` — the light half of that declaration was a lie
+   until now. Added a real light palette, a `data-theme` attribute + toggle button, and
+   `prefers-color-scheme` as the default before the first explicit toggle. See CLAUDE.md
+   for the light-first/dark-override CSS structure and why both blocks must stay in sync.
+3. **Queue reorder/remove open to everyone by default, admin can restrict.** Phase 4
+   had shipped these as unconditionally admin-only — the ask was the opposite default
+   with an admin opt-in, not a bug in Phase 4 so much as a real requirement that only
+   surfaced once someone besides the primary user actually tried the app. Added
+   `src/settings.js` (`Settings`, defaults `restrictQueueControlsToAdmin: false`),
+   `GET`/`POST /api/settings`, and conditional gating (`requireAdminIfRestricted()`) in
+   place of the previous unconditional `adminAuth.middleware()` on those two routes.
+   Verified with two separate Playwright browser contexts — one acting as admin toggling
+   the setting, a completely independent one (fresh, no admin token) confirming it lost
+   both the UI controls *and* server-side access (401 on a direct API call) — not just
+   that the admin's own page updated.
+4. **Local cache for scanned libraries ("same flash drive reused").** `src/scanCache.js`
+   — see CLAUDE.md for the key design (relative path + size + mtime, no mediaDir/absolute
+   path, so a drive-letter change on replug still hits the cache) and the 250x measured
+   speedup. This is what actually makes requirement 5 below sustainable — the first scan
+   of a large library is still slow, but every subsequent one on the same files is now
+   nearly instant.
+5. **Startup console warning for long scan times**, to prevent the exact "nothing
+   happens" confusion from the previous Interim section happening to someone else.
+   `scanMediaFolder()` gained an `onFilesFound(total)` callback, fired once right after
+   the (fast) directory walk completes and before any probing starts, so
+   `buildSongIndex()` in `server.js` can print an upfront "found N files, this can take a
+   while" line rather than only the periodic heartbeat added last time.
+6. **QR code reachable from inside the app, not only the separate host.html page**
+   (added as a follow-up message right after the other five). A QR button in the header
+   opens a modal (`#qr-modal`) that fetches the same public `GET /api/admin/display-info`
+   `host.html` already used — no new backend endpoint needed, `host.html` still exists
+   unchanged for the dedicated TV display use case.
+
+One real bug surfaced while testing #3, in the *test* infrastructure, not production
+code: `test/server.test.js`'s `startServer()` helper passed `playback`/`settings`
+straight through to both `createApp()` and `attachWebSocketServer()`, and when a test
+didn't explicitly construct one, each call defaulted to its own separate instance — so a
+settings change made through one was invisible to the other's WS broadcast listener,
+and a test awaiting that broadcast hung forever with zero output. Production `main()`
+was never affected (it always constructs and shares one instance correctly); see
+CLAUDE.md's testing-gotchas section for the fix and why it's worth remembering for any
+future stateful/broadcasting object added to `createApp`/`attachWebSocketServer`.
+
 ### Phase 5 — Windows Integration Testing
 - Real files, real TV via HDMI, multiple real phones joining the Windows-hosted
   hotspot (or existing network, depending on Phase 0 outcome).
