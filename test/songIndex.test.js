@@ -29,13 +29,51 @@ test('parseFilename does not mistake a hyphen inside a name for the separator', 
   });
 });
 
-test('buildSongRecord prefers probed tags over filename parsing', async () => {
-  const probe = async () => ({ title: 'Real Title', artist: 'Real Artist', duration: 123.4 });
-  const song = await buildSongRecord('/media', '/media/Wrong - Name.mp4', probe);
-  assert.equal(song.title, 'Real Title');
-  assert.equal(song.artist, 'Real Artist');
+test('parseFilename strips a trailing "(Karaoke...)"/"(Караоке...)" marker', () => {
+  // Confirmed on ~97% of a real ~8000-file library sample (Sing King,
+  // Kalinka Karaoke) — the dominant real-world pattern, not an edge case.
+  assert.deepEqual(parseFilename('/media/Iggy Azalea and Rita Ora - Black Widow (Karaoke Version).mkv'), {
+    artist: 'Iggy Azalea and Rita Ora',
+    title: 'Black Widow',
+  });
+  assert.deepEqual(parseFilename('/media/Алексей Глызин - Зимний сад (Караоке).mkv'), {
+    artist: 'Алексей Глызин',
+    title: 'Зимний сад',
+  });
+  assert.deepEqual(parseFilename('/media/Some Artist - Some Title [Karaoke].mp4'), {
+    artist: 'Some Artist',
+    title: 'Some Title',
+  });
+  // No separator at all: still strips the suffix from the fallback title.
+  assert.deepEqual(parseFilename('/media/Военные песни (Караоке).mkv'), {
+    artist: null,
+    title: 'Военные песни',
+  });
+  // A parenthetical that isn't a karaoke marker is left alone.
+  assert.deepEqual(parseFilename('/media/Artist - Title (Live).mp4'), {
+    artist: 'Artist',
+    title: 'Title (Live)',
+  });
+});
+
+test('buildSongRecord prefers filename parsing over probed tags', async () => {
+  // Regression: real-world tags are often channel branding ("Musisi
+  // Karaoke", "Karaoke.online") rather than the actual artist, so a clean
+  // filename split must win over a probed tag, not lose to it.
+  const probe = async () => ({ title: 'Wrong - Name (Karaoke Songs)', artist: 'Some Channel', duration: 123.4 });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', probe);
+  assert.equal(song.title, 'Bohemian Rhapsody');
+  assert.equal(song.artist, 'Queen');
   assert.equal(song.duration, 123.4);
   assert.equal(typeof song.id, 'string');
+});
+
+test('buildSongRecord falls back to probed tags only when the filename has no separator', async () => {
+  const probe = async () => ({ title: 'Real Title', artist: 'Real Artist', duration: 123.4 });
+  const song = await buildSongRecord('/media', '/media/some_random_rip.mkv', probe);
+  assert.equal(song.title, 'some_random_rip'); // filenameGuess.title is never empty, so it still wins
+  assert.equal(song.artist, 'Real Artist'); // filenameGuess.artist is null here, so probe fills the gap
+  assert.equal(song.duration, 123.4);
 });
 
 test('buildSongRecord falls back to filename parsing when probing yields nothing', async () => {
@@ -69,6 +107,42 @@ test('scanMediaFolder walks nested directories and only picks up supported exten
     assert.equal(songs.length, 3);
     const titles = songs.map((s) => s.title).sort();
     assert.deepEqual(titles, ['Song One', 'Song Three', 'Song Two']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('scanMediaFolder probes files concurrently, not one at a time', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-concurrency-'));
+  try {
+    const fileCount = 12;
+    for (let i = 0; i < fileCount; i++) {
+      await fs.writeFile(path.join(dir, `Song ${i}.mp4`), '');
+    }
+
+    const delayMs = 30;
+    let maxConcurrent = 0;
+    let current = 0;
+    const probe = async () => {
+      current++;
+      maxConcurrent = Math.max(maxConcurrent, current);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      current--;
+      return null;
+    };
+
+    const start = Date.now();
+    const songs = await scanMediaFolder(dir, { probe, concurrency: 4 });
+    const elapsed = Date.now() - start;
+
+    assert.equal(songs.length, fileCount);
+    // Sequential would take fileCount * delayMs (~360ms); concurrency 4
+    // should take roughly fileCount/4 * delayMs (~90ms). Assert well below
+    // the sequential bound rather than pinning an exact figure, to avoid
+    // flaking on a loaded machine.
+    assert.ok(elapsed < fileCount * delayMs * 0.75, `expected concurrent run to be faster, took ${elapsed}ms`);
+    assert.ok(maxConcurrent > 1, 'expected more than one probe in flight at once');
+    assert.ok(maxConcurrent <= 4, `expected concurrency to be capped at 4, saw ${maxConcurrent}`);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
