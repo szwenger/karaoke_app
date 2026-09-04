@@ -4,16 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Phase 1 (shared backend core) is in progress — see `plan.md` → Build Phases for what's
-done and what's next. `plan.md` is the authoritative design doc — read it in full before
-starting any implementation work; the summary below exists so you don't have to re-read
-it on every task, but defer to `plan.md` itself if anything here goes stale.
+Phases 1 (shared backend core) and 2 (song index + search) are done — see `plan.md` →
+Build Phases for what's done and what's next. `plan.md` is the authoritative design doc —
+read it in full before starting any implementation work; the summary below exists so you
+don't have to re-read it on every task, but defer to `plan.md` itself if anything here
+goes stale.
 
 ## Commands
 
 - `npm install` — install dependencies (`express`, `ws`; no dev dependencies — tests use
   Node's built-in `node:test` runner).
-- `npm start` — run the server (`src/server.js`), listens on `$PORT` or 3000.
+- `npm start` — run the server (`src/server.js`), listens on `$PORT` or 3000. Set
+  `$MEDIA_DIR` to a folder of mkv/mp4/m4a files to get a non-empty song index; without it
+  the server still starts, just with an empty index (same graceful-degradation pattern as
+  a missing mpv connection).
 - `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
 - `node --test test/queue.test.js` — run a single test file the same way.
 - No linter/formatter configured yet.
@@ -102,9 +106,18 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   itself yet (that's a natural next step, not yet wired up); it just connects to an
   already-running mpv's `--input-ipc-server` socket and retries in the background if one
   isn't there.
-- **Song index**: not yet implemented. Planned: boot-time scan of a configured media
-  folder (mkv/mp4/m4a), `ffprobe` for metadata with filename-parsing fallback when tags
-  are inconsistent, Fuse.js for fuzzy search.
+- **Song index** (`src/songIndex.js`, implemented): boot-time recursive scan of
+  `$MEDIA_DIR` for mkv/mp4/m4a, `ffprobe` for title/artist/duration tags, falling back to
+  filename parsing (`"Artist - Title.ext"`, requiring whitespace around the hyphen so a
+  name like "a-ha" or "Blink-182" isn't split on its own internal hyphen — this was a real
+  bug caught by an end-to-end smoke test, see the regression test in
+  `test/songIndex.test.js`) when tags are missing. Song ids are a hash of the path
+  *relative to* `MEDIA_DIR`, so they stay stable if the media folder moves (e.g. a USB
+  drive remounting under a different letter/path) as long as its internal structure
+  doesn't change. Search is `GET /api/songs?q=...` (Fuse.js, empty query returns
+  everything); `GET /api/songs/:id` looks up one song. `$MEDIA_DIR` is a stopgap for the
+  still-open "media folder location" question below — there's no frontend yet to drive a
+  real first-run config step.
 - **Admin auth**: random PIN generated at boot and shown on the TV/host screen, no real
   accounts. Phones exchange the PIN once for an admin token kept in `localStorage`, sent
   as a header on privileged requests.

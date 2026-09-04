@@ -143,10 +143,17 @@ business logic.
 - Queue data structure + broadcast-on-change logic, with race-safe add/reorder.
 - Platform adapter interface defined, Windows implementation written first.
 
-### Phase 2 — Song Index + Search
+### Phase 2 — Song Index + Search — DONE (2026-09-04)
 - Boot-time scan of the configured media folder, `ffprobe` metadata extraction.
 - Fallback rules for inconsistently tagged/named files.
 - Fuse.js search endpoint.
+- **Result:** implemented in `src/songIndex.js`, wired into `src/server.js` via
+  `GET /api/songs` (search) and `GET /api/songs/:id`. Media folder is configured via a
+  `MEDIA_DIR` env var for now — see Open Question 3 below, not fully resolved. An
+  end-to-end smoke test (real ffprobe, real small audio files with/without tags) caught a
+  real bug: the filename-fallback regex split on *any* hyphen, so `a-ha - Take On Me.m4a`
+  parsed as artist "a" / title "ha - Take On Me". Fixed by requiring whitespace around the
+  separator hyphen; regression test added.
 
 ### Phase 3 — Frontend Webapp
 - Mobile-first single page: search/browse, add-to-queue, queue view.
@@ -204,6 +211,9 @@ business logic.
    require the user to have mpv installed and discoverable on PATH?
 3. **Media folder location:** fixed path convention per OS, or a first-run config
    step where the user points the app at their media folder (USB drive, etc.)?
+   - **Stopgap (2026-09-04):** neither, yet — a `MEDIA_DIR` env var, purely because
+     there's no frontend to drive a first-run config step until Phase 3. Still an open
+     decision for the real UX; revisit once the frontend exists.
 
 ## Explicitly Out of Scope (for now)
 - Persistent accounts/authentication beyond the PIN scheme.

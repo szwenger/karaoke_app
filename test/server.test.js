@@ -5,10 +5,11 @@ const { once } = require('node:events');
 const WebSocket = require('ws');
 const { createApp, attachWebSocketServer } = require('../src/server');
 const { Queue } = require('../src/queue');
+const { SongIndex } = require('../src/songIndex');
 
-async function startServer() {
+async function startServer({ songIndex } = {}) {
   const queue = new Queue();
-  const app = createApp(queue);
+  const app = createApp(queue, songIndex);
   const server = http.createServer(app);
   attachWebSocketServer(server, queue);
   server.listen(0);
@@ -52,6 +53,32 @@ function request(baseUrl, method, path, body) {
     req.end();
   });
 }
+
+test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'Bohemian Rhapsody', artist: 'Queen' },
+    { id: 'b', title: 'Take On Me', artist: 'a-ha' },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const allRes = await request(baseUrl, 'GET', '/api/songs');
+    assert.equal(allRes.json().length, 2);
+
+    const searchRes = await request(baseUrl, 'GET', '/api/songs?q=bohemian');
+    const results = searchRes.json();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].id, 'a');
+
+    const oneRes = await request(baseUrl, 'GET', '/api/songs/b');
+    assert.equal(oneRes.status, 200);
+    assert.equal(oneRes.json().title, 'Take On Me');
+
+    const missingRes = await request(baseUrl, 'GET', '/api/songs/nope');
+    assert.equal(missingRes.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
 
 test('POST /api/queue adds an item, GET reflects it', async () => {
   const { server, baseUrl } = await startServer();

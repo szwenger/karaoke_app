@@ -3,13 +3,24 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
+const { scanMediaFolder, SongIndex } = require('./songIndex');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
 
-function createApp(queue) {
+function createApp(queue, songIndex = new SongIndex()) {
   const app = express();
   app.use(express.json());
+
+  app.get('/api/songs', (req, res) => {
+    res.json(songIndex.search(req.query.q));
+  });
+
+  app.get('/api/songs/:id', (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song) return res.status(404).json({ error: 'not found' });
+    res.json(song);
+  });
 
   app.get('/api/queue', (req, res) => {
     res.json(queue.snapshot());
@@ -76,9 +87,30 @@ function connectMpv() {
   return mpv;
 }
 
-function main() {
+// MEDIA_DIR is a stopgap for plan.md's still-open "media folder location"
+// question (fixed OS convention vs. first-run config UI) — there's no
+// frontend yet to drive a config step, so an env var is the simplest thing
+// that lets Phase 2 be testable end to end. Revisit once Phase 3 lands.
+async function buildSongIndex() {
+  const mediaDir = process.env.MEDIA_DIR;
+  if (!mediaDir) {
+    console.warn('MEDIA_DIR not set — starting with an empty song index.');
+    return new SongIndex();
+  }
+  try {
+    const songs = await scanMediaFolder(mediaDir);
+    console.log(`Song index: found ${songs.length} song(s) in ${mediaDir}`);
+    return new SongIndex(songs);
+  } catch (err) {
+    console.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
+    return new SongIndex();
+  }
+}
+
+async function main() {
   const queue = new Queue();
-  const app = createApp(queue);
+  const songIndex = await buildSongIndex();
+  const app = createApp(queue, songIndex);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue);
   const mpv = connectMpv();
@@ -87,11 +119,11 @@ function main() {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
   });
 
-  return { app, server, wss, queue, mpv };
+  return { app, server, wss, queue, songIndex, mpv };
 }
 
 if (require.main === module) {
   main();
 }
 
-module.exports = { createApp, attachWebSocketServer, main };
+module.exports = { createApp, attachWebSocketServer, buildSongIndex, main };
