@@ -149,11 +149,35 @@ business logic.
 - Fuse.js search endpoint.
 - **Result:** implemented in `src/songIndex.js`, wired into `src/server.js` via
   `GET /api/songs` (search) and `GET /api/songs/:id`. Media folder is configured via a
-  `MEDIA_DIR` env var for now — see Open Question 3 below, not fully resolved. An
-  end-to-end smoke test (real ffprobe, real small audio files with/without tags) caught a
-  real bug: the filename-fallback regex split on *any* hyphen, so `a-ha - Take On Me.m4a`
-  parsed as artist "a" / title "ha - Take On Me". Fixed by requiring whitespace around the
-  separator hyphen; regression test added.
+  `MEDIA_DIR` env var for now — see Open Question 3 below, not fully resolved.
+  - Small synthetic smoke test (real ffprobe, real small audio files with/without tags)
+    caught a first bug: the filename-fallback regex split on *any* hyphen, so
+    `a-ha - Take On Me.m4a` parsed as artist "a" / title "ha - Take On Me". Fixed by
+    requiring whitespace around the separator hyphen; regression test added.
+  - Once the real ~8000-file USB library (Sing King, Kalinka Karaoke, MusisiKaraoke,
+    karaoke.online, mostly `.mkv`) was plugged in, ran the index against real data and
+    found three more things a synthetic test wouldn't have surfaced:
+    1. **Performance:** sequential `ffprobe` calls measured ~32 minutes for the full
+       library on this USB drive (0.2-0.4s/file × 8077). Fixed with bounded concurrency
+       (default 8; measured ~6.4x faster on a 60-file sample, ~5 min extrapolated for the
+       full library — tried concurrency 24 too, no further gain, i.e. I/O-bound past 8).
+    2. **Title noise:** ~97% of real filenames carry a trailing `"(Karaoke Version)"` /
+       `"(Караоке)"`-style marker (confirmed across the sampled library, not a guess).
+       Added stripping for it.
+    3. **Tag reliability:** the two providers that embed title/artist tags at all
+       (MusisiKaraoke, karaoke.online) write their own brand/channel name as ARTIST
+       regardless of the real performer, and a verbatim copy of the filename as TITLE —
+       actively worse than filename parsing. Flipped precedence so filename parsing wins
+       over probed tags (previously the reverse), probed tags now only fill gaps when the
+       filename itself doesn't parse into "A - B" shape.
+  - **Known limitation, left unfixed:** filename artist/title ordering isn't consistent
+    across providers — most use "Artist - Title", but MusisiKaraoke and karaoke.online use
+    "Title - Artist". No reliable way to detect which convention a given file follows from
+    the name alone, so those two providers get artist/title swapped (e.g. "24K Magic -
+    Bruno Mars (Karaoke...)" → artist "24K Magic", title "Bruno Mars"). Not auto-fixed: a
+    wrong per-provider heuristic risks being worse than a consistent, honest swap, and it
+    doesn't break search since Fuse.js matches both fields. Revisit if/when a config step
+    or per-folder override becomes worth building.
 
 ### Phase 3 — Frontend Webapp
 - Mobile-first single page: search/browse, add-to-queue, queue view.

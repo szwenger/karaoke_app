@@ -107,17 +107,33 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   already-running mpv's `--input-ipc-server` socket and retries in the background if one
   isn't there.
 - **Song index** (`src/songIndex.js`, implemented): boot-time recursive scan of
-  `$MEDIA_DIR` for mkv/mp4/m4a, `ffprobe` for title/artist/duration tags, falling back to
-  filename parsing (`"Artist - Title.ext"`, requiring whitespace around the hyphen so a
-  name like "a-ha" or "Blink-182" isn't split on its own internal hyphen — this was a real
-  bug caught by an end-to-end smoke test, see the regression test in
-  `test/songIndex.test.js`) when tags are missing. Song ids are a hash of the path
+  `$MEDIA_DIR` for mkv/mp4/m4a, filename parsing (`"Artist - Title.ext"`, requiring
+  whitespace around the hyphen so a name like "a-ha" or "Blink-182" isn't split on its own
+  internal hyphen; strips a trailing `"(Karaoke Version)"`/`"(Караоке)"`-style marker)
+  takes priority over `ffprobe` tags, which are only a last-resort fallback. Probes run
+  with limited concurrency (default 8), not sequentially. Song ids are a hash of the path
   *relative to* `MEDIA_DIR`, so they stay stable if the media folder moves (e.g. a USB
   drive remounting under a different letter/path) as long as its internal structure
   doesn't change. Search is `GET /api/songs?q=...` (Fuse.js, empty query returns
   everything); `GET /api/songs/:id` looks up one song. `$MEDIA_DIR` is a stopgap for the
   still-open "media folder location" question below — there's no frontend yet to drive a
   real first-run config step.
+
+  All of the above (filename-first precedence, hyphen-in-name handling, karaoke-suffix
+  stripping, and probe concurrency) came from testing against the user's real ~8000-file
+  library (Sing King, Kalinka Karaoke, MusisiKaraoke, karaoke.online), not synthetic data
+  — see `plan.md` → Phase 2 for the specifics and numbers. Two things found there and
+  *not* auto-fixed, worth knowing before touching this code again:
+  - **Embedded tags are unreliable in this domain.** Providers that write title/artist
+    tags at all (MusisiKaraoke, karaoke.online) put their own brand/channel name in
+    ARTIST regardless of the actual performer, and a verbatim copy of the filename in
+    TITLE. Don't reintroduce "prefer probed tags" as the default without new evidence.
+  - **Filename artist/title ordering isn't consistent across providers.** Most use
+    "Artist - Title"; MusisiKaraoke and karaoke.online use "Title - Artist". There's no
+    reliable way to detect which convention a given file follows from the filename alone,
+    so those two providers get artist/title swapped. Left as a known limitation rather
+    than guessed at, because it doesn't break search (Fuse.js matches both fields) and a
+    wrong per-provider heuristic risks being worse than an honest, consistent swap.
 - **Admin auth**: random PIN generated at boot and shown on the TV/host screen, no real
   accounts. Phones exchange the PIN once for an admin token kept in `localStorage`, sent
   as a header on privileged requests.
