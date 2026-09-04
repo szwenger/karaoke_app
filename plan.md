@@ -378,10 +378,70 @@ was never affected (it always constructs and shares one instance correctly); see
 CLAUDE.md's testing-gotchas section for the fix and why it's worth remembering for any
 future stateful/broadcasting object added to `createApp`/`attachWebSocketServer`.
 
-### Phase 5 — Windows Integration Testing
+### Phase 5 — Windows Integration Testing — IN PROGRESS (started 2026-09-04)
 - Real files, real TV via HDMI, multiple real phones joining the Windows-hosted
   hotspot (or existing network, depending on Phase 0 outcome).
 - Latency check on key/speed changes; queue race testing with concurrent adds.
+
+**Gap found opening this phase, addressed first:** none of Phases 1-4 ever made mpv
+actually play anything. Phase 1 built only an IPC *client* (`src/mpv.js`) that connects to
+a pipe — nothing spawned mpv or loaded a file into it, and nothing decided what should
+play next. Without that, there was nothing for a real TV to show, so "Phase 5" would have
+been untestable as originally scoped. Confirmed with the user before proceeding (two
+decisions: build the playback wiring now, and auto-advance defaults on but is admin-
+toggleable) rather than assume, since the exact behavior (auto-play vs. manual, whether
+removing the currently-playing item does something special) is real product design with
+real consequences for a live test session, not an implementation detail.
+
+**Result — playback wiring, done:**
+- `src/mpvProcess.js`: actually spawns mpv (`spawnMpv()`/`buildMpvArgs()`) with
+  `--idle=yes --force-window=yes --fullscreen --af=rubberband`; `server.js`'s `startMpv()`
+  calls this before connecting `MpvClient`, and also finally wires up
+  `platform.checkRubberbandSupport()` at boot (implemented in Phase 1's adapter, never
+  actually called anywhere until now) to warn if it's missing.
+- `src/playbackOrchestrator.js` (`PlaybackOrchestrator`): dequeues the first `Queue` item,
+  resolves it via `SongIndex`, sends `loadfile` over mpv IPC, and watches mpv's
+  `end-file` event to advance again. A playing song is *removed* from the queue (tracked
+  separately as `nowPlaying`), not left in place — the queue means "waiting", not
+  "waiting or playing". Auto-advance (`settings.autoAdvance`, default on) governs whether
+  a queue-empty-to-non-empty transition or a natural song-end triggers the next song
+  automatically; an explicit admin skip (`POST /api/playback/next`) works either way and
+  is unconditionally admin-gated (not tied to `restrictQueueControlsToAdmin` — skipping
+  wasn't part of that request). See CLAUDE.md for the exact trigger logic
+  (`#skipRequested` flag, single `end-file` handler for both natural and manual
+  advancement) and the "song no longer in the index" dead-queue-entry handling.
+- Frontend: a Now Playing card (title/artist or "Nothing playing"), an admin-only Skip
+  button, and a second admin-settings checkbox for auto-advance.
+- 98 tests passing, including a real spawned-mpv, real-IPC-event orchestrator test (not
+  just a fake IPC server) — see below.
+
+**Real verification — against actual spawned mpv, not a fake IPC server:** two real
+2-second synthetic audio files, real mpv spawned headless (`--vo=null --ao=null`, so no
+window/audio during the test — see below on why full production spawning was left to the
+user), driven through the actual `MpvClient`/`spawnMpv`/`PlaybackOrchestrator` code
+`server.js` uses (not a separate reimplementation). Every transition matched exactly:
+  - Auto-advance: queueing both songs auto-loaded the first; it played the full 2s, its
+    real `end-file` event fired, the orchestrator auto-loaded the second; that one also
+    completed and correctly left the queue empty and `nowPlaying` null.
+  - Manual skip (`next()`): stopped the currently-playing song, correctly went idle with
+    an empty queue behind it.
+  - Auto-advance off: queueing a song did *not* auto-start it; an explicit `next()` did
+    start it; when that song naturally ended, it correctly did *not* auto-advance,
+    confirming the setting actually gates natural completion, not just the initial
+    queue-empty trigger.
+
+**Deliberately not done in this session: booting the real production server with a real
+window.** `startMpv()`'s defaults include `--fullscreen`, which takes over the display
+immediately at boot — even before any song loads, because `--force-window=yes` opens a
+window in idle mode too. Actually seeing that (on a TV via HDMI, which is the whole point
+of this phase) needs the user's own hardware and their own decision to trigger a
+full-screen takeover of a display, not an assistant-run verification pass surprising them
+with one. `npm start` / `launch.bat` are ready for that whenever the user connects a
+display and runs it themselves.
+
+**Still to do in this phase:** the actual real-TV/real-phone/real-hotspot session
+(user-driven, needs physical hardware), latency measurement on key/speed changes with
+real audio playing, and concurrent-add queue race testing under real multi-phone load.
 
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).

@@ -6,11 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Phases 1 (shared backend core), 2 (song index + search), 3 (frontend webapp), and 4
 (admin/PIN flow + QR generation) are done, plus a round of post-Phase-4 feature requests
-(theme toggle, in-app QR modal, settings-gated queue controls, scan caching — see
-`plan.md`'s "Interim" sections) — see `plan.md` → Build Phases for what's done and what's
-next. `plan.md` is the authoritative design doc — read it in full before starting any
-implementation work; the summary below exists so you don't have to re-read it on every
-task, but defer to `plan.md` itself if anything here goes stale.
+(theme toggle, in-app QR modal, settings-gated queue controls, scan caching), and Phase 5
+is in progress — its first and most load-bearing piece, actual mpv playback orchestration
+(nothing played anything before this), is done — see `plan.md` → Build Phases for what's
+done and what's next. `plan.md` is the authoritative design doc — read it in full before
+starting any implementation work; the summary below exists so you don't have to re-read it
+on every task, but defer to `plan.md` itself if anything here goes stale.
 
 ## Commands
 
@@ -80,7 +81,24 @@ never reached the other's WS `'change'` listener, and a test awaiting that broad
 forever — `startServer()` now does `playback ?? new PlaybackController(null)` /
 `settings ?? new Settings()` once and passes the same instance to both calls. If you add
 another stateful, broadcast-driving object to `createApp`/`attachWebSocketServer`, share
-it the same way in the test helper — don't let each call default independently.
+it the same way in the test helper — don't let each call default independently. The same
+class of bug recurred for `queue` itself while adding `orchestrator` tests:
+`startServer()` used to always construct its own internal `Queue`, with no way to inject
+one — a test that built a `PlaybackOrchestrator` against its *own* separately-constructed
+`Queue` before calling `startServer()` found its orchestrator silently watching a queue
+nothing ever wrote to (`POST /api/queue` went through `startServer()`'s different
+instance), so `nowPlaying` stayed `null` forever. `startServer()` now accepts an optional
+`queue` too — when constructing any object outside `startServer()` that itself takes
+`queue` as a constructor argument, always pass that same `queue` back into `startServer()`
+rather than let it construct another one.
+
+A fifth gotcha, in `test/playbackOrchestrator.test.js` and `test/server.test.js`: a fake
+mpv client passed to `PlaybackOrchestrator` must be a real `EventEmitter` (or otherwise
+have a working `.on()`), not a plain `{ setProperty, sendCommand }` object — the
+orchestrator's constructor unconditionally calls `mpv?.on('event', ...)`, and a plain
+object has no `.on` method, so construction throws immediately. `new EventEmitter()` with
+`sendCommand`/`setProperty` attached as properties (see `fakeMpv()` in
+`test/playbackOrchestrator.test.js`) is the pattern to copy.
 
 ### Frontend gotcha specific to this codebase
 
@@ -162,12 +180,56 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `getMpvIpcPath()` returns — get/set property, auto-reconnect with **exponential backoff**
   (base `reconnectDelayMs`, doubling each failed attempt up to `maxReconnectDelayMs`,
   default 30s, resetting to the base on a successful connect), request/response correlated
-  by `request_id`. Does not spawn the mpv process itself yet (that's a natural next step,
-  not yet wired up); it just connects to an already-running mpv's `--input-ipc-server`
-  socket and retries in the background if one isn't there. The backoff isn't cosmetic —
-  a real run produced dozens of "mpv IPC disconnected, retrying..." lines within a couple
-  of minutes at the original fixed 2s retry, since nothing spawns mpv automatically yet
-  and this is every user's experience before Phase 5.
+  by `request_id`. This is IPC only, never spawns anything (see `src/mpvProcess.js` below
+  for that) — deliberately kept a thin, dumb client so it's easy to point at a fake IPC
+  server in tests (see `test/mpv.test.js`).
+- **mpv process** (`src/mpvProcess.js`, implemented, Phase 5): actually launches mpv now
+  — before this, only the IPC *client* above existed, connecting to a pipe nothing ever
+  created; there was no way for a real TV to show anything. `startMpv()` in `server.js`
+  resolves the binary via `platform.getMpvBinaryPath()`, spawns it with
+  `--idle=yes --force-window=yes --fullscreen --af=rubberband` (`buildMpvArgs()`, an
+  `extraArgs` param lets callers override any of these — used in tests/verification to
+  swap in `--vo=null --ao=null --no-fullscreen` for a fully headless run), then connects
+  `MpvClient` to the same pipe. Spawn failure is non-fatal, same graceful-degradation
+  pattern as everything else in this app: the server still starts, `MpvClient` just keeps
+  retrying the pipe with backoff in case mpv starts some other way. Also runs
+  `platform.checkRubberbandSupport()` at boot now (previously implemented in the adapter
+  but never actually called anywhere) and warns if it's missing, since key/pitch changes
+  depend on it and now that real files actually play, that gap would otherwise go
+  unnoticed until someone tried it live.
+- **Playback orchestrator** (`src/playbackOrchestrator.js`, implemented, Phase 5): the
+  piece that actually decides what plays. Pulls the first `Queue` item, resolves it via
+  `SongIndex`, dequeues it (a playing song is *removed* from the queue, not marked — the
+  queue means "waiting", not "waiting or playing"), and sends `loadfile` over mpv IPC;
+  watches for mpv's `end-file` event to know a song finished and advance again. State is
+  `{ nowPlaying }` — `{id, songId, title, artist, startedAt} | null`; broadcast over
+  WebSocket as `{type:'nowPlaying', nowPlaying}`, and merged into `GET /api/playback`
+  alongside speed/key for convenience on initial fetch.
+  - **Auto-advance** (`settings.autoAdvance`, default `true` — see Settings below) governs
+    two triggers: the queue going from empty to non-empty, and a song ending naturally. An
+    explicit admin `next()` (`POST /api/playback/next`, unconditionally admin-gated, *not*
+    tied to `restrictQueueControlsToAdmin`) works regardless of the setting — it stops
+    whatever's playing (if anything) and always advances once mpv confirms the stop,
+    tracked via an internal `#skipRequested` flag checked in the same `end-file` handler
+    that natural completion goes through, rather than two separate advance code paths.
+    Toggling `autoAdvance` from off to on with a non-empty, idle queue starts playback
+    immediately, not just on the next queue change.
+  - A queued `songId` that no longer resolves in `SongIndex` (e.g. the library was
+    rescanned and the file's gone) is dropped and skipped over, not stuck on forever.
+  - **Verified against real mpv, not just a fake IPC server**: spawned actual mpv
+    (`--vo=null --ao=null`, kept headless deliberately — see below) with two real 2-second
+    synthetic audio files and drove the full orchestrator through it — auto-advance across
+    both real end-of-file events, manual skip, and auto-advance-off correctly *not*
+    advancing after natural completion. Every transition matched expectations exactly; see
+    `plan.md`'s Phase 5 section for the full trace. This is the same `MpvClient`/
+    `spawnMpv`/`PlaybackOrchestrator` code `server.js` uses, wired together directly
+    rather than through the HTTP layer — not a separate reimplementation.
+  - **Not verified in this session**: the actual visible/audible experience — production
+    `startMpv()` spawns with `--fullscreen`, which takes over the display immediately on
+    boot (even idle, before any song loads, because of `--force-window=yes`), so booting
+    the real production server was deliberately left for the user to do themselves with
+    their own display connected, rather than surprising them with a fullscreen window
+    takeover during an assistant-run verification pass.
 - **Playback controls** (`src/playback.js`, implemented): `PlaybackController` wraps an
   `MpvClient` and is the source of truth for current speed/key — mpv itself has no
   reliable getter for the rubberband filter's runtime pitch state. Two mechanisms,
@@ -222,26 +284,33 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   in-memory token (`Authorization: Bearer <token>`); `GET /api/admin/session` (itself
   admin-gated) lets a phone check whether a token it already has (from `localStorage`)
   is still valid — tokens don't survive a server restart, only the process lifetime, same
-  as the PIN itself. `POST /api/playback/speed`/`key` are unconditionally admin-gated.
-  `DELETE /api/queue/:id` and `POST /api/queue/reorder` are only *conditionally*
-  admin-gated — see Settings below, this changed after initial Phase 4 delivery. `GET
-  /api/queue`, `POST /api/queue` (add), and all of `/api/songs` stay open. No rate
-  limiting on login attempts — deliberate, not an oversight: this is a courtesy gate for a
-  private LAN/hotspot with people already in the room, not a defense against a real
-  attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
+  as the PIN itself. `POST /api/playback/speed`/`key`/`next` are unconditionally
+  admin-gated. `DELETE /api/queue/:id` and `POST /api/queue/reorder` are only
+  *conditionally* admin-gated — see Settings below, this changed after initial Phase 4
+  delivery. `GET /api/queue`, `POST /api/queue` (add), and all of `/api/songs` stay open.
+  No rate limiting on login attempts — deliberate, not an oversight: this is a courtesy
+  gate for a private LAN/hotspot with people already in the room, not a defense against a
+  real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
-  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Currently
-  one flag: `restrictQueueControlsToAdmin`, **defaults to `false`** (open to everyone) —
-  added by explicit request after Phase 4 shipped reorder/remove as unconditionally
-  admin-only; the ask was "open by default, with an admin opt-in to restrict," not the
-  reverse. `GET /api/settings` is public (every client needs to know the current value to
-  decide whether to show its own queue controls); `POST /api/settings` is admin-gated.
-  `requireAdminIfRestricted()` in `server.js` wraps `DELETE /api/queue/:id` and `POST
-  /api/queue/reorder`, checking `settings.getState()` on each request rather than gating
-  unconditionally. Changes broadcast over WebSocket as `{type:'settings',
-  restrictQueueControlsToAdmin}`, same pattern as queue/playback, and are sent as part of
-  the initial three-message burst (`queue`, `playback`, `settings`, in that order) on a
-  new WS connection.
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Two flags,
+  both **default to the permissive/automatic option**: `restrictQueueControlsToAdmin`
+  (`false` — open to everyone; added by explicit request after Phase 4 shipped
+  reorder/remove as unconditionally admin-only, the ask was "open by default, admin
+  opt-in to restrict," not the reverse) and `autoAdvance` (`true` — see the Playback
+  orchestrator entry above). A single `update(partial)` method (PATCH semantics — merges
+  only the given keys, validates all of them before applying any, rejects unknown keys)
+  replaced the original one-setter-per-field design once a second field showed up; add any
+  future setting to `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more
+  dedicated setter methods. `GET /api/settings` is public (every client needs the current
+  values to decide what UI to show); `POST /api/settings` is admin-gated and passes
+  `req.body` straight to `update()`. `requireAdminIfRestricted()` in `server.js` wraps
+  `DELETE /api/queue/:id` and `POST /api/queue/reorder`, checking
+  `settings.getState().restrictQueueControlsToAdmin` per request rather than gating
+  unconditionally; `autoAdvance` has no route gating at all — `PlaybackOrchestrator` just
+  reads it directly. Changes broadcast over WebSocket as `{type:'settings',
+  restrictQueueControlsToAdmin, autoAdvance}`, sent as part of the initial four-message
+  burst (`queue`, `playback`, `settings`, `nowPlaying`, in that order) on a new WS
+  connection.
 - **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
   `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
   skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →
@@ -282,10 +351,19 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   Sortable.js-driven drag-and-drop reorder posting the new id order to `POST
   /api/queue/reorder` and refetching on a 409 conflict, speed/key sliders).
 
+  A Now Playing card (above the playback controls, Queue tab) shows the current song's
+  title/artist or a "Nothing playing" placeholder, driven by the `nowPlaying` WS messages
+  from `PlaybackOrchestrator`; its Skip button is `.admin-only` (unconditionally, matching
+  `POST /api/playback/next`'s own gating) and separately `disabled` whenever nothing's
+  playing, regardless of admin status. The admin settings panel gained a second checkbox,
+  `autoAdvance`, wired through the same generic `SETTINGS_CHECKBOXES` map in `app.js` as
+  `restrictQueueControlsToAdmin` — add a future settings checkbox there rather than
+  writing another one-off wiring block.
+
   Two distinct visibility conditions, driven by different state, easy to conflate:
   - `.admin-only` (CSS class + `body.is-admin`, driven purely by `state.isAdmin`) — the
-    speed/key sliders and the admin settings panel (`.admin-settings`). Always
-    admin-only, unaffected by the setting below.
+    speed/key sliders, the Skip button, and the admin settings panel (`.admin-settings`).
+    Always admin-only, unaffected by the setting below.
   - `.queue-controls-only` (CSS class + `body.queue-controls-visible`, driven by
     `queueControlsVisible()` = `state.isAdmin || !state.settings.restrictQueueControlsToAdmin`)
     — the drag handle and remove button on each queue item. Visible to everyone by

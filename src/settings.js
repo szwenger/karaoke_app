@@ -1,22 +1,44 @@
 const { EventEmitter } = require('node:events');
 
 // In-memory, like everything else in this app (see plan.md) — resets to
-// defaults on restart, no persistence needed. Defaults to "open to
-// everyone" per explicit user request: queue reorder/remove start
-// unrestricted, and an admin can restrict them to admin-only, not the
-// other way around.
+// defaults on restart, no persistence needed.
+const DEFAULTS = {
+  // Open to everyone by default, per explicit user request: queue
+  // reorder/remove start unrestricted, and an admin can restrict them to
+  // admin-only, not the other way around.
+  restrictQueueControlsToAdmin: false,
+  // Auto-advance the queue when a song ends (or when the queue goes from
+  // empty to non-empty) is the karaoke-night default; an admin can turn it
+  // off to require an explicit "Next" press between songs instead — see
+  // src/playbackOrchestrator.js, which is the actual consumer of this flag.
+  autoAdvance: true,
+};
+
+const VALIDATORS = {
+  restrictQueueControlsToAdmin: (v) => typeof v === 'boolean',
+  autoAdvance: (v) => typeof v === 'boolean',
+};
+
 class Settings extends EventEmitter {
-  #restrictQueueControlsToAdmin = false;
+  #state = { ...DEFAULTS };
 
   getState() {
-    return { restrictQueueControlsToAdmin: this.#restrictQueueControlsToAdmin };
+    return { ...this.#state };
   }
 
-  setRestrictQueueControlsToAdmin(value) {
-    if (typeof value !== 'boolean') {
-      throw new RangeError('restrictQueueControlsToAdmin must be a boolean');
+  // Merges only the keys present in `partial` (like a PATCH) — validates
+  // each one before applying any of them, so a request with one bad field
+  // doesn't partially apply. Unknown keys are rejected rather than
+  // silently ignored, to catch typos in the client.
+  update(partial) {
+    if (partial === null || typeof partial !== 'object') {
+      throw new RangeError('settings update must be an object');
     }
-    this.#restrictQueueControlsToAdmin = value;
+    for (const key of Object.keys(partial)) {
+      if (!(key in VALIDATORS)) throw new RangeError(`unknown setting: ${key}`);
+      if (!VALIDATORS[key](partial[key])) throw new RangeError(`${key} must be a boolean`);
+    }
+    this.#state = { ...this.#state, ...partial };
     this.emit('change', this.getState());
     return this.getState();
   }

@@ -46,6 +46,10 @@
       'qr.show': 'Show join QR code',
       'qr.title': 'Scan to join',
       'settings.restrictQueueControls': 'Restrict queue controls to admins only',
+      'settings.autoAdvance': 'Auto-advance to the next song',
+      'nowPlaying.label': 'Now Playing',
+      'nowPlaying.nothing': 'Nothing playing',
+      'nowPlaying.skip': 'Skip',
     },
     de: {
       'app.title': 'Karaoke-Warteschlange',
@@ -82,6 +86,10 @@
       'qr.show': 'QR-Code zum Beitreten anzeigen',
       'qr.title': 'Zum Beitreten scannen',
       'settings.restrictQueueControls': 'Warteschlangensteuerung auf Admins beschränken',
+      'settings.autoAdvance': 'Automatisch zum nächsten Song wechseln',
+      'nowPlaying.label': 'Läuft gerade',
+      'nowPlaying.nothing': 'Nichts spielt gerade',
+      'nowPlaying.skip': 'Überspringen',
     },
     ru: {
       'app.title': 'Очередь Караоке',
@@ -118,6 +126,10 @@
       'qr.show': 'Показать QR-код для входа',
       'qr.title': 'Сканируйте, чтобы присоединиться',
       'settings.restrictQueueControls': 'Ограничить управление очередью только для администраторов',
+      'settings.autoAdvance': 'Автоматически переходить к следующей песне',
+      'nowPlaying.label': 'Сейчас играет',
+      'nowPlaying.nothing': 'Ничего не играет',
+      'nowPlaying.skip': 'Пропустить',
     },
   };
 

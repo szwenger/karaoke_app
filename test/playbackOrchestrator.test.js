@@ -1,0 +1,177 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
+const { Queue } = require('../src/queue');
+const { SongIndex } = require('../src/songIndex');
+const { Settings } = require('../src/settings');
+
+// Mirrors MpvClient's public surface used by the orchestrator: sendCommand()
+// and 'event' emissions (see src/mpv.js). Real end-file delivery is
+// end-to-end tested separately against a real spawned mpv — this fake lets
+// these tests drive that event directly and deterministically.
+function fakeMpv() {
+  const mpv = new EventEmitter();
+  mpv.calls = [];
+  mpv.sendCommand = async (command) => {
+    mpv.calls.push(command);
+    return null;
+  };
+  return mpv;
+}
+
+function endFile(mpv, reason = 'eof') {
+  mpv.emit('event', { event: 'end-file', reason });
+}
+
+const SONGS = [
+  { id: 'song-a', filePath: 'C:\\media\\A.mp4', title: 'Song A', artist: 'Artist A' },
+  { id: 'song-b', filePath: 'C:\\media\\B.mp4', title: 'Song B', artist: 'Artist B' },
+];
+
+function setup({ autoAdvance = true } = {}) {
+  const mpv = fakeMpv();
+  const queue = new Queue();
+  const songIndex = new SongIndex(SONGS);
+  const settings = new Settings();
+  if (!autoAdvance) settings.update({ autoAdvance: false });
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
+  return { mpv, queue, songIndex, settings, orchestrator };
+}
+
+test('adding to an empty queue auto-loads it when auto-advance is on (default)', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  const events = [];
+  orchestrator.on('change', (state) => events.push(state));
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r)); // let the async #tryAdvance settle
+
+  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+  assert.equal(queue.snapshot().length, 0, 'the now-playing song should be dequeued, not just marked');
+  assert.equal(events.at(-1).nowPlaying.songId, 'song-a');
+});
+
+test('a second song added while one is playing waits in the queue, not double-loaded', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(mpv.calls.length, 1, 'only the first song should have been loaded so far');
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+  assert.equal(queue.snapshot().length, 1);
+});
+
+test('natural end-of-file advances to the next queued song when auto-advance is on', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['loadfile', 'C:\\media\\B.mp4', 'replace'],
+  ]);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+});
+
+test('with auto-advance off, adding to the queue does not start playback', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, []);
+  assert.equal(orchestrator.getState().nowPlaying, null);
+});
+
+test('with auto-advance off, next() explicitly starts the first queued song', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  await orchestrator.next();
+
+  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+});
+
+test('with auto-advance off, natural end-of-file does NOT auto-load the next song', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next(); // manually start song-a
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying, null);
+  assert.equal(queue.snapshot().length, 1, 'song-b should still be waiting, not auto-started');
+  assert.equal(mpv.calls.length, 1, 'only the manual start, no auto-load after it ended');
+});
+
+test('next() while something is playing stops it, which then advances regardless of auto-advance', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next(); // start song-a manually
+
+  const nextPromise = orchestrator.next(); // skip song-a
+  await nextPromise;
+  assert.ok(mpv.calls.some((c) => c[0] === 'stop'));
+
+  // The real MpvClient would emit end-file itself once mpv confirms the
+  // stop; simulate that here.
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+});
+
+test('turning auto-advance on with a non-empty, idle queue starts playback immediately', async () => {
+  const { mpv, queue, settings, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(mpv.calls, []); // confirm nothing started yet
+
+  settings.update({ autoAdvance: true });
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+});
+
+test('a queued songId that no longer resolves in the song index is skipped, not stuck on forever', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-does-not-exist');
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+});
+
+test('an mpv load failure clears nowPlaying instead of leaving stale "now playing" state', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  mpv.sendCommand = async () => {
+    throw new Error('mpv IPC not connected');
+  };
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying, null);
+});
+
+test('works with no mpv client at all (mpv unavailable) without throwing', async () => {
+  const queue = new Queue();
+  const songIndex = new SongIndex(SONGS);
+  const settings = new Settings();
+  const orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings);
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying, null);
+  await orchestrator.next(); // should not throw
+});

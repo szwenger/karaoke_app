@@ -4,8 +4,10 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
+const { spawnMpv } = require('./mpvProcess');
 const { scanMediaFolder, SongIndex } = require('./songIndex');
 const { PlaybackController } = require('./playback');
+const { PlaybackOrchestrator } = require('./playbackOrchestrator');
 const { AdminAuth } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
@@ -45,6 +47,7 @@ function createApp(
   adminAuth = new AdminAuth(),
   hostInfo = { pin: adminAuth.getPin(), url: null, qrDataUrl: null },
   settings = new Settings(),
+  orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
 ) {
   const app = express();
   const requireAdminForQueueControls = requireAdminIfRestricted(adminAuth, settings);
@@ -66,7 +69,7 @@ function createApp(
 
   app.post('/api/settings', adminAuth.middleware(), (req, res) => {
     try {
-      res.json(settings.setRestrictQueueControlsToAdmin(req.body?.restrictQueueControlsToAdmin));
+      res.json(settings.update(req.body));
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -86,7 +89,15 @@ function createApp(
   });
 
   app.get('/api/playback', (req, res) => {
-    res.json(playback.getState());
+    res.json({ ...playback.getState(), ...orchestrator.getState() });
+  });
+
+  // Unconditionally admin-only (unlike reorder/remove) — not tied to the
+  // restrictQueueControlsToAdmin setting, since skipping/starting playback
+  // wasn't part of that request; matches speed/key's always-gated pattern.
+  app.post('/api/playback/next', adminAuth.middleware(), async (req, res) => {
+    await orchestrator.next();
+    res.json(orchestrator.getState());
   });
 
   app.post('/api/playback/speed', adminAuth.middleware(), async (req, res) => {
@@ -153,6 +164,7 @@ function attachWebSocketServer(
   songIndex = new SongIndex(),
   playback = new PlaybackController(null),
   settings = new Settings(),
+  orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
 ) {
   const wss = new WebSocketServer({ server });
 
@@ -166,24 +178,52 @@ function attachWebSocketServer(
   queue.on('change', (snapshot) => broadcast({ type: 'queue', queue: enrichQueueSnapshot(snapshot, songIndex) }));
   playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
+  orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));
 
   wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
     ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
     ws.send(JSON.stringify({ type: 'settings', ...settings.getState() }));
+    ws.send(JSON.stringify({ type: 'nowPlaying', ...orchestrator.getState() }));
   });
 
   return wss;
 }
 
-function connectMpv() {
+// Actually launches mpv now (Phase 5 — previously only an IPC *client*
+// existed, see CLAUDE.md; nothing spawned mpv or loaded anything into it).
+// Spawn failure is non-fatal, matching this app's existing
+// graceful-degradation pattern for missing mpv/MEDIA_DIR/network: the
+// server still starts, MpvClient just keeps retrying the pipe in the
+// background (with backoff, see src/mpv.js) in case mpv gets started some
+// other way.
+async function startMpv() {
+  let binaryPath;
   let ipcPath;
   try {
+    binaryPath = platform.getMpvBinaryPath();
     ipcPath = platform.getMpvIpcPath();
   } catch (err) {
-    console.warn('mpv IPC not started:', err.message);
+    console.warn('mpv not started:', err.message);
     return null;
   }
+
+  try {
+    const hasRubberband = await platform.checkRubberbandSupport();
+    if (!hasRubberband) {
+      console.warn('mpv does not report rubberband support — key/pitch changes will not work.');
+    }
+  } catch (err) {
+    console.warn('Could not check mpv rubberband support:', err.message);
+  }
+
+  try {
+    await spawnMpv(binaryPath, ipcPath);
+    console.log(`mpv process started (${binaryPath})`);
+  } catch (err) {
+    console.warn(`Failed to start mpv (${err.message}) — will keep trying to connect in case one starts another way.`);
+  }
+
   const mpv = new MpvClient(ipcPath);
   mpv.on('connect', () => console.log('mpv IPC connected'));
   mpv.on('disconnect', () => console.log('mpv IPC disconnected, retrying...'));
@@ -246,14 +286,15 @@ async function buildSongIndex() {
 async function main() {
   const queue = new Queue();
   const songIndex = await buildSongIndex();
-  const mpv = connectMpv();
+  const mpv = await startMpv();
   const playback = new PlaybackController(mpv);
   const adminAuth = new AdminAuth();
   const settings = new Settings();
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth);
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings);
+  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
@@ -261,7 +302,7 @@ async function main() {
     if (!hostInfo.url) console.warn('Could not determine a LAN IP — host display QR code will be unavailable.');
   });
 
-  return { app, server, wss, queue, songIndex, playback, adminAuth, settings, hostInfo, mpv };
+  return { app, server, wss, queue, songIndex, playback, orchestrator, adminAuth, settings, hostInfo, mpv };
 }
 
 if (require.main === module) {
