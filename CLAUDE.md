@@ -4,15 +4,35 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Pre-implementation. The repository currently contains only `plan.md` (the project plan)
-and this file — no source code, package.json, or build tooling exists yet. There are no
-build/lint/test commands to run until scaffolding is created. When you start implementing,
-update this file with the real commands (install, dev server, test, lint) as they're
-established, and remove this section.
+Phase 1 (shared backend core) is in progress — see `plan.md` → Build Phases for what's
+done and what's next. `plan.md` is the authoritative design doc — read it in full before
+starting any implementation work; the summary below exists so you don't have to re-read
+it on every task, but defer to `plan.md` itself if anything here goes stale.
 
-`plan.md` is the authoritative design doc — read it in full before starting any
-implementation work. The summary below exists so you don't have to re-read it on every
-task, but defer to `plan.md` itself if anything here goes stale.
+## Commands
+
+- `npm install` — install dependencies (`express`, `ws`; no dev dependencies — tests use
+  Node's built-in `node:test` runner).
+- `npm start` — run the server (`src/server.js`), listens on `$PORT` or 3000.
+- `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
+- `node --test test/queue.test.js` — run a single test file the same way.
+- No linter/formatter configured yet.
+
+### Test-writing gotcha specific to this codebase
+
+Tests that open a raw `ws` WebSocket and expect an immediate server-sent message must
+register the `open` and `message` listeners **synchronously, before awaiting either one**
+(see `test/server.test.js`). The server can send its first message in the same tick the
+handshake completes, and `ws` can deliver `open` then `message` back-to-back in one
+synchronous callback — a `message` listener attached only after `await`ing `open` can miss
+an already-fired event, since EventEmitter never replays events to late listeners. This
+caused a real hang (not a timeout) when first written; wrong pattern is
+`await once(ws,'open'); await once(ws,'message')`, right pattern is
+`const p = once(ws,'message'); await once(ws,'open'); await p`.
+
+Separately, if a test uses the global `fetch`, call `server.closeAllConnections()` before
+`server.close()` in teardown — undici's keep-alive pool can otherwise leave a socket open
+past the end of the test.
 
 ## What this is
 
@@ -33,9 +53,22 @@ module.exports = {
   async startHotspotOrGetNetworkInfo() { /* returns { ip, ssid?, instructions? } */ },
   async stopHotspot() { /* no-op if using "existing network" mode */ },
   getMpvBinaryPath() { /* OS-specific mpv location or PATH lookup */ },
+  getMpvIpcPath() { /* named pipe (Windows) or unix socket (Linux/macOS) path for --input-ipc-server */ },
   async checkRubberbandSupport() { /* returns boolean, used at boot for a warning */ },
 };
 ```
+
+Implemented for Windows in `platform/windows.js`; `platform/linux.js` and `platform/mac.js`
+are stubs that throw "not implemented" until their respective phases (6 and 7). The one
+sanctioned `process.platform` branch lives in `platform/index.js`, which picks the adapter
+— nothing else in the codebase should reference `process.platform`.
+
+Windows' `startHotspotOrGetNetworkInfo()` does not yet drive Mobile Hotspot
+programmatically (no scriptable start/stop exists outside the WinRT
+`NetworkOperatorTetheringManager` API or the Settings GUI — see the comment in
+`platform/windows.js`); it detects whether the hotspot is already on and returns its IP,
+or hands back manual instructions otherwise. Automating the actual start/stop is a known
+follow-up.
 
 The two problems that actually require this adapter layer (everything else — Express,
 WebSocket, queue logic, search — is already cross-platform and does not need adapting):
@@ -50,17 +83,28 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
    so it runs natively on each host; it cannot be containerized (Docker on macOS runs in
    a Linux VM with no GPU/display passthrough).
 
-## Intended architecture (once implemented)
+## Architecture
 
-- **Backend**: Node/Express + `ws`, in-memory state (no database). Server-authoritative
-  FIFO queue; broadcasts queue updates to all connected phones on change. Concurrent adds
-  from multiple phones need explicit server-side ordering — this is a known risk area, not
-  incidental.
-- **Song index**: boot-time scan of a configured media folder (mkv/mp4/m4a), `ffprobe`
-  for metadata with filename-parsing fallback when tags are inconsistent, Fuse.js for
-  fuzzy search.
-- **mpv control**: JSON IPC via `--input-ipc-server` (property get/set, reconnect
-  handling) — not spawning a new process per command.
+- **Backend** (`src/server.js`, implemented): Node/Express + `ws`, in-memory state (no
+  database). Server-authoritative FIFO queue (`src/queue.js`); broadcasts the full queue
+  snapshot to all connected phones over WebSocket on every change (`{ type: 'queue',
+  queue: [...] }`). REST surface: `GET/POST /api/queue`, `DELETE /api/queue/:id`, `POST
+  /api/queue/reorder`. No auth on these routes yet — that's Phase 4.
+- **Race-safety** (implemented): `Queue.reorder()` takes the client's full ordered list of
+  ids and rejects with `ConflictError` (→ HTTP 409) unless it's an exact permutation of the
+  queue's *current* ids. A concurrent add/remove between the client's last fetch and its
+  reorder call changes the id set and forces a 409 → refetch-and-retry, rather than
+  trusting client-supplied positions. This is the whole race-safety strategy; there's no
+  separate locking.
+- **mpv control** (`src/mpv.js`, implemented): JSON IPC client over the path
+  `getMpvIpcPath()` returns — get/set property, auto-reconnect with a fixed delay on
+  disconnect, request/response correlated by `request_id`. Does not spawn the mpv process
+  itself yet (that's a natural next step, not yet wired up); it just connects to an
+  already-running mpv's `--input-ipc-server` socket and retries in the background if one
+  isn't there.
+- **Song index**: not yet implemented. Planned: boot-time scan of a configured media
+  folder (mkv/mp4/m4a), `ffprobe` for metadata with filename-parsing fallback when tags
+  are inconsistent, Fuse.js for fuzzy search.
 - **Admin auth**: random PIN generated at boot and shown on the TV/host screen, no real
   accounts. Phones exchange the PIN once for an admin token kept in `localStorage`, sent
   as a header on privileged requests.

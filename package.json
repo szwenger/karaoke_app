@@ -1,0 +1,15 @@
+{
+  "name": "karaoke-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted karaoke system: LAN webapp queue + admin controls driving mpv on the host TV.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  }
+}
