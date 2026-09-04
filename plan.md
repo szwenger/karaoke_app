@@ -106,13 +106,36 @@ business logic.
 ### Phase 0 — Risk Spikes (Windows-first, do before writing shared core)
 - **Hotspot spike (Windows):** test Mobile Hotspot API / `netsh wlan hostednetwork`
   end-to-end — confirm multiple phones can join and reach the host IP.
+  - **Result (2026-09-04): PASSED.** Legacy `netsh wlan hostednetwork` is unsupported
+    by this machine's driver (Intel AX200 reports "Hosted network supported: No"), but
+    the modern **Windows Mobile Hotspot** feature works: enabled via Settings, host got
+    `192.168.137.1`, one phone joined and received `192.168.137.185`, ping succeeded
+    4/4 (27–65ms RTT). Resolves Open Question 1 below — no "join existing WiFi"
+    fallback needed on Windows. Not yet tested: a second simultaneous phone client.
 - **mpv + rubberband spike (Windows):** confirm a Windows mpv build with librubberband
   is obtainable (check mpv Windows builds/`af=help` output). If unavailable, decide
   fallback (bundle a build, or use a separate rubberband/SoundTouch process).
+  - **Result (2026-09-04): PASSED.** Installed the shinchiro Windows build (mpv
+    v0.41.0) via `winget install shinchiro.mpv`, landing at
+    `C:\Program Files\MPV Player\mpv.exe` (not on PATH by default — relevant for
+    `getMpvBinaryPath()`). Build features list `rubberband` and `rubberband-3`; a live
+    `af=rubberband` filter loaded cleanly against a test audio stream with no errors.
 - **CPU load spike:** 1080p decode + pitch-shift simultaneously on the Windows dev
   machine, check for dropped frames/glitches.
+  - **Result (2026-09-04): PASSED, proxy test.** No real song files available yet, so
+    tested against a downloaded 4K AV1 file (heavier than expected real content: 4x the
+    pixels of 1080p, and AV1 software decode costs more per pixel than the H.264/H.265
+    expected in real mkv/mp4 rips). Software decode (`--hwdec=no`) + `af=rubberband`
+    pitch-shift used ~5.3 of 16 logical cores (~33%) sustained over 27s real-time
+    playback, zero dropped-frame log messages. Ran with `--vo=null --ao=null` (no real
+    GPU render/compositing or audio device), so not a full production replica.
+    **Still needs a final confirm** once real song files exist: a real 1080p H.264/H.265
+    file with `--vo=gpu` to an actual display, eyeballing for visible stutter.
 - **Gate:** don't proceed to Phase 1 until these are confirmed or a fallback is chosen
   — a failed hotspot spike is what triggers the "join existing WiFi" decision below.
+  **All three spikes have passing results as of 2026-09-04 — gate cleared to start
+  Phase 1**, with the CPU spike's final real-file confirmation as a follow-up rather
+  than a blocker.
 
 ### Phase 1 — Shared Backend Core
 - Express + WebSocket server.
@@ -157,9 +180,10 @@ business logic.
   bug to work around technically. Must be designed for, not deferred.
 - WiFi chipset/driver support for AP+multi-client mode varies even within one OS —
   each platform's hotspot spike must be validated on real target hardware, not assumed
-  from documentation.
-- librubberband availability varies by OS packaging (Fedora had it; Windows/macOS
-  builds unconfirmed as of this writing).
+  from documentation. Windows single-client case confirmed 2026-09-04; multi-client
+  still unverified.
+- librubberband availability varies by OS packaging (Fedora had it; Windows confirmed
+  2026-09-04 via the shinchiro build; macOS builds unconfirmed as of this writing).
 - Queue race conditions when multiple phones act concurrently — needs explicit
   server-side ordering logic.
 
@@ -169,6 +193,13 @@ business logic.
    join a WiFi network the host is already connected to? The latter is far less
    fragile and sidesteps all three OS-specific APIs, at the cost of requiring an
    existing network at the venue.
+   - **Resolved for Windows (2026-09-04):** native hotspot control, via the Windows
+     Mobile Hotspot feature (not the legacy `netsh wlan hostednetwork`, which this
+     hardware doesn't support). Confirmed working end-to-end with a real phone — see
+     Phase 0 results above. Windows adapter's `startHotspotOrGetNetworkInfo()` should
+     drive Mobile Hotspot rather than implement an "existing network" fallback.
+     Linux/macOS remain open — macOS in particular still has no programmatic path and
+     is expected to need the existing-network or manual-setup approach regardless.
 2. **mpv distribution:** bundle a known-good mpv binary per OS with the app, or
    require the user to have mpv installed and discoverable on PATH?
 3. **Media folder location:** fixed path convention per OS, or a first-run config
