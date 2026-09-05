@@ -31,9 +31,37 @@ on every task, but defer to `plan.md` itself if anything here goes stale.
   progress lines rather than assuming it's hung.
 - `launch.bat` (repo root, Windows) — double-click launcher for non-CLI use: prompts for
   and persists `MEDIA_DIR` via `setx` on first run, starts the server in its own console
-  window, polls until it's reachable, then opens both the main app and `/host.html` (the
-  one to put on a TV) in the default browser. Not run from `npm`/`node` directly; it's a
-  convenience wrapper around the same `npm start`.
+  window (minimized, not a third visible window — see below), polls until it's reachable,
+  then opens both the main app (the "control center", for the host's own laptop) and
+  `/host.html` (the idle/TV display, for a second monitor — drag it over and press F11)
+  in the default browser. Exactly two visible windows by design: an earlier version also
+  left the server's console window visible, which read as "three windows" for what's
+  conceptually a two-screen setup (laptop + TV); the console is still there if you need to
+  un-minimize it for logs/errors, it just isn't in the way by default. Not run from
+  `npm`/`node` directly; it's a convenience wrapper around the same `npm start`.
+
+  Also prompts once for `WIFI_SSID`/`WIFI_PASSWORD` (optional, skippable by leaving the
+  SSID blank) so the idle/TV display can show a second, WiFi-join QR code alongside the
+  app-join one — see the QR/host-display entry below for why this is a manual one-time
+  prompt rather than autodetected. Guarded by a separate `WIFI_SETUP_DONE` marker, not by
+  checking `WIFI_SSID` itself — found via testing against real `cmd.exe` that `if defined
+  VAR` treats an empty-but-set variable as NOT defined (confirmed: `set VAR` shows `VAR=`
+  in the environment block, but `if defined VAR` still says not defined). Persisting a
+  skipped answer as `WIFI_SSID=""` would have re-prompted on every single future launch
+  instead of just once, which is exactly the bug this separate marker avoids.
+
+  A second real-`cmd.exe` finding while testing this new block: `set /p` reading from
+  **redirected/piped** stdin (not a real interactive console) only successfully captures
+  input for the *first* `set /p` in a script — every subsequent `set /p` gets an empty
+  result, confirmed by isolating it in a minimal two-prompt script. This is a well-known
+  cmd.exe limitation specific to piped/redirected input, not a defect in this script's
+  logic, and does not apply to a real user typing at a real console (each `set /p` blocks
+  on its own `ReadConsole` call there) — but it does mean the two-sequential-prompts flow
+  (SSID then password) could not be fully automated-verified end to end the way the
+  single-prompt `MEDIA_DIR` block was; only the branching/skip logic and the first prompt
+  were confirmed this way. If a future change adds more sequential prompts to this file
+  and something seems to silently capture nothing, check this first before assuming the
+  script itself is wrong.
 
   **Batch gotcha found on a real first launch, not by reading the script:** a `MEDIA_DIR`
   value ending in a backslash (e.g. `D:\`, the script's own example) breaks
@@ -128,9 +156,11 @@ silently defeated `el.hidden = true` on badge elements (they stayed visible). Fo
 actually screenshotting the page (see `plan.md` → Phase 3), not by code review. Fix
 pattern: add an explicit `.your-class[hidden] { display: none }` override, as done for
 `.badge` in `public/styles.css`. Check for this whenever a class with its own `display`
-gets toggled via `.hidden` — it recurred with `.modal-overlay` in Phase 4 (caught this
-time by reviewing the CSS before shipping, since the pattern was already known) and will
-recur again for any future `display`-setting class toggled the same way.
+gets toggled via `.hidden` — it recurred with `.modal-overlay` in Phase 4, and again with
+`.now-playing-bar` (`public/styles.css`) and `.host-qr-row`/`.host-qr-block`
+(`public/host.css`) in this feature round (caught each time by applying the fix
+proactively while writing the CSS, since the pattern was already known) — and will recur
+again for any future `display`-setting class toggled the same way.
 
 ## What this is
 
@@ -220,18 +250,33 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `SongIndex`, dequeues it (a playing song is *removed* from the queue, not marked — the
   queue means "waiting", not "waiting or playing"), and sends `loadfile` over mpv IPC;
   watches for mpv's `end-file` event to know a song finished and advance again. State is
-  `{ nowPlaying }` — `{id, songId, title, artist, startedAt} | null`; broadcast over
-  WebSocket as `{type:'nowPlaying', nowPlaying}`, and merged into `GET /api/playback`
-  alongside speed/key for convenience on initial fetch.
+  `{ nowPlaying, paused }` — `nowPlaying` is `{id, songId, title, artist, hasThumbnail,
+  startedAt} | null` (`hasThumbnail` copied from the resolved `SongIndex` record so the
+  frontend's now-playing bar knows whether to bother requesting one, without a separate
+  song lookup); broadcast over WebSocket as `{type:'nowPlaying', nowPlaying, paused}`, and
+  merged into `GET /api/playback` alongside speed/key for convenience on initial fetch.
   - **Auto-advance** (`settings.autoAdvance`, default `true` — see Settings below) governs
     two triggers: the queue going from empty to non-empty, and a song ending naturally. An
-    explicit admin `next()` (`POST /api/playback/next`, unconditionally admin-gated, *not*
-    tied to `restrictQueueControlsToAdmin`) works regardless of the setting — it stops
-    whatever's playing (if anything) and always advances once mpv confirms the stop,
+    explicit `next()` (`POST /api/playback/next`) works regardless of the setting — it
+    stops whatever's playing (if anything) and always advances once mpv confirms the stop,
     tracked via an internal `#skipRequested` flag checked in the same `end-file` handler
     that natural completion goes through, rather than two separate advance code paths.
     Toggling `autoAdvance` from off to on with a non-empty, idle queue starts playback
     immediately, not just on the next queue change.
+  - **Play/pause** (`setPaused(paused)` / `POST /api/playback/pause {paused}`): no-ops
+    (doesn't throw, doesn't call mpv) when nothing's playing, rather than treating it as an
+    error — the client-side button is already disabled in that case, so this mirrors that
+    rather than inventing HTTP semantics for "there's nothing to pause." mpv's `pause`
+    property is player-wide and does *not* reset itself when a new file loads via
+    `loadfile`, so `#tryAdvance()` explicitly resets it (both the local `#paused` flag and,
+    best-effort, an actual `set_property pause false` mpv call) every time a new song
+    starts — otherwise a song that ends while paused (e.g. an explicit skip mid-pause)
+    would leave the *next* song frozen too.
+  - Unlike speed/key (still unconditionally admin-only, see Playback controls below),
+    play/pause/next are gated by `settings.restrictPlaybackControlsToAdmin` (default
+    `false` — open to everyone, an admin can restrict it, same shape as
+    `restrictQueueControlsToAdmin`) — added by explicit request, a separate setting from
+    the queue-controls one.
   - A queued `songId` that no longer resolves in `SongIndex` (e.g. the library was
     rescanned and the file's gone) is dropped and skipped over, not stuck on forever.
   - **Verified against real mpv, not just a fake IPC server**: spawned actual mpv
@@ -297,6 +342,19 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     so those two providers get artist/title swapped. Left as a known limitation rather
     than guessed at, because it doesn't break search (Fuse.js matches both fields) and a
     wrong per-provider heuristic risks being worse than an honest, consistent swap.
+
+  **Thumbnails** (`hasThumbnail`/`thumbnailStreamIndex` on a song record, extraction in
+  `src/thumbnails.js`): detected via the same `ffprobe` call as title/artist/duration
+  (`-show_streams`, looking for a stream with the `attached_pic` disposition flag — one
+  subprocess, not two), but only actually *extracted* (via `ffmpeg`) lazily on first
+  request through `GET /api/songs/:id/thumbnail`, cached to `.cache/thumbnails/<id>.jpg`
+  (gitignored, same treatment as the scan cache) — most files in this library have no
+  embedded cover art at all (see above), so extracting eagerly for every song at scan time
+  would mostly be wasted work. Known limitation: an existing `.cache/song-scan-cache.json`
+  entry from before this feature has no `thumbnailStreamIndex` field and won't get one
+  until that file's mtime changes and forces a re-probe — delete that cache file once
+  after upgrading to pick up thumbnails for an existing library immediately instead of
+  waiting for it to happen file-by-file.
 - **Admin auth** (`src/auth.js`, implemented): random 4-digit PIN generated at boot
   (`AdminAuth`), no real accounts. `POST /api/admin/login {pin}` issues an opaque
   in-memory token (`Authorization: Bearer <token>`); `GET /api/admin/session` (itself
@@ -310,25 +368,33 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   gate for a private LAN/hotspot with people already in the room, not a defense against a
   real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
-  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Two flags,
-  both **default to the permissive/automatic option**: `restrictQueueControlsToAdmin`
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Five flags,
+  all **default to the permissive/automatic option**: `restrictQueueControlsToAdmin`
   (`false` — open to everyone; added by explicit request after Phase 4 shipped
   reorder/remove as unconditionally admin-only, the ask was "open by default, admin
-  opt-in to restrict," not the reverse) and `autoAdvance` (`true` — see the Playback
-  orchestrator entry above). A single `update(partial)` method (PATCH semantics — merges
-  only the given keys, validates all of them before applying any, rejects unknown keys)
-  replaced the original one-setter-per-field design once a second field showed up; add any
-  future setting to `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more
-  dedicated setter methods. `GET /api/settings` is public (every client needs the current
-  values to decide what UI to show); `POST /api/settings` is admin-gated and passes
-  `req.body` straight to `update()`. `requireAdminIfRestricted()` in `server.js` wraps
-  `DELETE /api/queue/:id` and `POST /api/queue/reorder`, checking
-  `settings.getState().restrictQueueControlsToAdmin` per request rather than gating
-  unconditionally; `autoAdvance` has no route gating at all — `PlaybackOrchestrator` just
-  reads it directly. Changes broadcast over WebSocket as `{type:'settings',
-  restrictQueueControlsToAdmin, autoAdvance}`, sent as part of the initial four-message
-  burst (`queue`, `playback`, `settings`, `nowPlaying`, in that order) on a new WS
-  connection.
+  opt-in to restrict," not the reverse), `autoAdvance` (`true` — see the Playback
+  orchestrator entry above), `restrictPlaybackControlsToAdmin` (`false` — same
+  open-by-default shape as the queue one, but for play/pause/next; a separate flag since
+  it wasn't part of the original queue-controls request), `showNowPlayingBar` (`true` —
+  admin can hide the whole bottom now-playing bar), and `showThumbnailInNowPlayingBar`
+  (`true` — admin can hide just the thumbnail within it, independent of the bar itself). A
+  single `update(partial)` method (PATCH semantics — merges only the given keys, validates
+  all of them before applying any, rejects unknown keys) replaced the original
+  one-setter-per-field design once a second field showed up; add any future setting to
+  `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more dedicated setter
+  methods. `GET /api/settings` is public (every client needs the current values to decide
+  what UI to show); `POST /api/settings` is admin-gated and passes `req.body` straight to
+  `update()`. `conditionalAdmin(adminAuth, settings, settingKey)` in `server.js` (a small
+  generic factory, not one bespoke middleware per setting) wraps `DELETE /api/queue/:id` +
+  `POST /api/queue/reorder` with `restrictQueueControlsToAdmin`, and
+  `POST /api/playback/next` + `POST /api/playback/pause` with
+  `restrictPlaybackControlsToAdmin` — checking the relevant flag per request rather than
+  gating unconditionally; `autoAdvance`/`showNowPlayingBar`/`showThumbnailInNowPlayingBar`
+  have no route gating at all — the orchestrator and frontend just read them directly.
+  Changes broadcast over WebSocket as `{type:'settings', restrictQueueControlsToAdmin,
+  autoAdvance, restrictPlaybackControlsToAdmin, showNowPlayingBar,
+  showThumbnailInNowPlayingBar}`, sent as part of the initial four-message burst (`queue`,
+  `playback`, `settings`, `nowPlaying`, in that order) on a new WS connection.
 - **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
   `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
   skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →
@@ -345,10 +411,27 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `buildHostInfo()` resolves a LAN URL once at boot — tries the platform adapter's hotspot
   IP detection first, then falls back to scanning `os.networkInterfaces()` — and renders
   it as a QR code (`qrcode` package, data URL, no network call). `public/host.html` is a
-  separate page (open it in a browser on the host machine, put that on the TV) showing
-  the QR code and PIN large. `GET /api/admin/display-info` (intentionally public, not
-  gated — it's the same info meant to be visible to the whole room) serves `{pin, url,
-  qrDataUrl}` to it.
+  separate page (open it in a browser on the host machine, drag it to a second monitor for
+  the TV) showing that QR code plus a slow, looping decorative CSS animation whenever
+  nothing's playing (see the idle-display note in the Frontend entry below for why this
+  page never needs to react to playback state at all). `GET /api/admin/display-info`
+  (intentionally public, not gated) serves `{pin, url, qrDataUrl, wifiQrDataUrl, ssid}` —
+  by explicit request, **the PIN is no longer rendered on `host.html` itself** (it used to
+  be, room-visible on the TV); it's still in this API response (the in-app QR modal on the
+  control-center page still shows it there) and `host.html`'s own markup just stopped
+  reading that field.
+
+  **WiFi QR** (`wifiQrDataUrl`/`ssid`, only present when both are configured): a WiFi-join
+  QR only ever joins the network — there is no way to chain it into also opening a URL
+  afterward, so it's shown as a *second*, separate QR code alongside the existing app-join
+  one on `host.html`, not merged into one. `buildWifiQrPayload(ssid, password)` builds the
+  standard `WIFI:T:WPA;S:...;P:...;;` payload (`escapeWifiField()` escapes the field
+  delimiters `\ ; , " :`). `ssid`/`password` come from `WIFI_SSID`/`WIFI_PASSWORD`, a
+  one-time optional prompt in `launch.bat` (same shape as its `MEDIA_DIR` prompt) — **not**
+  autodetected, because there's no clean scriptable way to read Windows Mobile Hotspot's
+  actual SSID/password back out (unlike the *IP*, which `platform/windows.js` already
+  detects); a registry-based read exists but is undocumented and version-fragile, so
+  manual one-time entry was chosen over that risk.
 
   The network-interface fallback needed two real fixes, both found by actually booting
   the server on this dev machine and reading the logged PIN/URL line, not by code review:
@@ -369,28 +452,43 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   Sortable.js-driven drag-and-drop reorder posting the new id order to `POST
   /api/queue/reorder` and refetching on a 409 conflict, speed/key sliders).
 
-  A Now Playing card (above the playback controls, Queue tab) shows the current song's
-  title/artist or a "Nothing playing" placeholder, driven by the `nowPlaying` WS messages
-  from `PlaybackOrchestrator`; its Skip button is `.admin-only` (unconditionally, matching
-  `POST /api/playback/next`'s own gating) and separately `disabled` whenever nothing's
-  playing, regardless of admin status. The admin settings panel gained a second checkbox,
-  `autoAdvance`, wired through the same generic `SETTINGS_CHECKBOXES` map in `app.js` as
-  `restrictQueueControlsToAdmin` — add a future settings checkbox there rather than
-  writing another one-off wiring block.
+  A persistent bottom "now playing" bar (`#now-playing-bar`, Spotify-style — thumbnail,
+  title/artist, play/pause + skip) replaced the old Queue-tab-only Now Playing card; it's a
+  sibling of `<main>`, so it's visible on every tab, not just Queue. Driven by the
+  `nowPlaying`/`paused` WS messages from `PlaybackOrchestrator`. Hidden whenever
+  `!state.nowPlaying || !state.settings.showNowPlayingBar`; its thumbnail (`<img
+  src="/api/songs/:id/thumbnail">`) additionally hidden unless
+  `state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail` — two independent
+  settings, not one, since an admin might want the bar without the art specifically. The
+  play/pause button reflects `state.paused` (icon + aria-label swap) and posts
+  `{paused: !state.paused}` to `POST /api/playback/pause`; both it and the skip button are
+  `disabled` whenever nothing's playing, regardless of admin/permission status — the same
+  pattern the old Skip button used. The admin settings panel gained three more checkboxes
+  (`restrictPlaybackControlsToAdmin`, `showNowPlayingBar`, `showThumbnailInNowPlayingBar`),
+  wired through the same generic `SETTINGS_CHECKBOXES` map in `app.js` as
+  `restrictQueueControlsToAdmin`/`autoAdvance` — add a future settings checkbox there
+  rather than writing another one-off wiring block.
 
-  Two distinct visibility conditions, driven by different state, easy to conflate:
+  Three distinct visibility conditions now, driven by different state, easy to conflate:
   - `.admin-only` (CSS class + `body.is-admin`, driven purely by `state.isAdmin`) — the
-    speed/key sliders, the Skip button, and the admin settings panel (`.admin-settings`).
-    Always admin-only, unaffected by the setting below.
+    speed/key sliders and the admin settings panel (`.admin-settings`). Always admin-only,
+    unaffected by either setting below.
   - `.queue-controls-only` (CSS class + `body.queue-controls-visible`, driven by
     `queueControlsVisible()` = `state.isAdmin || !state.settings.restrictQueueControlsToAdmin`)
-    — the drag handle and remove button on each queue item. Visible to everyone by
-    default; an admin can restrict it via the settings-panel checkbox
-    (`#restrict-queue-controls-checkbox`), which `POST`s to `/api/settings` and relies on
-    the WS `'settings'` broadcast (not an optimistic local update) to actually change
-    `state.settings` and re-render — keeps one source of truth. Both conditions use the
-    same "stays in the DOM, CSS-hidden" approach (simpler than conditional templates)
-    plus Sortable's own `disabled` option as a second layer for the drag case.
+    — the drag handle and remove button on each queue item.
+  - `.playback-controls-only` (CSS class + `body.playback-controls-visible`, driven by
+    `playbackControlsVisible()` = `state.isAdmin || !state.settings.restrictPlaybackControlsToAdmin`)
+    — the play/pause and skip buttons in the now-playing bar. Added alongside the queue one
+    above, same shape, deliberately a separate setting/class rather than reusing
+    `.queue-controls-only` — restricting queue reordering and restricting playback
+    transport are independent asks.
+
+  Both of the settings-driven conditions default to visible/open; an admin can restrict
+  either via its own settings-panel checkbox, which `POST`s to `/api/settings` and relies
+  on the WS `'settings'` broadcast (not an optimistic local update) to actually change
+  `state.settings` and re-render — keeps one source of truth. All three conditions use the
+  same "stays in the DOM, CSS-hidden" approach (simpler than conditional templates) plus
+  Sortable's own `disabled` option as a second layer for the drag case.
 
   The header's Admin button opens a PIN-entry modal (`#admin-modal`) wired to
   `src/auth.js`'s login flow; a successful login's token is cached in `localStorage` and

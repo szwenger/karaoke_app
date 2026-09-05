@@ -482,6 +482,53 @@ a spawned child process (i.e. what `npm start` would actually inherit) sees for
 variable inside a parenthesized block is modified via plain `set` and then displayed with
 `%...%` (immediate) expansion instead of `!...!` (delayed).
 
+### Interim — open playback controls, mini-player, idle display, 2-window launch (2026-09-05)
+
+A feature round requested directly by the user, on top of the working Phase 5 build:
+play/pause/skip open to everyone by default (admin-restrictable, mirroring
+`restrictQueueControlsToAdmin`); a persistent Spotify-style bottom "now playing" bar with
+an optional embedded-cover-art thumbnail; a calming animated idle background on the TV
+display; cutting `launch.bat` down to two visible windows instead of three; and a WiFi-join
+QR code alongside the existing app-join one on the idle display, with the admin PIN removed
+from that display entirely (it now only appears in the control-center's own QR modal).
+
+Two technical dead ends worth recording before implementation, both raised as clarifying
+questions rather than assumed:
+- **No single QR code can both join WiFi and open a URL.** A `WIFI:` QR payload only ever
+  joins the network — no scanner behavior chains that into also opening a URL afterward.
+  This is why the idle display shows two separate QR codes side by side instead of one.
+- **Windows Mobile Hotspot's SSID/password have no clean scriptable read.** The IP is
+  already detectable (`platform/windows.js`'s existing hotspot-IP detection), but the
+  actual credentials would require an undocumented, version-fragile registry read. Chose a
+  one-time manual `WIFI_SSID`/`WIFI_PASSWORD` prompt in `launch.bat` (same shape as the
+  existing `MEDIA_DIR` prompt) over that risk.
+
+A third finding, from verifying the new `launch.bat` WiFi prompt against real `cmd.exe`
+(same discipline as the `MEDIA_DIR` fix above — reproduce against the real interpreter, not
+just read the script): `if defined VAR` treats an **empty-but-set** variable as NOT
+defined — confirmed with `set WIFI_SSID` showing `WIFI_SSID=` present in the environment
+block while `if defined WIFI_SSID` still said "NOT DEFINED" in the same process. The
+original design (persist a skipped answer as `WIFI_SSID=""` so `if not defined` skips
+re-prompting next time) would have silently re-prompted on *every single future launch*
+instead of just once — caught before shipping by testing the actual persisted-and-reloaded
+behavior, not just the happy path. Fixed with a separate `WIFI_SETUP_DONE` marker variable
+(always set to a non-empty `"1"` regardless of whether the user configured or skipped
+WiFi), so the "have I already asked" check no longer depends on the empty-string edge case
+at all.
+
+A related, narrower finding from the same verification pass: `set /p` reading from
+**redirected/piped** stdin only successfully captures input for the *first* `set /p` call
+in a script — every subsequent `set /p` in the same script gets an empty result when input
+is piped in for testing, confirmed by isolating it in a minimal two-`set /p` script. This
+is a well-known cmd.exe limitation specific to piped/redirected input (not how a real user
+typing at a real console behaves — each `set /p` there blocks on the console directly), but
+it means the new SSID-then-password two-prompt flow could only be automated-verified for
+its branching/skip logic and its first prompt, not fully end-to-end the way the
+single-prompt `MEDIA_DIR` fix was. Worth knowing before adding more sequential prompts to
+`launch.bat` in the future: if a later prompt inside the same script silently receives no
+input during automated testing, this cmd.exe quirk is a likely first suspect, not a bug in
+the script.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

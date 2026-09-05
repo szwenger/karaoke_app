@@ -53,13 +53,35 @@ async function resolveDisplayUrl(platform, port, { networkInterfaces = os.networ
   return chosen ? `http://${chosen.address}:${port}` : null;
 }
 
+// Escapes the characters the WIFI: QR payload format treats as delimiters
+// (backslash itself, plus ; , " :) per the de-facto spec, so a real-world
+// SSID/password containing any of them doesn't corrupt the payload.
+function escapeWifiField(value) {
+  return String(value).replace(/([\\;,":])/g, '\\$1');
+}
+
+// A WiFi-join QR only ever joins the network — there's no way to chain it
+// into also opening a URL afterward, confirmed not just assumed (no scanner
+// behavior does that for a WIFI: payload). This is why the app-join QR
+// above and this one are shown side by side on the idle display rather than
+// combined into one code.
+function buildWifiQrPayload(ssid, password) {
+  return `WIFI:T:WPA;S:${escapeWifiField(ssid)};P:${escapeWifiField(password)};;`;
+}
+
 // Computed once at boot, not per-request — matches "PIN generated at boot"
 // in plan.md, and the IP isn't expected to change mid-session. Restarting
 // the server (which also regenerates the PIN) is how you refresh this.
-async function buildHostInfo(platform, port, adminAuth, opts = {}) {
+//
+// ssid/password come from launch.bat's one-time WIFI_SSID/WIFI_PASSWORD
+// prompt (see CLAUDE.md) — there's no clean scriptable way to read Windows
+// Mobile Hotspot's actual credentials back out, so this is manual input
+// rather than autodetected the way the IP above is.
+async function buildHostInfo(platform, port, adminAuth, { ssid, password, ...opts } = {}) {
   const url = await resolveDisplayUrl(platform, port, opts);
   const qrDataUrl = url ? await QRCode.toDataURL(url) : null;
-  return { pin: adminAuth.getPin(), url, qrDataUrl };
+  const wifiQrDataUrl = ssid && password ? await QRCode.toDataURL(buildWifiQrPayload(ssid, password)) : null;
+  return { pin: adminAuth.getPin(), url, qrDataUrl, wifiQrDataUrl, ssid: wifiQrDataUrl ? ssid : null };
 }
 
-module.exports = { resolveDisplayUrl, buildHostInfo };
+module.exports = { resolveDisplayUrl, buildHostInfo, buildWifiQrPayload, escapeWifiField };

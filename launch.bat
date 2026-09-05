@@ -17,6 +17,31 @@ if not defined MEDIA_DIR (
   )
 )
 
+rem WIFI_SETUP_DONE is a separate marker from WIFI_SSID itself - found via
+rem testing against real cmd.exe that "if defined VAR" treats an empty-but-set
+rem VAR as NOT defined (cmd's defined check is really "expands to a non-empty
+rem string", not "present in the environment block"; confirmed with
+rem `set WIFI_SSID` showing `WIFI_SSID=` while `if defined WIFI_SSID` said
+rem NOT DEFINED). Persisting WIFI_SSID itself as "" on a skipped answer would
+rem have re-prompted on every single future launch instead of just once.
+if not defined WIFI_SETUP_DONE (
+  echo.
+  echo Optional: a WiFi-join QR code can be shown on the TV display alongside
+  echo the app QR code, so guests can join your hotspot without typing a
+  echo password. Leave blank to skip this - you can always add it later by
+  echo running "setx WIFI_SSID name" and "setx WIFI_PASSWORD pass" yourself.
+  set /p WIFI_SSID="Enter your hotspot's WiFi network name (SSID), or leave blank to skip: "
+  if defined WIFI_SSID (
+    if "!WIFI_SSID:~-1!"=="\" set "WIFI_SSID=!WIFI_SSID:~0,-1!"
+    setx WIFI_SSID "!WIFI_SSID!" >nul
+    set /p WIFI_PASSWORD="Enter the WiFi password: "
+    if "!WIFI_PASSWORD:~-1!"=="\" set "WIFI_PASSWORD=!WIFI_PASSWORD:~0,-1!"
+    setx WIFI_PASSWORD "!WIFI_PASSWORD!" >nul
+    echo Saved - future launches won't ask again.
+  )
+  setx WIFI_SETUP_DONE "1" >nul
+)
+
 echo.
 echo Starting karaoke server on port %PORT% ...
 echo Pointing at a large media folder? The first boot scans every song file
@@ -24,7 +49,7 @@ echo and can take several minutes before the app is reachable - that's normal,
 echo watch the server window for progress.
 echo.
 
-start "Karaoke Server" cmd /k "cd /d %~dp0 && npm start"
+start /min "Karaoke Server" cmd /k "cd /d %~dp0 && npm start"
 
 echo Waiting for the server to come up...
 set /a tries=0

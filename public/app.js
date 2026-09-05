@@ -36,8 +36,15 @@
   const state = {
     queue: [],
     playback: { speed: 1, keySemitones: 0 },
-    settings: { restrictQueueControlsToAdmin: false, autoAdvance: true },
+    settings: {
+      restrictQueueControlsToAdmin: false,
+      autoAdvance: true,
+      restrictPlaybackControlsToAdmin: false,
+      showNowPlayingBar: true,
+      showThumbnailInNowPlayingBar: true,
+    },
     nowPlaying: null,
+    paused: false,
     lastSongs: [],
     connected: false,
     isAdmin: false,
@@ -48,6 +55,13 @@
   // (see src/settings.js) — an admin can always use them regardless.
   function queueControlsVisible() {
     return state.isAdmin || !state.settings.restrictQueueControlsToAdmin;
+  }
+
+  // Same shape as queueControlsVisible above, but for play/pause/skip (see
+  // src/settings.js's restrictPlaybackControlsToAdmin) — a distinct setting,
+  // independent of the queue-controls one.
+  function playbackControlsVisible() {
+    return state.isAdmin || !state.settings.restrictPlaybackControlsToAdmin;
   }
   const t = (key) => window.i18n.t(key);
   const ADMIN_TOKEN_STORAGE_KEY = 'karaoke.adminToken';
@@ -282,28 +296,49 @@
     });
   }
 
-  // ---- Now playing ----
+  // ---- Now playing (bottom bar) ----
 
   function renderNowPlaying() {
-    const titleEl = document.getElementById('now-playing-title');
-    const artistEl = document.getElementById('now-playing-artist');
+    const bar = document.getElementById('now-playing-bar');
+    const thumb = document.getElementById('now-playing-thumb');
+    const titleEl = document.getElementById('now-playing-bar-title');
+    const artistEl = document.getElementById('now-playing-bar-artist');
     const skipButton = document.getElementById('skip-button');
+    const playPauseButton = document.getElementById('playpause-button');
     const song = state.nowPlaying;
-    if (song) {
-      titleEl.textContent = song.title;
-      titleEl.removeAttribute('data-i18n'); // no longer the static placeholder
-      artistEl.textContent = song.artist || '';
-    } else {
-      titleEl.textContent = t('nowPlaying.nothing');
-      artistEl.textContent = '';
+
+    document.body.classList.toggle('now-playing-bar-visible', Boolean(song) && state.settings.showNowPlayingBar);
+    bar.hidden = !song || !state.settings.showNowPlayingBar;
+    if (!song) {
+      skipButton.disabled = true;
+      playPauseButton.disabled = true;
+      return;
     }
-    skipButton.disabled = !song;
+
+    titleEl.textContent = song.title;
+    artistEl.textContent = song.artist || '';
+
+    const showThumb = state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail;
+    thumb.hidden = !showThumb;
+    thumb.src = showThumb ? `/api/songs/${encodeURIComponent(song.songId)}/thumbnail` : '';
+
+    skipButton.disabled = false;
+    playPauseButton.disabled = false;
+    playPauseButton.textContent = state.paused ? '▶' : '⏸';
+    playPauseButton.setAttribute('aria-label', t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'));
   }
 
   function initNowPlaying() {
     document.getElementById('skip-button').addEventListener('click', async () => {
       try {
         await api('POST', '/api/playback/next');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    document.getElementById('playpause-button').addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/playback/pause', { paused: !state.paused });
       } catch (err) {
         showToast(err.message);
       }
@@ -380,11 +415,20 @@
         state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
       } else if (msg.type === 'settings') {
-        state.settings = { restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin, autoAdvance: msg.autoAdvance };
+        state.settings = {
+          restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin,
+          autoAdvance: msg.autoAdvance,
+          restrictPlaybackControlsToAdmin: msg.restrictPlaybackControlsToAdmin,
+          showNowPlayingBar: msg.showNowPlayingBar,
+          showThumbnailInNowPlayingBar: msg.showThumbnailInNowPlayingBar,
+        };
         renderQueue(); // queue-controls visibility depends on this
+        renderNowPlaying(); // bar/thumbnail visibility depends on this too
         updateAdminSettingsPanel();
+        updatePlaybackControlsVisibility();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
+        state.paused = msg.paused;
         renderNowPlaying();
       }
     });
@@ -400,6 +444,10 @@
 
   // ---- Admin ----
 
+  function updatePlaybackControlsVisibility() {
+    document.body.classList.toggle('playback-controls-visible', playbackControlsVisible());
+  }
+
   function updateAdminUI() {
     document.body.classList.toggle('is-admin', state.isAdmin);
     const toggle = document.getElementById('admin-toggle');
@@ -407,18 +455,23 @@
     toggle.classList.toggle('is-admin', state.isAdmin);
     document.getElementById('speed-slider').disabled = !state.isAdmin;
     document.getElementById('key-slider').disabled = !state.isAdmin;
-    // Login/logout changes queueControlsVisible()'s result too (admins
-    // always see queue controls regardless of the restriction setting), so
-    // re-derive that half of the UI here rather than duplicating the logic.
+    // Login/logout changes queueControlsVisible()'s and playbackControlsVisible()'s
+    // results too (admins always see both regardless of their restriction
+    // settings), so re-derive that half of the UI here rather than
+    // duplicating the logic.
     const controlsVisible = queueControlsVisible();
     document.body.classList.toggle('queue-controls-visible', controlsVisible);
     if (sortable) sortable.option('disabled', !controlsVisible);
+    updatePlaybackControlsVisibility();
     updateAdminSettingsPanel();
   }
 
   const SETTINGS_CHECKBOXES = {
     'restrict-queue-controls-checkbox': 'restrictQueueControlsToAdmin',
     'auto-advance-checkbox': 'autoAdvance',
+    'restrict-playback-controls-checkbox': 'restrictPlaybackControlsToAdmin',
+    'show-now-playing-bar-checkbox': 'showNowPlayingBar',
+    'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
   };
 
   function updateAdminSettingsPanel() {

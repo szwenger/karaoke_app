@@ -17,6 +17,14 @@ function fakeMpv() {
     mpv.calls.push(command);
     return null;
   };
+  // MpvClient.setProperty is a thin wrapper over sendCommand(['set_property', ...]) in
+  // the real client (see src/mpv.js), but PlaybackOrchestrator calls .setProperty()
+  // directly (matching src/playback.js's own pattern) — a fake missing this method
+  // would throw "not a function" the moment setPaused/loadfile-cleanup runs.
+  mpv.setProperty = async (name, value) => {
+    mpv.calls.push(['set_property', name, value]);
+    return null;
+  };
   return mpv;
 }
 
@@ -47,7 +55,10 @@ test('adding to an empty queue auto-loads it when auto-advance is on (default)',
   queue.add('song-a');
   await new Promise((r) => setImmediate(r)); // let the async #tryAdvance settle
 
-  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
+  ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 0, 'the now-playing song should be dequeued, not just marked');
   assert.equal(events.at(-1).nowPlaying.songId, 'song-a');
@@ -60,7 +71,7 @@ test('a second song added while one is playing waits in the queue, not double-lo
   queue.add('song-b');
   await new Promise((r) => setImmediate(r));
 
-  assert.equal(mpv.calls.length, 1, 'only the first song should have been loaded so far');
+  assert.equal(mpv.calls.length, 2, 'only the first song should have been loaded so far (loadfile + its pause reset)');
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 1);
 });
@@ -76,7 +87,9 @@ test('natural end-of-file advances to the next queued song when auto-advance is 
 
   assert.deepEqual(mpv.calls, [
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
     ['loadfile', 'C:\\media\\B.mp4', 'replace'],
+    ['set_property', 'pause', false],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
 });
@@ -95,7 +108,10 @@ test('with auto-advance off, next() explicitly starts the first queued song', as
   queue.add('song-a');
   await orchestrator.next();
 
-  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
+  ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 });
 
@@ -110,7 +126,7 @@ test('with auto-advance off, natural end-of-file does NOT auto-load the next son
 
   assert.equal(orchestrator.getState().nowPlaying, null);
   assert.equal(queue.snapshot().length, 1, 'song-b should still be waiting, not auto-started');
-  assert.equal(mpv.calls.length, 1, 'only the manual start, no auto-load after it ended');
+  assert.equal(mpv.calls.length, 2, 'only the manual start (loadfile + its pause reset), no auto-load after it ended');
 });
 
 test('next() while something is playing stops it, which then advances regardless of auto-advance', async () => {
@@ -150,7 +166,10 @@ test('a queued songId that no longer resolves in the song index is skipped, not 
   await new Promise((r) => setImmediate(r));
 
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
-  assert.deepEqual(mpv.calls, [['loadfile', 'C:\\media\\A.mp4', 'replace']]);
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
+  ]);
 });
 
 test('an mpv load failure clears nowPlaying instead of leaving stale "now playing" state', async () => {
@@ -174,4 +193,74 @@ test('works with no mpv client at all (mpv unavailable) without throwing', async
   await new Promise((r) => setImmediate(r));
   assert.equal(orchestrator.getState().nowPlaying, null);
   await orchestrator.next(); // should not throw
+});
+
+test('setPaused() rejects a non-boolean input', async () => {
+  const { orchestrator } = setup();
+  await assert.rejects(() => orchestrator.setPaused('yes'), RangeError);
+});
+
+test('setPaused() no-ops (no mpv call, no throw) when nothing is playing', async () => {
+  const { mpv, orchestrator } = setup();
+  const result = await orchestrator.setPaused(true);
+  assert.deepEqual(mpv.calls, []);
+  assert.equal(result.paused, false);
+  assert.equal(orchestrator.getState().paused, false);
+});
+
+test('setPaused() no-ops without throwing when there is no mpv client at all', async () => {
+  const queue = new Queue();
+  const songIndex = new SongIndex(SONGS);
+  const settings = new Settings();
+  const orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings);
+  await orchestrator.setPaused(true); // should not throw, nothing is playing anyway
+});
+
+test('setPaused() pauses/resumes mpv and updates getState().paused while something is playing', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  mpv.calls = []; // ignore the initial loadfile/pause-reset calls
+
+  const paused = await orchestrator.setPaused(true);
+  assert.equal(paused.paused, true);
+  assert.equal(orchestrator.getState().paused, true);
+  assert.deepEqual(mpv.calls, [['set_property', 'pause', true]]);
+
+  const resumed = await orchestrator.setPaused(false);
+  assert.equal(resumed.paused, false);
+  assert.deepEqual(mpv.calls, [
+    ['set_property', 'pause', true],
+    ['set_property', 'pause', false],
+  ]);
+});
+
+test('loading a new song after a pause resets paused to false', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+
+  await orchestrator.setPaused(true);
+  assert.equal(orchestrator.getState().paused, true);
+
+  await orchestrator.next(); // skip song-a while paused
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  assert.equal(orchestrator.getState().paused, false);
+});
+
+test('nowPlaying carries hasThumbnail through from the resolved song record', async () => {
+  const mpv = fakeMpv();
+  const queue = new Queue();
+  const songIndex = new SongIndex([{ ...SONGS[0], hasThumbnail: true }]);
+  const settings = new Settings();
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.hasThumbnail, true);
 });

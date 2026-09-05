@@ -18,6 +18,7 @@ class PlaybackOrchestrator extends EventEmitter {
   #settings;
   #nowPlaying = null;
   #skipRequested = false;
+  #paused = false;
 
   constructor(mpv, queue, songIndex, settings) {
     super();
@@ -36,7 +37,27 @@ class PlaybackOrchestrator extends EventEmitter {
   }
 
   getState() {
-    return { nowPlaying: this.#nowPlaying };
+    return { nowPlaying: this.#nowPlaying, paused: this.#paused };
+  }
+
+  // Admin action (or open-to-everyone, per restrictPlaybackControlsToAdmin —
+  // gating lives at the route, not here): no-ops rather than erroring when
+  // nothing's playing, since the client-side button is already disabled in
+  // that case and this isn't really an error condition. mpv's `pause`
+  // property is player-wide and does NOT reset itself when a new file loads
+  // (see #tryAdvance), so this is the only place that actually flips it.
+  async setPaused(paused) {
+    if (typeof paused !== 'boolean') throw new RangeError('paused must be a boolean');
+    if (!this.#nowPlaying) return this.getState();
+    await this.#requireMpv().setProperty('pause', paused);
+    this.#paused = paused;
+    this.#emitChange();
+    return this.getState();
+  }
+
+  #requireMpv() {
+    if (!this.#mpv) throw new Error('mpv is not connected');
+    return this.#mpv;
   }
 
   // Admin action: works the same whether auto-advance is on or off. If
@@ -80,11 +101,25 @@ class PlaybackOrchestrator extends EventEmitter {
     }
 
     this.#queue.remove(nextItem.id);
-    this.#nowPlaying = { id: nextItem.id, songId: song.id, title: song.title, artist: song.artist, startedAt: Date.now() };
+    this.#nowPlaying = {
+      id: nextItem.id,
+      songId: song.id,
+      title: song.title,
+      artist: song.artist,
+      hasThumbnail: song.hasThumbnail,
+      startedAt: Date.now(),
+    };
+    this.#paused = false;
     this.#emitChange();
 
     try {
       await this.#mpv.sendCommand(['loadfile', song.filePath, 'replace']);
+      // Belt-and-suspenders: mpv's `pause` property is player-wide and
+      // doesn't reset on loadfile, so a song ending while paused (e.g. via
+      // an explicit skip mid-pause) would otherwise leave the next one
+      // frozen too. Best-effort — a failure here shouldn't undo an
+      // otherwise-successful song load.
+      await this.#mpv.setProperty('pause', false).catch(() => {});
     } catch (err) {
       this.#nowPlaying = null;
       this.#emitChange();

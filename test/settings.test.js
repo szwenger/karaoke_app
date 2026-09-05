@@ -2,9 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Settings } = require('../src/settings');
 
-test('defaults: queue controls open to everyone, auto-advance on', () => {
+const DEFAULT_STATE = {
+  restrictQueueControlsToAdmin: false,
+  autoAdvance: true,
+  restrictPlaybackControlsToAdmin: false,
+  showNowPlayingBar: true,
+  showThumbnailInNowPlayingBar: true,
+};
+
+test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
   const settings = new Settings();
-  assert.deepEqual(settings.getState(), { restrictQueueControlsToAdmin: false, autoAdvance: true });
+  assert.deepEqual(settings.getState(), DEFAULT_STATE);
 });
 
 test('update() merges only the given keys, leaving others untouched', () => {
@@ -13,30 +21,48 @@ test('update() merges only the given keys, leaving others untouched', () => {
   settings.on('change', (state) => events.push(state));
 
   const afterFirst = settings.update({ restrictQueueControlsToAdmin: true });
-  assert.deepEqual(afterFirst, { restrictQueueControlsToAdmin: true, autoAdvance: true });
+  assert.deepEqual(afterFirst, { ...DEFAULT_STATE, restrictQueueControlsToAdmin: true });
 
   const afterSecond = settings.update({ autoAdvance: false });
-  assert.deepEqual(afterSecond, { restrictQueueControlsToAdmin: true, autoAdvance: false });
+  assert.deepEqual(afterSecond, { ...DEFAULT_STATE, restrictQueueControlsToAdmin: true, autoAdvance: false });
 
   assert.deepEqual(events, [
-    { restrictQueueControlsToAdmin: true, autoAdvance: true },
-    { restrictQueueControlsToAdmin: true, autoAdvance: false },
+    { ...DEFAULT_STATE, restrictQueueControlsToAdmin: true },
+    { ...DEFAULT_STATE, restrictQueueControlsToAdmin: true, autoAdvance: false },
   ]);
 });
 
 test('update() can change multiple keys in one call', () => {
   const settings = new Settings();
   const result = settings.update({ restrictQueueControlsToAdmin: true, autoAdvance: false });
-  assert.deepEqual(result, { restrictQueueControlsToAdmin: true, autoAdvance: false });
+  assert.deepEqual(result, { ...DEFAULT_STATE, restrictQueueControlsToAdmin: true, autoAdvance: false });
+});
+
+test('update() can change the new playback-controls/now-playing-bar settings', () => {
+  const settings = new Settings();
+  const result = settings.update({
+    restrictPlaybackControlsToAdmin: true,
+    showNowPlayingBar: false,
+    showThumbnailInNowPlayingBar: false,
+  });
+  assert.deepEqual(result, {
+    ...DEFAULT_STATE,
+    restrictPlaybackControlsToAdmin: true,
+    showNowPlayingBar: false,
+    showThumbnailInNowPlayingBar: false,
+  });
 });
 
 test('update() rejects non-boolean values without applying any change in the same call', () => {
   const settings = new Settings();
   assert.throws(() => settings.update({ restrictQueueControlsToAdmin: 'yes' }), RangeError);
   assert.throws(() => settings.update({ autoAdvance: 1 }), RangeError);
+  assert.throws(() => settings.update({ restrictPlaybackControlsToAdmin: 'yes' }), RangeError);
+  assert.throws(() => settings.update({ showNowPlayingBar: 1 }), RangeError);
+  assert.throws(() => settings.update({ showThumbnailInNowPlayingBar: 'nope' }), RangeError);
   // A bad field alongside a good one should apply neither.
   assert.throws(() => settings.update({ autoAdvance: false, restrictQueueControlsToAdmin: 'nope' }), RangeError);
-  assert.deepEqual(settings.getState(), { restrictQueueControlsToAdmin: false, autoAdvance: true });
+  assert.deepEqual(settings.getState(), DEFAULT_STATE);
 });
 
 test('update() rejects unknown keys and non-object input', () => {
