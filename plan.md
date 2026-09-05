@@ -443,6 +443,45 @@ display and runs it themselves.
 (user-driven, needs physical hardware), latency measurement on key/speed changes with
 real audio playing, and concurrent-add queue race testing under real multi-phone load.
 
+### Interim — `launch.bat` instant-close bug, found on the user's real first launch (2026-09-05)
+The user's actual first double-click of `launch.bat` closed the window instantly instead
+of prompting for `MEDIA_DIR`. Root cause, confirmed by reproducing the exact failure
+against a real `cmd.exe` (not guessed from reading the script):
+- The user typed a path ending in a backslash (`D:\` — which the script's own example
+  text suggested: `"e.g. D:\ or D:\Sing King"`).
+- `setx MEDIA_DIR "!MEDIA_DIR!" >nul` expanded to `setx MEDIA_DIR "D:\" >nul`. Windows'
+  argument parsing treats a backslash immediately before a closing quote as *escaping*
+  that quote, so the trailing `\"` became a literal `"` embedded in the persisted value
+  instead of closing the string — confirmed directly via
+  `[Environment]::GetEnvironmentVariable("MEDIA_DIR","User")`, which showed `D:"` (a
+  literal embedded quote character), not `D:\`.
+- Every later launch then hit `if "%MEDIA_DIR%"=="" (` with that corrupted value, which
+  breaks cmd's parser outright (`"=="" ( was unexpected at this time.`) — a parse-time
+  error, not a runtime one, so it happens before any `pause` can be reached and the
+  window just vanishes. This is the real mechanism behind the trailing-backslash batch
+  pitfall — it doesn't corrupt the `if` comparison directly (a trailing backslash inside
+  `"%VAR%"` compares fine), it corrupts the value at the `setx` step, and *that*
+  corrupted value is what breaks later parsing.
+- Separately (and independently of the above), the original prompt text itself —
+  `"Enter the path ... (e.g. D:\ or D:\Sing King): "` — had unbalanced parens relative to
+  its position inside a nested `if (...)` block on some inputs; removed for safety even
+  though the quote-corruption above turned out to be the actual reproducible cause.
+
+**Fix:** `if not defined MEDIA_DIR` replaces the quoted `""`-comparison entirely (immune
+to whatever garbage might already be stored, since it doesn't do string comparison on the
+value at all); a trailing backslash is stripped from the typed input *before* it ever
+reaches the `setx` line, with a bare drive letter (`D:`) re-normalized to `D:/` (forward
+slash — Windows and Node both accept it, and it can never trigger the quote-escaping
+problem the way a trailing backslash can). Also cleared the user's already-corrupted
+persisted `MEDIA_DIR` (`[Environment]::SetEnvironmentVariable("MEDIA_DIR", $null,
+"User")`) so the fixed script has a clean first run. Verified by reproducing the original
+crash against real `cmd.exe` first (not just reasoning about the script), then confirming
+the fixed script handles the exact same input (`D:\`) cleanly end-to-end, including what
+a spawned child process (i.e. what `npm start` would actually inherit) sees for
+`MEDIA_DIR` — not just what a same-process `echo` displays, since those can differ when a
+variable inside a parenthesized block is modified via plain `set` and then displayed with
+`%...%` (immediate) expansion instead of `!...!` (delayed).
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

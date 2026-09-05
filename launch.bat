@@ -5,10 +5,12 @@ cd /d "%~dp0"
 
 if not defined PORT set PORT=3000
 
-if "%MEDIA_DIR%"=="" (
+if not defined MEDIA_DIR (
   echo No MEDIA_DIR is set yet - that's the folder your karaoke songs live in.
-  set /p MEDIA_DIR="Enter the path to your karaoke song folder (e.g. D:\ or D:\Sing King): "
-  if not "!MEDIA_DIR!"=="" (
+  set /p MEDIA_DIR="Enter the path to your karaoke song folder, e.g. D:\ or D:\Sing King: "
+  if defined MEDIA_DIR (
+    if "!MEDIA_DIR:~-1!"=="\" set "MEDIA_DIR=!MEDIA_DIR:~0,-1!"
+    if "!MEDIA_DIR:~1,1!"==":" if "!MEDIA_DIR:~2!"=="" set "MEDIA_DIR=!MEDIA_DIR!/"
     setx MEDIA_DIR "!MEDIA_DIR!" >nul
     echo Saved as your default MEDIA_DIR - future launches won't ask again.
     echo ^(To change it later: run "setx MEDIA_DIR path\to\folder" in a terminal.^)

@@ -34,6 +34,24 @@ on every task, but defer to `plan.md` itself if anything here goes stale.
   window, polls until it's reachable, then opens both the main app and `/host.html` (the
   one to put on a TV) in the default browser. Not run from `npm`/`node` directly; it's a
   convenience wrapper around the same `npm start`.
+
+  **Batch gotcha found on a real first launch, not by reading the script:** a `MEDIA_DIR`
+  value ending in a backslash (e.g. `D:\`, the script's own example) breaks
+  `setx MEDIA_DIR "!MEDIA_DIR!"` — Windows' argument parsing treats a backslash right
+  before a closing quote as escaping that quote, so the persisted value ends up with a
+  literal `"` baked into it. Every later launch then hits `if "%MEDIA_DIR%"=="" (` with
+  that corrupted value, which breaks cmd's parser outright (a parse-time error, not a
+  runtime one) — the window closes instantly with no chance to reach the final `pause`.
+  Confirmed by reproducing against a real `cmd.exe`, not by inspection. Fixed by using
+  `if not defined MEDIA_DIR` (no string comparison on the value at all, so it can't be
+  broken by whatever garbage might already be stored) and by stripping a trailing
+  backslash from the typed path *before* it reaches `setx`, re-normalizing a bare drive
+  letter to a trailing forward slash (`D:/`, not `D:\`) rather than putting the backslash
+  back — a forward slash is a valid Windows/Node path separator that can't trigger the
+  same quote-escaping problem. See `plan.md`'s Phase 5 interim section for the full
+  reproduction trace. If you touch this file again: don't re-introduce a bare
+  `"%MEDIA_DIR%"==""`-style comparison, and don't let a user-typed value reach a
+  double-quoted `setx`/command-line argument with a trailing backslash.
 - `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
 - `node --test test/queue.test.js` — run a single test file the same way.
 - No linter/formatter configured yet.
