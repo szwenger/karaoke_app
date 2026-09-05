@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once, EventEmitter } = require('node:events');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const WebSocket = require('ws');
 const { createApp, attachWebSocketServer } = require('../src/server');
 const { Queue } = require('../src/queue');
@@ -11,7 +14,7 @@ const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -24,7 +27,7 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedPlayback = playback ?? new PlaybackController(null);
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator);
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail);
   const server = http.createServer(app);
   attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator);
   server.listen(0);
@@ -183,8 +186,15 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
 
     assert.deepEqual(inbox.messages[0], { type: 'queue', queue: [] });
     assert.deepEqual(inbox.messages[1], { type: 'playback', speed: 1, keySemitones: 0 });
-    assert.deepEqual(inbox.messages[2], { type: 'settings', restrictQueueControlsToAdmin: false, autoAdvance: true });
-    assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null });
+    assert.deepEqual(inbox.messages[2], {
+      type: 'settings',
+      restrictQueueControlsToAdmin: false,
+      autoAdvance: true,
+      restrictPlaybackControlsToAdmin: false,
+      showNowPlayingBar: true,
+      showThumbnailInNowPlayingBar: true,
+    });
+    assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
     await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
     await inbox.waitFor(5);
@@ -212,7 +222,14 @@ test('WebSocket clients receive live settings broadcasts', async () => {
 
     await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true }, { token });
     await inbox.waitFor(5);
-    assert.deepEqual(inbox.messages[4], { type: 'settings', restrictQueueControlsToAdmin: true, autoAdvance: true });
+    assert.deepEqual(inbox.messages[4], {
+      type: 'settings',
+      restrictQueueControlsToAdmin: true,
+      autoAdvance: true,
+      restrictPlaybackControlsToAdmin: false,
+      showNowPlayingBar: true,
+      showThumbnailInNowPlayingBar: true,
+    });
 
     ws.close();
     await once(ws, 'close');
@@ -246,7 +263,7 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
     assert.deepEqual(keyRes.json(), { speed: 1.5, keySemitones: -3 });
 
     const getRes = await request(baseUrl, 'GET', '/api/playback');
-    assert.deepEqual(getRes.json(), { speed: 1.5, keySemitones: -3, nowPlaying: null });
+    assert.deepEqual(getRes.json(), { speed: 1.5, keySemitones: -3, nowPlaying: null, paused: false });
 
     const badRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 99 }, { token });
     assert.equal(badRes.status, 400);
@@ -318,19 +335,24 @@ test('adding a song auto-loads it via the orchestrator and broadcasts nowPlaying
   }
 });
 
-test('POST /api/playback/next is admin-gated and skips the current song', async () => {
+function makeFakeMpv() {
   // A real EventEmitter, not a plain object — the orchestrator subscribes
   // to 'event' on whatever mpv client it's given (see src/mpv.js's real
   // MpvClient, which also extends EventEmitter).
   const fakeMpv = new EventEmitter();
   fakeMpv.sendCommand = async () => null;
+  fakeMpv.setProperty = async () => null;
+  return fakeMpv;
+}
+
+test('POST /api/playback/next is open to everyone by default and skips the current song', async () => {
+  const fakeMpv = makeFakeMpv();
   const songIndex = new SongIndex([
     { id: 'song-a', filePath: 'C:\\media\\A.mp4', title: 'Song A', artist: null },
     { id: 'song-b', filePath: 'C:\\media\\B.mp4', title: 'Song B', artist: null },
   ]);
   const settings = new Settings();
   const adminAuth = new AdminAuth('1234');
-  const token = adminAuth.login('1234');
   const queue = new Queue();
   const orchestrator = new PlaybackOrchestrator(fakeMpv, queue, songIndex, settings);
   const { server, baseUrl } = await startServer({ queue, songIndex, adminAuth, settings, orchestrator });
@@ -340,10 +362,8 @@ test('POST /api/playback/next is admin-gated and skips the current song', async 
     await new Promise((r) => setImmediate(r));
     assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 
-    const noToken = await request(baseUrl, 'POST', '/api/playback/next');
-    assert.equal(noToken.status, 401);
-
-    const res = await request(baseUrl, 'POST', '/api/playback/next', undefined, { token });
+    // No token needed — restrictPlaybackControlsToAdmin defaults to false.
+    const res = await request(baseUrl, 'POST', '/api/playback/next');
     assert.equal(res.status, 200);
 
     // next() sends 'stop'; the real MpvClient would then emit its own
@@ -352,6 +372,62 @@ test('POST /api/playback/next is admin-gated and skips the current song', async 
     fakeMpv.emit('event', { event: 'end-file', reason: 'stop' });
     await new Promise((r) => setImmediate(r));
     assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('an admin can restrict play/pause/next to admins only via restrictPlaybackControlsToAdmin', async () => {
+  const fakeMpv = makeFakeMpv();
+  const songIndex = new SongIndex([{ id: 'song-a', filePath: 'C:\\media\\A.mp4', title: 'Song A', artist: null }]);
+  const settings = new Settings();
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const queue = new Queue();
+  const orchestrator = new PlaybackOrchestrator(fakeMpv, queue, songIndex, settings);
+  const { server, baseUrl } = await startServer({ queue, songIndex, adminAuth, settings, orchestrator });
+  try {
+    await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
+    await new Promise((r) => setImmediate(r));
+
+    const restrict = await request(
+      baseUrl,
+      'POST',
+      '/api/settings',
+      { restrictPlaybackControlsToAdmin: true },
+      { token },
+    );
+    assert.equal(restrict.status, 200);
+
+    const noToken = await request(baseUrl, 'POST', '/api/playback/next');
+    assert.equal(noToken.status, 401);
+    const noTokenPause = await request(baseUrl, 'POST', '/api/playback/pause', { paused: true });
+    assert.equal(noTokenPause.status, 401);
+
+    const withToken = await request(baseUrl, 'POST', '/api/playback/next', undefined, { token });
+    assert.equal(withToken.status, 200);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/playback/pause pauses/resumes and is open to everyone by default', async () => {
+  const fakeMpv = makeFakeMpv();
+  const songIndex = new SongIndex([{ id: 'song-a', filePath: 'C:\\media\\A.mp4', title: 'Song A', artist: null }]);
+  const settings = new Settings();
+  const queue = new Queue();
+  const orchestrator = new PlaybackOrchestrator(fakeMpv, queue, songIndex, settings);
+  const { server, baseUrl } = await startServer({ queue, songIndex, settings, orchestrator });
+  try {
+    await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
+    await new Promise((r) => setImmediate(r));
+
+    const pauseRes = await request(baseUrl, 'POST', '/api/playback/pause', { paused: true });
+    assert.equal(pauseRes.status, 200);
+    assert.equal(pauseRes.json().paused, true);
+
+    const badRes = await request(baseUrl, 'POST', '/api/playback/pause', { paused: 'yes' });
+    assert.equal(badRes.status, 400);
   } finally {
     closeServer(server);
   }
@@ -396,11 +472,16 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
   const settings = new Settings();
   const { server, baseUrl } = await startServer({ adminAuth, settings });
   try {
-    // GET /api/settings is public.
-    assert.deepEqual((await request(baseUrl, 'GET', '/api/settings')).json(), {
+    const DEFAULT_SETTINGS = {
       restrictQueueControlsToAdmin: false,
       autoAdvance: true,
-    });
+      restrictPlaybackControlsToAdmin: false,
+      showNowPlayingBar: true,
+      showThumbnailInNowPlayingBar: true,
+    };
+
+    // GET /api/settings is public.
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/settings')).json(), DEFAULT_SETTINGS);
 
     // Changing it requires admin auth.
     const unauthedChange = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true });
@@ -408,10 +489,10 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
 
     const changeRes = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: true }, { token });
     assert.equal(changeRes.status, 200);
-    assert.deepEqual(changeRes.json(), { restrictQueueControlsToAdmin: true, autoAdvance: true });
+    assert.deepEqual(changeRes.json(), { ...DEFAULT_SETTINGS, restrictQueueControlsToAdmin: true });
     assert.deepEqual((await request(baseUrl, 'GET', '/api/settings')).json(), {
+      ...DEFAULT_SETTINGS,
       restrictQueueControlsToAdmin: true,
-      autoAdvance: true,
     });
 
     // Now reorder/remove require admin auth too.
@@ -452,6 +533,48 @@ test('admin login flow: correct PIN issues a working token, wrong PIN is rejecte
     assert.equal(reorderRes.status, 200);
   } finally {
     closeServer(server);
+  }
+});
+
+test('GET /api/songs/:id/thumbnail is 404 for a song without hasThumbnail', async () => {
+  const songIndex = new SongIndex([{ id: 'song-a', title: 'Song A', artist: null, hasThumbnail: false }]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/song-a/thumbnail');
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/:id/thumbnail is 404 for an unknown song id', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/does-not-exist/thumbnail');
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/:id/thumbnail serves the extracted file for a song that has one', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumb-route-'));
+  try {
+    const thumbPath = path.join(dir, 'thumb.jpg');
+    await fs.writeFile(thumbPath, 'fake-jpg-bytes');
+    const songIndex = new SongIndex([
+      { id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+    ]);
+    const ensureThumbnail = async (song) => (song.id === 'song-a' ? thumbPath : null);
+    const { server, baseUrl } = await startServer({ songIndex, ensureThumbnail });
+    try {
+      const res = await request(baseUrl, 'GET', '/api/songs/song-a/thumbnail');
+      assert.equal(res.status, 200);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 

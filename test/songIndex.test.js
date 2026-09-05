@@ -84,6 +84,25 @@ test('buildSongRecord falls back to filename parsing when probing yields nothing
   assert.equal(song.duration, null);
 });
 
+test('buildSongRecord carries thumbnailStreamIndex/hasThumbnail through from the probe', async () => {
+  const withThumb = async () => ({ title: null, artist: null, duration: null, thumbnailStreamIndex: 2 });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', withThumb);
+  assert.equal(song.hasThumbnail, true);
+  assert.equal(song.thumbnailStreamIndex, 2);
+
+  const withoutThumb = async () => ({ title: null, artist: null, duration: null, thumbnailStreamIndex: null });
+  const song2 = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', withoutThumb);
+  assert.equal(song2.hasThumbnail, false);
+  assert.equal(song2.thumbnailStreamIndex, null);
+
+  // A probe that never resolves the field at all (e.g. probing failed
+  // entirely, or an old cached entry from before this field existed).
+  const noProbeResult = async () => null;
+  const song3 = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', noProbeResult);
+  assert.equal(song3.hasThumbnail, false);
+  assert.equal(song3.thumbnailStreamIndex, null);
+});
+
 test('buildSongRecord ids are stable for the same relative path and stable across mediaDir moves', async () => {
   const probe = async () => null;
   const a = await buildSongRecord('/media', '/media/sub/Song.mp4', probe);

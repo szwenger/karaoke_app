@@ -12,6 +12,7 @@ const { AdminAuth } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
+const { ensureThumbnailExtracted } = require('./thumbnails');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -27,15 +28,17 @@ function enrichQueueSnapshot(snapshot, songIndex) {
   });
 }
 
-// Reorder/remove are admin-gated only when settings say so — defaults to
-// open (see src/settings.js) per explicit request: everyone can manage the
-// queue by default, and an admin can lock that down, not the other way
-// around. Speed/key stay unconditionally admin-only; that setting doesn't
-// apply to them (not asked for).
-function requireAdminIfRestricted(adminAuth, settings) {
+// Generic "admin-gated only if a settings flag says so" middleware factory —
+// used for both queue controls (restrictQueueControlsToAdmin) and playback
+// controls (restrictPlaybackControlsToAdmin, play/pause/next). Both default
+// to open (see src/settings.js) per explicit request: everyone can use them
+// by default, and an admin can lock either down independently, not the other
+// way around. Speed/key stay unconditionally admin-only; neither setting
+// applies to them (not asked for).
+function conditionalAdmin(adminAuth, settings, settingKey) {
   const requireAdmin = adminAuth.middleware();
   return (req, res, next) => {
-    if (!settings.getState().restrictQueueControlsToAdmin) return next();
+    if (!settings.getState()[settingKey]) return next();
     return requireAdmin(req, res, next);
   };
 }
@@ -48,9 +51,11 @@ function createApp(
   hostInfo = { pin: adminAuth.getPin(), url: null, qrDataUrl: null },
   settings = new Settings(),
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
+  ensureThumbnail = ensureThumbnailExtracted,
 ) {
   const app = express();
-  const requireAdminForQueueControls = requireAdminIfRestricted(adminAuth, settings);
+  const requireAdminForQueueControls = conditionalAdmin(adminAuth, settings, 'restrictQueueControlsToAdmin');
+  const requireAdminForPlaybackControls = conditionalAdmin(adminAuth, settings, 'restrictPlaybackControlsToAdmin');
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
@@ -92,12 +97,21 @@ function createApp(
     res.json({ ...playback.getState(), ...orchestrator.getState() });
   });
 
-  // Unconditionally admin-only (unlike reorder/remove) — not tied to the
-  // restrictQueueControlsToAdmin setting, since skipping/starting playback
-  // wasn't part of that request; matches speed/key's always-gated pattern.
-  app.post('/api/playback/next', adminAuth.middleware(), async (req, res) => {
+  // Open to everyone by default, admin-restrictable via restrictPlaybackControlsToAdmin
+  // (see src/settings.js) — unlike speed/key below, which stay unconditionally
+  // admin-only (that setting doesn't apply to them, wasn't part of the request).
+  app.post('/api/playback/next', requireAdminForPlaybackControls, async (req, res) => {
     await orchestrator.next();
     res.json(orchestrator.getState());
+  });
+
+  app.post('/api/playback/pause', requireAdminForPlaybackControls, async (req, res) => {
+    try {
+      res.json(await orchestrator.setPaused(req.body?.paused));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      res.status(503).json({ error: err.message });
+    }
   });
 
   app.post('/api/playback/speed', adminAuth.middleware(), async (req, res) => {
@@ -126,6 +140,18 @@ function createApp(
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
     res.json(song);
+  });
+
+  // Lazily extracted and cached on first request (see src/thumbnails.js) —
+  // most files have no embedded cover art at all (see the Song index notes
+  // in CLAUDE.md), so extracting eagerly for every song at scan time would
+  // mostly be wasted work.
+  app.get('/api/songs/:id/thumbnail', async (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song?.hasThumbnail) return res.status(404).end();
+    const thumbPath = await ensureThumbnail(song);
+    if (!thumbPath) return res.status(404).end();
+    res.sendFile(thumbPath);
   });
 
   app.get('/api/queue', (req, res) => {
@@ -291,7 +317,10 @@ async function main() {
   const adminAuth = new AdminAuth();
   const settings = new Settings();
   const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
-  const hostInfo = await buildHostInfo(platform, PORT, adminAuth);
+  const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
+    ssid: process.env.WIFI_SSID,
+    password: process.env.WIFI_PASSWORD,
+  });
   const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);

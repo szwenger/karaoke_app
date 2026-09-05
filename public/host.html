@@ -8,15 +8,23 @@
   <link rel="stylesheet" href="/host.css" />
 </head>
 <body class="host-body">
+  <div class="idle-background" aria-hidden="true">
+    <span class="idle-blob idle-blob-1"></span>
+    <span class="idle-blob idle-blob-2"></span>
+    <span class="idle-blob idle-blob-3"></span>
+  </div>
+
   <main class="host-main">
     <h1>🎤 <span data-i18n="app.title">Karaoke Queue</span></h1>
 
-    <div id="host-content" hidden>
-      <p class="host-scan-hint" data-i18n="host.scanToJoin">Scan to join</p>
-      <img id="host-qr" alt="QR code to join" />
-      <div class="host-pin-block">
-        <span class="host-pin-label" data-i18n="host.adminPin">Admin PIN</span>
-        <span id="host-pin" class="host-pin"></span>
+    <div id="host-content" class="host-qr-row" hidden>
+      <div id="host-wifi-qr-block" class="host-qr-block" hidden>
+        <p class="host-scan-hint" id="host-wifi-hint"></p>
+        <img id="host-wifi-qr" alt="QR code to join WiFi" />
+      </div>
+      <div class="host-qr-block">
+        <p class="host-scan-hint" data-i18n="host.scanToJoin">Scan to join</p>
+        <img id="host-qr" alt="QR code to join" />
       </div>
     </div>
 

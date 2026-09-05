@@ -4,11 +4,80 @@
   align-items: center;
   justify-content: center;
   padding: 2rem;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg);
+}
+
+/* Calming looping background for the idle/TV display — this page is never
+   actually visible once a real song loads (mpv's own fullscreen native
+   window covers the whole screen at that point, see CLAUDE.md), so this
+   never needs to react to playback state, just run continuously. */
+.idle-background {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.idle-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.55;
+  background: var(--accent);
+  animation: idle-drift 22s ease-in-out infinite;
+}
+
+.idle-blob-1 {
+  width: 32rem;
+  height: 32rem;
+  top: -8rem;
+  left: -6rem;
+  animation-delay: 0s;
+}
+
+.idle-blob-2 {
+  width: 26rem;
+  height: 26rem;
+  bottom: -10rem;
+  right: -4rem;
+  background: var(--ok);
+  animation-delay: -7s;
+}
+
+.idle-blob-3 {
+  width: 22rem;
+  height: 22rem;
+  bottom: 20%;
+  left: 30%;
+  background: var(--danger);
+  animation-delay: -14s;
+}
+
+@keyframes idle-drift {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(6rem, 4rem) scale(1.15);
+  }
+  66% {
+    transform: translate(-4rem, 6rem) scale(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .idle-blob {
+    animation: none;
+  }
 }
 
 .host-main {
+  position: relative;
+  z-index: 1;
   text-align: center;
-  max-width: 40rem;
+  max-width: 48rem;
 }
 
 .host-main h1 {
@@ -22,32 +91,38 @@
   margin: 0 0 1rem;
 }
 
-#host-qr {
+/* Both of these set their own `display`, so — same gotcha as
+   .modal-overlay/.badge documented in CLAUDE.md — each needs an explicit
+   [hidden] override; the browser's default UA rule alone would lose to
+   author CSS. */
+.host-qr-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2.5rem;
+}
+
+.host-qr-row[hidden] {
+  display: none;
+}
+
+.host-qr-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.host-qr-block[hidden] {
+  display: none;
+}
+
+#host-qr,
+#host-wifi-qr {
   width: min(60vw, 320px);
   height: min(60vw, 320px);
   background: white;
   border-radius: 1rem;
   padding: 1rem;
   box-sizing: border-box;
-}
-
-.host-pin-block {
-  margin-top: 2rem;
-}
-
-.host-pin-label {
-  display: block;
-  color: var(--text-dim);
-  font-size: 1.1rem;
-  margin-bottom: 0.5rem;
-}
-
-.host-pin {
-  display: inline-block;
-  font-size: 4rem;
-  font-weight: 700;
-  letter-spacing: 0.4rem;
-  background: var(--surface);
-  border-radius: 1rem;
-  padding: 0.5rem 1.5rem;
 }

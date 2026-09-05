@@ -29,6 +29,7 @@
       'toast.queueChangedRefreshing': 'Queue changed — refreshing',
       'lang.label': 'Language',
       'host.scanToJoin': 'Scan to join',
+      'host.scanToJoinWifi': 'Scan to join WiFi',
       'host.adminPin': 'Admin PIN',
       'host.noNetwork':
         "Could not detect a network address. Connect phones to this host's network, then open this server's address manually.",
@@ -47,9 +48,14 @@
       'qr.title': 'Scan to join',
       'settings.restrictQueueControls': 'Restrict queue controls to admins only',
       'settings.autoAdvance': 'Auto-advance to the next song',
+      'settings.restrictPlaybackControls': 'Restrict play/pause/skip to admins only',
+      'settings.showNowPlayingBar': 'Show the now-playing bar',
+      'settings.showThumbnail': 'Show song thumbnail in the now-playing bar',
       'nowPlaying.label': 'Now Playing',
       'nowPlaying.nothing': 'Nothing playing',
       'nowPlaying.skip': 'Skip',
+      'nowPlaying.play': 'Play',
+      'nowPlaying.pause': 'Pause',
     },
     de: {
       'app.title': 'Karaoke-Warteschlange',
@@ -69,6 +75,7 @@
       'toast.queueChangedRefreshing': 'Warteschlange geändert — wird aktualisiert',
       'lang.label': 'Sprache',
       'host.scanToJoin': 'Zum Beitreten scannen',
+      'host.scanToJoinWifi': 'Zum WLAN-Beitritt scannen',
       'host.adminPin': 'Admin-PIN',
       'host.noNetwork':
         'Netzwerkadresse konnte nicht ermittelt werden. Verbinden Sie Telefone mit dem Netzwerk dieses Hosts und öffnen Sie dann die Adresse dieses Servers manuell.',
@@ -87,9 +94,14 @@
       'qr.title': 'Zum Beitreten scannen',
       'settings.restrictQueueControls': 'Warteschlangensteuerung auf Admins beschränken',
       'settings.autoAdvance': 'Automatisch zum nächsten Song wechseln',
+      'settings.restrictPlaybackControls': 'Wiedergabesteuerung (Play/Pause/Skip) auf Admins beschränken',
+      'settings.showNowPlayingBar': 'Leiste "Läuft gerade" anzeigen',
+      'settings.showThumbnail': 'Songvorschaubild in der Leiste anzeigen',
       'nowPlaying.label': 'Läuft gerade',
       'nowPlaying.nothing': 'Nichts spielt gerade',
       'nowPlaying.skip': 'Überspringen',
+      'nowPlaying.play': 'Abspielen',
+      'nowPlaying.pause': 'Pause',
     },
     ru: {
       'app.title': 'Очередь Караоке',
@@ -109,6 +121,7 @@
       'toast.queueChangedRefreshing': 'Очередь изменена — обновление',
       'lang.label': 'Язык',
       'host.scanToJoin': 'Сканируйте, чтобы присоединиться',
+      'host.scanToJoinWifi': 'Сканируйте для подключения к WiFi',
       'host.adminPin': 'PIN администратора',
       'host.noNetwork':
         'Не удалось определить сетевой адрес. Подключите телефоны к сети этого хоста, затем откройте адрес сервера вручную.',
@@ -127,9 +140,14 @@
       'qr.title': 'Сканируйте, чтобы присоединиться',
       'settings.restrictQueueControls': 'Ограничить управление очередью только для администраторов',
       'settings.autoAdvance': 'Автоматически переходить к следующей песне',
+      'settings.restrictPlaybackControls': 'Ограничить управление воспроизведением (play/pause/skip) только для администраторов',
+      'settings.showNowPlayingBar': 'Показывать панель "Сейчас играет"',
+      'settings.showThumbnail': 'Показывать обложку песни на панели',
       'nowPlaying.label': 'Сейчас играет',
       'nowPlaying.nothing': 'Ничего не играет',
       'nowPlaying.skip': 'Пропустить',
+      'nowPlaying.play': 'Играть',
+      'nowPlaying.pause': 'Пауза',
     },
   };
 

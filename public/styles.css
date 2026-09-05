@@ -419,46 +419,102 @@ main {
   padding: 2rem 1rem;
 }
 
-.now-playing {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  background: var(--surface);
-  border-radius: 0.75rem;
-  padding: 1rem;
-  margin-bottom: 1rem;
+/* Play/pause/skip buttons in the now-playing bar: visible to everyone
+   unless an admin has restricted them (restrictPlaybackControlsToAdmin) —
+   same [display:none]/display:revert pattern as .queue-controls-only, a
+   distinct condition from .admin-only. */
+.playback-controls-only {
+  display: none;
 }
 
-.now-playing-info {
+body.playback-controls-visible .playback-controls-only {
+  display: revert;
+}
+
+.icon-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Persistent Spotify-style bottom bar (public/app.js renderNowPlaying) —
+   fixed, visible on every tab, not just the Queue tab. Sets its own
+   `display`, so — same gotcha as .modal-overlay/.badge documented in
+   CLAUDE.md — needs an explicit [hidden] override below rather than relying
+   on the browser's default UA rule. */
+.now-playing-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  background: var(--surface);
+  border-top: 1px solid var(--surface-2);
+  padding: 0.6rem 1rem;
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.now-playing-bar[hidden] {
+  display: none;
+}
+
+/* Room for the fixed bar so it doesn't cover the last queue item or the
+   toast (see .toast below). */
+body.now-playing-bar-visible {
+  padding-bottom: 5rem;
+}
+
+body.now-playing-bar-visible .toast {
+  bottom: 4.5rem;
+}
+
+.now-playing-thumb {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-2);
+}
+
+.now-playing-thumb[hidden] {
+  display: none;
+}
+
+.now-playing-bar-info {
   min-width: 0;
   flex: 1;
 }
 
-.now-playing-label {
+.now-playing-bar .now-playing-label {
   display: block;
   color: var(--text-dim);
-  font-size: 0.8rem;
-  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  margin-bottom: 0.1rem;
 }
 
-.now-playing-title {
+.now-playing-bar-title {
   font-weight: 600;
-  font-size: 1.05rem;
+  font-size: 0.95rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#skip-button {
-  flex-shrink: 0;
-  width: auto;
-  padding: 0.6rem 1.1rem;
+.now-playing-bar-artist {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-#skip-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.now-playing-bar-controls {
+  display: flex;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .playback-controls {

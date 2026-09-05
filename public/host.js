@@ -18,8 +18,13 @@
     } else {
       document.getElementById('host-no-network').hidden = false;
     }
-    if (info.pin) {
-      document.getElementById('host-pin').textContent = info.pin;
+    // WiFi-join QR is only ever present once WIFI_SSID/WIFI_PASSWORD have been
+    // set (see launch.bat's one-time prompt) — no credentials, no code, same
+    // graceful-degradation pattern as everything else in this app.
+    if (info.wifiQrDataUrl) {
+      document.getElementById('host-wifi-qr').src = info.wifiQrDataUrl;
+      document.getElementById('host-wifi-hint').textContent = `${window.i18n.t('host.scanToJoinWifi')} "${info.ssid}"`;
+      document.getElementById('host-wifi-qr-block').hidden = false;
     }
   }
 

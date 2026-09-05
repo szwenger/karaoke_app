@@ -12,11 +12,24 @@ const DEFAULTS = {
   // off to require an explicit "Next" press between songs instead — see
   // src/playbackOrchestrator.js, which is the actual consumer of this flag.
   autoAdvance: true,
+  // Same open-by-default, admin-can-restrict shape as restrictQueueControlsToAdmin
+  // above, but for play/pause/next — added by explicit request. Deliberately
+  // does NOT cover speed/key, which stay unconditionally admin-only (that
+  // wasn't part of the ask).
+  restrictPlaybackControlsToAdmin: false,
+  // Bottom "now playing" mini-player: an admin can hide it entirely, or just
+  // hide the thumbnail within it (e.g. if album art turns out distracting on
+  // the TV-adjacent control laptop) without losing the bar itself.
+  showNowPlayingBar: true,
+  showThumbnailInNowPlayingBar: true,
 };
 
 const VALIDATORS = {
   restrictQueueControlsToAdmin: (v) => typeof v === 'boolean',
   autoAdvance: (v) => typeof v === 'boolean',
+  restrictPlaybackControlsToAdmin: (v) => typeof v === 'boolean',
+  showNowPlayingBar: (v) => typeof v === 'boolean',
+  showThumbnailInNowPlayingBar: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

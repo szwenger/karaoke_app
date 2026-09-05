@@ -35,7 +35,10 @@ function parseFilename(filePath) {
   return { artist: null, title: stripTrailingKaraokeSuffix(base.trim()) };
 }
 
-// Real metadata source: ffprobe's format tags + duration. Resolves to null
+// Real metadata source: ffprobe's format tags + duration, plus (via
+// -show_streams, same subprocess rather than a second one) whether the file
+// carries an embedded cover-art stream — detected by the standard
+// "attached_pic" disposition flag ffprobe reports for it. Resolves to null
 // (never rejects) on any failure so callers can fall back to filename
 // parsing uniformly, whether ffprobe is missing, errors, or the file just
 // has no tags.
@@ -43,7 +46,7 @@ function ffprobe(filePath) {
   return new Promise((resolve) => {
     execFile(
       'ffprobe',
-      ['-v', 'error', '-print_format', 'json', '-show_format', filePath],
+      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
       { timeout: 10_000 },
       (err, stdout) => {
         if (err) return resolve(null);
@@ -51,10 +54,12 @@ function ffprobe(filePath) {
           const parsed = JSON.parse(stdout);
           const tags = parsed.format?.tags || {};
           const rawDuration = parsed.format?.duration;
+          const attachedPic = (parsed.streams || []).find((s) => s.disposition?.attached_pic === 1);
           resolve({
             title: tags.title || tags.TITLE || null,
             artist: tags.artist || tags.ARTIST || null,
             duration: rawDuration ? Number(rawDuration) : null,
+            thumbnailStreamIndex: attachedPic ? attachedPic.index : null,
           });
         } catch {
           resolve(null);
@@ -92,6 +97,8 @@ async function buildSongRecord(mediaDir, filePath, probe) {
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
     duration: probed.duration ?? null,
+    hasThumbnail: probed.thumbnailStreamIndex != null,
+    thumbnailStreamIndex: probed.thumbnailStreamIndex ?? null,
   };
 }
 

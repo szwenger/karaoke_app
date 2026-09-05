@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { resolveDisplayUrl, buildHostInfo } = require('../src/hostInfo');
+const { resolveDisplayUrl, buildHostInfo, buildWifiQrPayload, escapeWifiField } = require('../src/hostInfo');
 const { AdminAuth } = require('../src/auth');
 
 test('resolveDisplayUrl prefers the platform adapter\'s hotspot IP when available', async () => {
@@ -90,4 +90,34 @@ test('buildHostInfo has no QR code when no URL is found', async () => {
   const info = await buildHostInfo(platform, 3000, adminAuth, { networkInterfaces: () => ({}) });
   assert.equal(info.url, null);
   assert.equal(info.qrDataUrl, null);
+});
+
+test('escapeWifiField escapes backslash, semicolon, comma, quote, and colon', () => {
+  assert.equal(escapeWifiField('back\\slash'), 'back\\\\slash');
+  assert.equal(escapeWifiField('a;b,c"d:e'), 'a\\;b\\,c\\"d\\:e');
+  assert.equal(escapeWifiField('PlainSSID'), 'PlainSSID');
+});
+
+test('buildWifiQrPayload builds a WIFI: QR payload with escaped fields', () => {
+  assert.equal(buildWifiQrPayload('MyHotspot', 'hunter2'), 'WIFI:T:WPA;S:MyHotspot;P:hunter2;;');
+  assert.equal(buildWifiQrPayload('Weird;SSID', 'pa"ss'), 'WIFI:T:WPA;S:Weird\\;SSID;P:pa\\"ss;;');
+});
+
+test('buildHostInfo includes a WiFi QR and ssid when both ssid and password are given', async () => {
+  const platform = { startHotspotOrGetNetworkInfo: async () => ({ ip: '192.168.137.1' }) };
+  const adminAuth = new AdminAuth('4242');
+  const info = await buildHostInfo(platform, 3000, adminAuth, { ssid: 'MyHotspot', password: 'hunter2' });
+  assert.equal(info.ssid, 'MyHotspot');
+  assert.match(info.wifiQrDataUrl, /^data:image\/png;base64,/);
+});
+
+test('buildHostInfo omits the WiFi QR when ssid or password is missing', async () => {
+  const platform = { startHotspotOrGetNetworkInfo: async () => ({ ip: '192.168.137.1' }) };
+  const adminAuth = new AdminAuth('4242');
+  const withoutPassword = await buildHostInfo(platform, 3000, adminAuth, { ssid: 'MyHotspot' });
+  assert.equal(withoutPassword.wifiQrDataUrl, null);
+  assert.equal(withoutPassword.ssid, null);
+
+  const withNeither = await buildHostInfo(platform, 3000, adminAuth, {});
+  assert.equal(withNeither.wifiQrDataUrl, null);
 });
