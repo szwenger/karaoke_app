@@ -7,6 +7,25 @@ const KNOWN_MPV_PATHS = ['C:\\Program Files\\MPV Player\\mpv.exe'];
 
 const MOBILE_HOTSPOT_IP_PATTERN = /IPv4 Address[.\s]*:\s*(192\.168\.137\.\d+)/;
 
+// Windows ffmpeg builds generally aren't compiled with fontconfig, so
+// drawtext needs an explicit fontfile= path or it fails outright — this is
+// the one sanctioned place to know that (see src/idleScreen.js, and
+// CLAUDE.md's Core architectural rule about process.platform branches living
+// only in this adapter layer, not scattered through the app). Candidates are
+// checked in order; the first one that actually exists on this machine wins.
+const SYSTEM_FONT_CANDIDATES = [
+  'C:\\Windows\\Fonts\\segoeui.ttf',
+  'C:\\Windows\\Fonts\\arial.ttf',
+  'C:\\Windows\\Fonts\\arialbd.ttf',
+];
+
+// `existsSync` is injectable purely so tests can fake candidate availability
+// without depending on this exact machine's real font files (same DI
+// convention used elsewhere in this codebase, e.g. scanCache.js's `cachePath`).
+function getSystemFontPath(existsSync = fs.existsSync) {
+  return SYSTEM_FONT_CANDIDATES.find((candidate) => existsSync(candidate)) || null;
+}
+
 function findMpvOnPath() {
   try {
     const output = execFileSync('where', ['mpv'], { encoding: 'utf8' });
@@ -83,4 +102,6 @@ module.exports = {
   getMpvBinaryPath,
   getMpvIpcPath,
   checkRubberbandSupport,
+  getSystemFontPath,
+  SYSTEM_FONT_CANDIDATES,
 };

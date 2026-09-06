@@ -31,12 +31,15 @@ on every task, but defer to `plan.md` itself if anything here goes stale.
   progress lines rather than assuming it's hung.
 - `launch.bat` (repo root, Windows) — double-click launcher for non-CLI use: prompts for
   and persists `MEDIA_DIR` via `setx` on first run, starts the server in its own console
-  window (minimized, not a third visible window — see below), polls until it's reachable,
-  then opens both the main app (the "control center", for the host's own laptop) and
-  `/host.html` (the idle/TV display, for a second monitor — drag it over and press F11)
-  in the default browser. Exactly two visible windows by design: an earlier version also
-  left the server's console window visible, which read as "three windows" for what's
-  conceptually a two-screen setup (laptop + TV); the console is still there if you need to
+  window (minimized, not a visible window — see below), polls until it's reachable, then
+  opens just the main app (the "control center", for the host's own laptop) in the default
+  browser. Exactly **two** real windows by design: the control-center browser tab above,
+  and mpv's own native fullscreen window (drag that one over to the TV/second monitor) —
+  mpv shows a generated idle/QR screen itself when nothing's queued (see `src/idleScreen.js`
+  and the QR/host-display entry below), so there's no separate browser window for that
+  anymore (that used to be `public/host.html`, now deleted — see `plan.md`'s dated Interim
+  section for why). An earlier version also left the server's console window visible, which
+  read as a third window on top of that; the console is still there if you need to
   un-minimize it for logs/errors, it just isn't in the way by default. Not run from
   `npm`/`node` directly; it's a convenience wrapper around the same `npm start`.
 
@@ -177,6 +180,7 @@ module.exports = {
   getMpvBinaryPath() { /* OS-specific mpv location or PATH lookup */ },
   getMpvIpcPath() { /* named pipe (Windows) or unix socket (Linux/macOS) path for --input-ipc-server */ },
   async checkRubberbandSupport() { /* returns boolean, used at boot for a warning */ },
+  getSystemFontPath() { /* OS font file path for ffmpeg drawtext, or null; see src/idleScreen.js */ },
 };
 ```
 
@@ -273,6 +277,41 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     the queue-controls one.
   - A queued `songId` that no longer resolves in `SongIndex` (e.g. the library was
     rescanned and the file's gone) is dropped and skipped over, not stuck on forever.
+  - **Idle screen** (`src/idleScreen.js`, added when `public/host.html` was removed — see
+    the QR/host-display entry below): whenever nothing's playing, mpv itself has a generated
+    looping video loaded (`loadfile <idle asset> replace` + a separate `set_property
+    loop-file inf` call — see next bullet for why it's two calls, not one), tracked via a
+    private `#idleScreenShowing` flag so a no-op queue/settings `change` while already idle
+    doesn't reload it and cause a visible flicker. `#refreshIdleScreen()` is what does this;
+    it's called from `#tryAdvance()`'s empty-queue branch, from `initialize()` (called once
+    per mpv connect/reconnect from `server.js`, not just once at boot), and unconditionally
+    from the `end-file` handler when auto-advance is off and nothing else would otherwise
+    notice mpv is idle again. Showing the idle screen is treated as a separate concern from
+    auto-advancing to a queued song — it needs to happen either way, whenever nothing's
+    currently playing, regardless of that setting.
+  - **Three real bugs found only by testing against real mpv, not the fake IPC server used
+    everywhere else in this file's test suite** — all documented in full in `plan.md`'s
+    dated Interim section, summarized here since they affect how this class reasons about
+    mpv events generally, not just the idle screen specifically:
+    1. `loadfile <path> replace loop-file=inf` (the options-string form of the command) is
+       rejected outright ("invalid parameter") on the installed mpv build — fixed by sending
+       `set_property loop-file inf` as its own call right after a successful `loadfile`.
+    2. `loop-file`, like `pause` above, is player-wide and doesn't reset on `loadfile` — the
+       idle screen's `loop-file=inf` was still active once a real song loaded next, so songs
+       looped forever instead of ever reaching a natural `end-file`. Fixed the same way as
+       `pause`: an explicit `set_property loop-file no` right after a real song's `loadfile`.
+    3. mpv's own `loadfile ... replace` semantics stop whatever was previously loaded before
+       switching, which fires a real `end-file` event (`reason: "stop"`) for the *old* entry
+       — arriving *after* `#nowPlaying` had already been set to the *new* song, this was
+       briefly misread as "the song that was just loaded already ended". Fixed by tracking
+       each `loadfile` response's `playlist_entry_id` (a private `#currentEntryId`) and
+       ignoring any `end-file` whose id doesn't match it — confirmed present on both the
+       `loadfile` response and the `end-file` event on this mpv build. Falls through
+       unfiltered when the field is absent (older mpv, or this file's own `fakeMpv()` test
+       double, which never sets it — none of the existing tests needed rewriting for this).
+    A fourth, purely synchronous bug (`Queue.remove()`'s own synchronous `'change'` re-entering
+    `#tryAdvance()` before `#nowPlaying` had been set) was caught by the unit tests before it
+    ever reached real mpv — see the comment directly above `#tryAdvance()`'s dequeue call.
   - **Verified against real mpv, not just a fake IPC server**: spawned actual mpv
     (`--vo=null --ao=null`, kept headless deliberately — see below) with two real 2-second
     synthetic audio files and drove the full orchestrator through it — auto-advance across
@@ -421,24 +460,67 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   benefit. `wrapProbeWithCache()` wraps the real probe function before it reaches
   `buildSongRecord()`; the directory walk itself is never skipped (needed to correctly
   detect added/removed files), only the expensive per-file probing.
-- **QR code / host display** (`src/hostInfo.js`, `public/host.html`, implemented):
+- **QR code / host display** (`src/hostInfo.js`, `src/idleScreen.js`, implemented):
   `buildHostInfo()` resolves a LAN URL once at boot — tries the platform adapter's hotspot
   IP detection first, then falls back to scanning `os.networkInterfaces()` — and renders
-  it as a QR code (`qrcode` package, data URL, no network call). `public/host.html` is a
-  separate page (open it in a browser on the host machine, drag it to a second monitor for
-  the TV) showing that QR code plus a slow, looping decorative CSS animation whenever
-  nothing's playing (see the idle-display note in the Frontend entry below for why this
-  page never needs to react to playback state at all). `GET /api/admin/display-info`
-  (intentionally public, not gated) serves `{pin, url, qrDataUrl, wifiQrDataUrl, ssid}` —
-  by explicit request, **the PIN is no longer rendered on `host.html` itself** (it used to
-  be, room-visible on the TV); it's still in this API response (the in-app QR modal on the
-  control-center page still shows it there) and `host.html`'s own markup just stopped
-  reading that field.
+  it as a QR code (`qrcode` package, data URL, no network call), for `GET
+  /api/admin/display-info` (intentionally public, not gated), which the control-center
+  page's in-app QR modal fetches. There used to be a *second* consumer of this — a
+  separate `public/host.html` browser page, opened on the host machine and dragged to a
+  second monitor/TV — but per explicit request (real feedback: "it's still a 3-window
+  layout which sucks") that page is gone entirely; mpv itself (already spawned
+  `--fullscreen`, already sitting idle with nothing loaded whenever the queue's empty) now
+  shows the join screen, via a generated video rather than a browser page. See the
+  Playback orchestrator entry above for the mechanism that loads/swaps it, and `plan.md`'s
+  dated Interim section for the full trace of what that took to get working against real
+  mpv/ffmpeg. The PIN is not shown on this generated idle screen (nor was it on the old
+  `host.html`, by the same earlier explicit request) — it only ever appears in the
+  control-center's own in-app QR modal, which is what still reads it from this API
+  response.
+
+  **`src/idleScreen.js`'s `buildIdleScreen()`** generates the actual asset once per boot
+  (`.cache/idle/idle.mp4`, covered by the existing `.cache/` gitignore entry — no new
+  entry needed), via a single `ffmpeg` invocation, following the same `execFile`-based,
+  never-throw convention as `src/thumbnails.js`/`src/songIndex.js`'s probe helpers:
+  - **Background**: 3 soft blurred colored circles drifting over a dark background —
+    deliberately matching `host.css`'s old `idle-drift` look (`--accent`/`--ok`/`--danger`
+    colors, staggered periods) rather than a generic gradient, because a first draft using
+    a flat `lavfi` gradient was explicitly rejected in favor of visual parity with what the
+    browser version already looked like. Built from a solid-color `lavfi` source shaped
+    into a circle via `geq`'s per-pixel alpha expression, softened with `gblur`, then
+    composited via `overlay` using **per-frame time expressions** for `x`/`y` (`overlay`
+    exposes `t` in seconds) so each blob drifts on its own independent, offset sine wave.
+  - **QR code(s)**: generated as real PNG files via `QRCode.toFile` (not `toDataURL` —
+    this needs files on disk to `overlay`, not data URLs), then composited the same way.
+  - **Text labels** (title, "Scan to join", "Join WiFi '&lt;ssid&gt;'"): `drawtext`,
+    needing an explicit `fontfile=` since Windows ffmpeg builds generally have no
+    fontconfig — resolved via the platform adapter's `getSystemFontPath()` (see the Core
+    architectural rule section), skipped entirely (not a hard failure) if it returns
+    `null`. **A Windows drive-letter colon in that fontfile path breaks ffmpeg's
+    filtergraph parser even when the whole value is single-quoted** — quoting alone isn't
+    enough, confirmed by actually running it and reading the parser error, not assumed;
+    fixed by additionally backslash-escaping the colon itself
+    (`fontfile='C\:/Windows/Fonts/segoeui.ttf'`).
+  - **Ambient audio** (added mid-planning, by explicit request — "soothing sounds... half
+    volume... background filler, not attention catcher"): 3 detuned `sine` lavfi tones
+    mixed (`amix`), `lowpass` + a slow `tremolo` for gentle movement, then `volume=0.5`
+    (one named constant, `AMBIENT_VOLUME`, not a scattered magic number) — muxed into the
+    same output file so it loops in lockstep with the video once mpv loops the whole thing,
+    no separate audio-loop bookkeeping needed.
+  - **Fallback ladder** on any ffmpeg failure: retry once without `drawtext`, then once
+    more as a static single-frame image with no audio; resolves `null` (mpv just keeps
+    showing its existing blank `--idle=yes` screen, today's status quo) if even that fails
+    — never crashes the server over this. An early verification run's "it didn't error"
+    result was itself misleading this way: the first (drawtext-enabled) attempt had
+    actually failed on the fontfile-colon bug above, silently falling through to the
+    no-text fallback, which looked fine at a glance until the rendered frame was actually
+    inspected — the same "verify real output, not the absence of an error" lesson as the
+    key/pitch fix elsewhere in this file.
 
   **WiFi QR** (`wifiQrDataUrl`/`ssid`, only present when both are configured): a WiFi-join
   QR only ever joins the network — there is no way to chain it into also opening a URL
   afterward, so it's shown as a *second*, separate QR code alongside the existing app-join
-  one on `host.html`, not merged into one. `buildWifiQrPayload(ssid, password)` builds the
+  one on the idle screen, not merged into one. `buildWifiQrPayload(ssid, password)` builds the
   standard `WIFI:T:WPA;S:...;P:...;;` payload (`escapeWifiField()` escapes the field
   delimiters `\ ; , " :`). `ssid`/`password` come from `config.local.json` (`wifiSsid`/
   `wifiPassword`, read via `src/config.js`'s `loadConfig()`) — **not** autodetected, because
@@ -543,8 +625,9 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   re-checked against `GET /api/admin/session` on every page load (a stale token from a
   previous server run gets silently cleared, not surfaced as an error). A QR button
   (`#qr-toggle`) opens a modal (`#qr-modal`) fetching the same public
-  `GET /api/admin/display-info` that `host.html` uses — added by explicit request so a
-  phone in-hand doesn't need to navigate to a separate page to find the join code.
+  `GET /api/admin/display-info` that mpv's own generated idle screen is built from (see
+  the QR/host-display entry above) — added by explicit request so a phone in-hand doesn't
+  need to walk over to the TV to find the join code.
 
   A theme toggle (`#theme-toggle`) switches `<html data-theme>` between `light`/`dark`,
   persisted to `localStorage`; with nothing stored yet it follows

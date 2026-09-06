@@ -598,6 +598,80 @@ second window (a "looks integrated" hack, still two OS windows underneath) or a 
 architecture change to Electron/Tauri (embedding mpv via `--wid`) — either is a bigger
 decision than fits in this bug-fix round.
 
+### Interim — collapsing the TV-side window pair: mpv shows its own idle/QR screen (2026-09-06)
+
+Direct follow-up to the "reducing the mpv/browser window count below two" item explicitly
+deferred at the end of the previous Interim section. Presented the two realistic options
+(borderless-docked window vs. Electron/Tauri + `--wid`) plus a third actually-workable one —
+make mpv itself the only TV-side window, since it's already spawned `--fullscreen`/
+`--force-window=yes` at boot and already sits idle with nothing loaded. The user picked this
+third option specifically to avoid this project's first bundler/packaging dependency, plus a
+looping (not static) idle video, plus — raised mid-planning — soft ambient background audio
+at roughly half volume so the idle screen isn't dead silent.
+
+**Net result:** `public/host.html`/`host.css`/`host.js` are gone entirely. `src/idleScreen.js`
+(new) generates a looping mp4 via one `ffmpeg` invocation — a dark background with 3 soft
+blurred colored blobs drifting via time-varying `overlay` expressions (deliberately matching
+`host.css`'s old `idle-drift` look, not a generic gradient — the user explicitly asked for
+visual parity with what the browser version already looked like once a plainer first draft
+was shown), the join QR code(s) (`QRCode.toFile`, not `toDataURL` — this needs real PNG files
+on disk to composite, not data URLs), optional `drawtext` labels, and a quiet 3-tone ambient
+pad (`amix` + `lowpass` + `tremolo` + `volume=0.5`). `PlaybackOrchestrator` loads this file
+via `loadfile ... replace` whenever nothing's playing and swaps to the real song the instant
+the queue has something, via the exact same mechanism it already used for real songs.
+`launch.bat` now opens one browser window instead of two.
+
+**Real bugs found only by actually running this against real mpv and real ffmpeg** — none of
+these were caught by the fake-mpv unit tests, all three needed the "verify by measuring
+actual output" habit this project already had from the key/pitch fix:
+
+- **Windows fontfile + ffmpeg's filtergraph parser.** `drawtext=fontfile='C:/Windows/Fonts/segoeui.ttf'`
+  fails outright ("No option name near...") even with the whole value single-quoted — a
+  Windows drive-letter colon breaks the parser *inside* the quotes too, quoting alone isn't
+  enough. Fixed by additionally backslash-escaping the colon itself
+  (`fontfile='C\:/Windows/Fonts/segoeui.ttf'`) on top of quoting. Confirmed by generating an
+  actual frame and looking at it — an earlier "it didn't error" run had silently fallen through
+  to the no-drawtext fallback attempt instead, producing a real file with no visible text, which
+  looked fine at a glance until the frame was actually inspected.
+- **`loadfile`'s inline per-file-options argument doesn't work on this mpv build.**
+  `loadfile <path> replace loop-file=inf` (a single options string as the 4th array element,
+  per mpv's documented `loadfile` command shape) is rejected outright with "invalid parameter" —
+  confirmed via a raw IPC round-trip against a real spawned mpv, not assumed from docs. Fixed by
+  sending `set_property loop-file inf` as its own separate call right after a successful
+  `loadfile`, which does work.
+- **`loop-file` is player-wide and doesn't reset on `loadfile`, same as `pause`** (already
+  documented for `pause` in the Playback orchestrator section above) — the idle screen's own
+  `loop-file=inf` was still in effect once a real song loaded next, so real songs looped
+  forever instead of ever reaching a natural `end-file`. Fixed the same way as the existing
+  `pause` reset: an explicit `set_property loop-file no` right after a real song's `loadfile`
+  succeeds.
+- **A stale `end-file` for the *replaced* file gets misread as "the new one already ended."**
+  mpv's own `loadfile ... replace` semantics stop whatever was previously loaded before
+  switching, which fires a real `end-file` event (`reason: "stop"`) for the *old* entry — and
+  since `#nowPlaying` had already been set to the *new* song before that stale event arrived
+  (needed for an unrelated reentrancy fix, see below), the orchestrator briefly treated the
+  brand-new song as having instantly ended, clearing `nowPlaying` and reloading the idle screen
+  a moment after the real song had actually started. Only visible end-to-end against a real
+  mpv (`fakeMpv()`'s synthetic `end-file` events in the test suite never modeled this). Fixed by
+  tracking each `loadfile` response's `playlist_entry_id` and ignoring any `end-file` whose id
+  doesn't match the one currently tracked — confirmed mpv includes `playlist_entry_id` on both
+  the `loadfile` response and the `end-file` event on this build. Falls through unfiltered when
+  that field is absent, so none of the existing fake-mpv tests (which never set it) needed
+  rewriting for this.
+- **A synchronous reentrancy bug, caught by the unit tests before it ever reached real mpv:**
+  `Queue.remove()` emits its own synchronous `'change'`, which re-enters `#tryAdvance()` via the
+  orchestrator's own queue listener. `#tryAdvance()` used to dequeue *before* setting
+  `#nowPlaying`, so that reentrant call briefly saw an empty queue and a still-null
+  `#nowPlaying` and spuriously (re)loaded the idle screen mid-transition, one call before the
+  real song's own `loadfile`. Fixed by setting `#nowPlaying` (and clearing the
+  idle-screen-showing flag) *before* dequeuing, not after.
+
+Windows ffmpeg builds generally need an explicit `fontfile=` for `drawtext` (no fontconfig) —
+this one small piece of platform-specific knowledge went into a new
+`platform.getSystemFontPath()` adapter method (checked-list of real font paths, `null` if none
+exist) rather than a `process.platform` branch inside `src/idleScreen.js`, per this repo's hard
+rule about where OS-specific branches are allowed to live.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

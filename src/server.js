@@ -14,6 +14,7 @@ const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { loadConfig } = require('./config');
+const { buildIdleScreen } = require('./idleScreen');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -60,9 +61,11 @@ function createApp(
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  // Public: this is exactly what's meant to be shown on the TV/host screen
-  // (public/host.html and the in-app QR modal both fetch it), so there's
-  // nothing to gate — the PIN is already visible to the whole room by design.
+  // Public: the control-center page's own in-app QR modal fetches this (the
+  // TV/host side no longer does — mpv shows its own generated idle screen
+  // now, see src/idleScreen.js, not a separate public/host.html page). The
+  // PIN it carries is only ever rendered in that in-app modal, not anywhere
+  // room-visible, so there's nothing to gate here.
   app.get('/api/admin/display-info', (req, res) => {
     res.json(hostInfo);
   });
@@ -317,12 +320,33 @@ async function main() {
   const playback = new PlaybackController(mpv);
   const adminAuth = new AdminAuth();
   const settings = new Settings();
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
   const config = loadConfig();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
   });
+
+  // Generated once per boot (src/idleScreen.js) and loaded into mpv itself
+  // whenever nothing's playing (see PlaybackOrchestrator#refreshIdleScreen)
+  // — this is what replaced the separate public/host.html browser window:
+  // one fewer OS window on the TV side, mpv shows the join screen itself.
+  // Failure here is non-fatal, same graceful-degradation pattern as
+  // everything else in this bootstrap sequence: mpv just shows a blank
+  // --idle=yes screen instead, same as before this feature existed.
+  const idleScreenPath = await buildIdleScreen(
+    { url: hostInfo.url, ssid: config.wifiSsid, password: config.wifiPassword },
+    platform,
+  );
+  if (!idleScreenPath) {
+    console.warn('Could not generate the idle-screen video (ffmpeg missing/failed?) — mpv will show a blank screen when nothing is queued.');
+  }
+
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath);
+  // Established on every (re)connect, not just once at boot, so the idle
+  // screen also comes back if mpv's IPC connection ever drops and
+  // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
+  mpv?.on('connect', () => orchestrator.initialize());
+
   const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);

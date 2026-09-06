@@ -1,9 +1,10 @@
 const os = require('node:os');
 const QRCode = require('qrcode');
 
-// Best-effort LAN URL for phones to reach this server, so the host-display
-// page (public/host.html) can show a scannable QR code alongside the admin
-// PIN. Tries the platform adapter's hotspot detection first (the IP it
+// Best-effort LAN URL for phones to reach this server, so a scannable QR
+// code can be shown alongside the admin PIN — on mpv's own generated idle
+// screen (src/idleScreen.js) and in the control center's in-app QR modal.
+// Tries the platform adapter's hotspot detection first (the IP it
 // already knows how to find, see platform/windows.js), then falls back to
 // scanning network interfaces directly for any non-internal IPv4 address —
 // useful when phones join an existing LAN/WiFi network rather than a

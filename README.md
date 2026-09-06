@@ -21,11 +21,13 @@ playback.
 
 1. Double-click **`launch.bat`**.
 2. The first time, it asks for the folder your karaoke files live in and remembers it.
-3. It starts the server (minimized console window) and opens two browser windows:
-   - the **control center** — search, queue, and admin controls, meant for your own laptop.
-   - **`host.html`** — the idle/TV display with a join QR code; drag this one to your second
-     monitor/TV and press `F11` to fullscreen it.
-4. Phones connect to the same WiFi/hotspot the host is on, then scan the QR code (or open the
+3. It starts the server (minimized console window) and opens one browser window — the
+   **control center** (search, queue, and admin controls), meant for your own laptop.
+4. mpv itself opens as the other window, showing a join QR code whenever nothing's playing;
+   drag that one to your second monitor/TV (it's already fullscreen). It switches to playing
+   the actual video the moment a song is queued, and back to the QR screen once the queue's
+   empty again — no separate TV-side browser page to manage.
+5. Phones connect to the same WiFi/hotspot the host is on, then scan the QR code (or open the
    printed URL) to join.
 
 Optional: edit **`config.local.json`** (created from `config.example.json` on first launch) to
@@ -39,9 +41,9 @@ npm install
 MEDIA_DIR="D:/Karaoke" npm start   # PowerShell: $env:MEDIA_DIR="D:/Karaoke"; npm start
 ```
 
-Then open `http://localhost:3000/` (control center) and `http://localhost:3000/host.html`
-(TV display) yourself. Without `MEDIA_DIR` the server still starts, just with an empty song
-library.
+Then open `http://localhost:3000/` (control center) yourself. Without `MEDIA_DIR` the server
+still starts, just with an empty song library. mpv (see prerequisites above) is spawned
+automatically as the TV-side window — no separate URL to open for that.
 
 ## Admin controls
 
