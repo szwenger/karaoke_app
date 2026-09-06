@@ -37,13 +37,13 @@ const SONGS = [
   { id: 'song-b', filePath: 'C:\\media\\B.mp4', title: 'Song B', artist: 'Artist B' },
 ];
 
-function setup({ autoAdvance = true } = {}) {
+function setup({ autoAdvance = true, idleScreenPath = null } = {}) {
   const mpv = fakeMpv();
   const queue = new Queue();
   const songIndex = new SongIndex(SONGS);
   const settings = new Settings();
   if (!autoAdvance) settings.update({ autoAdvance: false });
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath);
   return { mpv, queue, songIndex, settings, orchestrator };
 }
 
@@ -58,6 +58,7 @@ test('adding to an empty queue auto-loads it when auto-advance is on (default)',
   assert.deepEqual(mpv.calls, [
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 0, 'the now-playing song should be dequeued, not just marked');
@@ -71,7 +72,7 @@ test('a second song added while one is playing waits in the queue, not double-lo
   queue.add('song-b');
   await new Promise((r) => setImmediate(r));
 
-  assert.equal(mpv.calls.length, 2, 'only the first song should have been loaded so far (loadfile + its pause reset)');
+  assert.equal(mpv.calls.length, 3, 'only the first song should have been loaded so far (loadfile + its pause/loop-file reset)');
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 1);
 });
@@ -88,8 +89,10 @@ test('natural end-of-file advances to the next queued song when auto-advance is 
   assert.deepEqual(mpv.calls, [
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
     ['loadfile', 'C:\\media\\B.mp4', 'replace'],
     ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
 });
@@ -111,6 +114,7 @@ test('with auto-advance off, next() explicitly starts the first queued song', as
   assert.deepEqual(mpv.calls, [
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 });
@@ -126,7 +130,7 @@ test('with auto-advance off, natural end-of-file does NOT auto-load the next son
 
   assert.equal(orchestrator.getState().nowPlaying, null);
   assert.equal(queue.snapshot().length, 1, 'song-b should still be waiting, not auto-started');
-  assert.equal(mpv.calls.length, 2, 'only the manual start (loadfile + its pause reset), no auto-load after it ended');
+  assert.equal(mpv.calls.length, 3, 'only the manual start (loadfile + its pause/loop-file reset), no auto-load after it ended');
 });
 
 test('next() while something is playing stops it, which then advances regardless of auto-advance', async () => {
@@ -169,6 +173,7 @@ test('a queued songId that no longer resolves in the song index is skipped, not 
   assert.deepEqual(mpv.calls, [
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
   ]);
 });
 
@@ -250,6 +255,100 @@ test('loading a new song after a pause resets paused to false', async () => {
 
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
   assert.equal(orchestrator.getState().paused, false);
+});
+
+// The idle screen (src/idleScreen.js) is what replaced the separate
+// public/host.html browser window — mpv itself shows it whenever nothing's
+// playing, and swaps to the real song via the same loadfile mechanism.
+
+const IDLE_PATH = 'C:\\media\\idle.mp4';
+
+test('initialize() with an empty queue loads the idle screen', async () => {
+  const { mpv, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize();
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+  ]);
+});
+
+test('initialize() with a non-empty queue and auto-advance on starts playing instead of showing idle', async () => {
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a'); // synchronously kicks off its own #tryAdvance() via the queue's 'change' listener
+  await orchestrator.initialize(); // should see #nowPlaying already set and no-op
+  // The queue.add()-triggered #tryAdvance() above is a separate, still-in-flight
+  // chain of awaits (loadfile -> pause reset -> loop-file reset) that initialize()
+  // merely no-ops alongside, not something it waits on — flush microtasks so all
+  // three of its calls land before asserting, same as every other test here that
+  // waits on a #tryAdvance() triggered by a raw queue mutation.
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
+  ]);
+});
+
+test('the idle screen is replaced the moment a song is queued', async () => {
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize();
+  mpv.calls = [];
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', 'C:\\media\\A.mp4', 'replace'],
+    ['set_property', 'pause', false],
+    ['set_property', 'loop-file', 'no'],
+  ]);
+});
+
+test('the idle screen reloads once a song ends and the queue is empty again (auto-advance on)', async () => {
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+  ]);
+});
+
+test('the idle screen reloads once a song ends with auto-advance off too', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  await orchestrator.next(); // manual start, since auto-advance is off
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+  ]);
+});
+
+test('the idle screen is not redundantly reloaded while already showing', async () => {
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize();
+  mpv.calls = [];
+
+  queue.add('song-x'); // resolves to nothing, so #tryAdvance falls back to the empty-queue branch again
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(mpv.calls, [], 'no second loadfile for the idle screen while it is already showing');
+});
+
+test('with no idleScreenPath configured, an empty queue is a no-op (today\'s status quo)', async () => {
+  const { mpv, orchestrator } = setup();
+  await orchestrator.initialize();
+  assert.deepEqual(mpv.calls, []);
 });
 
 test('nowPlaying carries hasThumbnail through from the resolved song record', async () => {

@@ -2,8 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // User-editable, gitignored (see .gitignore's existing config.local.json
-// entry) local config — currently just the optional WiFi credentials for
-// host.html's second QR code (see src/hostInfo.js). Replaced an earlier
+// entry) local config — currently just the optional WiFi credentials for the
+// second, WiFi-join QR code shown on mpv's idle screen (see src/hostInfo.js
+// and src/idleScreen.js). Replaced an earlier
 // launch.bat prompt that persisted these via `setx` env vars: a plain JSON
 // file the user can hand-edit is simpler than a two-prompt cmd.exe flow (and
 // ran into real cmd.exe bugs doing it that way — see CLAUDE.md), and this is

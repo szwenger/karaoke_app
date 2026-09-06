@@ -12,4 +12,5 @@ module.exports = {
   getMpvBinaryPath: () => notImplemented('getMpvBinaryPath'),
   getMpvIpcPath: () => notImplemented('getMpvIpcPath'),
   checkRubberbandSupport: () => notImplemented('checkRubberbandSupport'),
+  getSystemFontPath: () => notImplemented('getSystemFontPath'),
 };

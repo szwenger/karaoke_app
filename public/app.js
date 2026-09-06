@@ -670,8 +670,9 @@
 
   // ---- QR modal ----
 
-  // Same data as public/host.html's dedicated page (GET /api/admin/display-info,
-  // public — see src/server.js), just reachable without leaving the app.
+  // Same data mpv's own generated idle screen shows (GET /api/admin/display-info,
+  // public — see src/server.js, src/idleScreen.js), just reachable without
+  // leaving the app (and without walking over to the TV to read a PIN).
   function initQrModal() {
     const modal = document.getElementById('qr-modal');
     const content = document.getElementById('qr-content');

@@ -28,8 +28,6 @@
       'toast.addedToQueue': 'Added to queue',
       'toast.queueChangedRefreshing': 'Queue changed — refreshing',
       'lang.label': 'Language',
-      'host.scanToJoin': 'Scan to join',
-      'host.scanToJoinWifi': 'Scan to join WiFi',
       'host.adminPin': 'Admin PIN',
       'host.noNetwork':
         "Could not detect a network address. Connect phones to this host's network, then open this server's address manually.",
@@ -74,8 +72,6 @@
       'toast.addedToQueue': 'Zur Warteschlange hinzugefügt',
       'toast.queueChangedRefreshing': 'Warteschlange geändert — wird aktualisiert',
       'lang.label': 'Sprache',
-      'host.scanToJoin': 'Zum Beitreten scannen',
-      'host.scanToJoinWifi': 'Zum WLAN-Beitritt scannen',
       'host.adminPin': 'Admin-PIN',
       'host.noNetwork':
         'Netzwerkadresse konnte nicht ermittelt werden. Verbinden Sie Telefone mit dem Netzwerk dieses Hosts und öffnen Sie dann die Adresse dieses Servers manuell.',
@@ -120,8 +116,6 @@
       'toast.addedToQueue': 'Добавлено в очередь',
       'toast.queueChangedRefreshing': 'Очередь изменена — обновление',
       'lang.label': 'Язык',
-      'host.scanToJoin': 'Сканируйте, чтобы присоединиться',
-      'host.scanToJoinWifi': 'Сканируйте для подключения к WiFi',
       'host.adminPin': 'PIN администратора',
       'host.noNetwork':
         'Не удалось определить сетевой адрес. Подключите телефоны к сети этого хоста, затем откройте адрес сервера вручную.',
