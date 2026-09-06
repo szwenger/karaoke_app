@@ -13,6 +13,7 @@ const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
+const { loadConfig } = require('./config');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -317,9 +318,10 @@ async function main() {
   const adminAuth = new AdminAuth();
   const settings = new Settings();
   const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings);
+  const config = loadConfig();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
-    ssid: process.env.WIFI_SSID,
-    password: process.env.WIFI_PASSWORD,
+    ssid: config.wifiSsid,
+    password: config.wifiPassword,
   });
   const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
   const server = http.createServer(app);

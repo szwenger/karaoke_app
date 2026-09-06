@@ -413,6 +413,27 @@ main {
   color: var(--danger);
 }
 
+/* Highlighted stand-in for the bottom now-playing bar when that's hidden
+   via settings.showNowPlayingBar (see renderNowPlayingQueueRow in app.js) —
+   same row shape as .song-item, tinted so it reads as "currently playing"
+   rather than just another queued item. */
+.now-playing-item {
+  background: var(--surface-2);
+  border: 1px solid var(--accent);
+}
+
+.now-playing-item-badge {
+  flex-shrink: 0;
+  color: var(--accent);
+  display: inline-flex;
+}
+
+.now-playing-item-controls {
+  display: flex;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
 .empty-state {
   color: var(--text-dim);
   text-align: center;

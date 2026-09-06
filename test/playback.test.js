@@ -44,19 +44,17 @@ test('setSpeed rejects out-of-range values without touching mpv', async () => {
   assert.deepEqual(mpv.calls, []);
 });
 
-test('setKey sends af-command pitch-scale targeted at "all" and updates state', async () => {
+test('setKey sends mpv\'s pitch property and updates state', async () => {
   const mpv = fakeMpv();
   const playback = new PlaybackController(mpv);
 
   await playback.setKey(12);
 
   assert.equal(mpv.calls.length, 1);
-  const [kind, command] = mpv.calls[0];
-  assert.equal(kind, 'sendCommand');
-  assert.equal(command[0], 'af-command');
-  assert.equal(command[1], 'all');
-  assert.equal(command[2], 'pitch-scale');
-  assert.ok(Math.abs(Number(command[3]) - 2) < 1e-9);
+  const [kind, name, value] = mpv.calls[0];
+  assert.equal(kind, 'setProperty');
+  assert.equal(name, 'pitch');
+  assert.ok(Math.abs(value - 2) < 1e-9);
   assert.deepEqual(playback.getState(), { speed: 1, keySemitones: 12 });
 });
 
