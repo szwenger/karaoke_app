@@ -529,6 +529,75 @@ single-prompt `MEDIA_DIR` fix was. Worth knowing before adding more sequential p
 input during automated testing, this cmd.exe quirk is a likely first suspect, not a bug in
 the script.
 
+### Interim — real-usage bug fixes: key/pitch, tap-to-add, WiFi config, highlighted queue row (2026-09-06)
+
+A round of fixes from the user actually testing the previous feature round live, not from
+code review — several of these were real bugs code review alone would not have caught.
+
+**Key/pitch change was completely broken; speed worked.** Reported directly ("Key doesn't
+work, speed does"). Root-caused by actually measuring mpv's rendered audio output (a real
+spawned mpv, a synthetic sine tone, frequency measured via ffmpeg + zero-crossing counting)
+rather than trusting that the IPC command returned no error — "no error" turned out not to
+mean "did something." Two dead ends before getting a trustworthy measurement, both worth
+remembering for any future audio verification in this repo:
+- An initial test used `--ao=pcm` to render to a file, assuming roughly real-time output.
+  It isn't — mpv dumps a file-backed `pcm` ao as fast as it can decode, with **no real-time
+  pacing at all** (a 12-second test tone rendered in ~75ms). A property set 300ms-1s after
+  `loadfile` in that setup lands long after the entire file has already been decoded and
+  written, making any "did the runtime change take effect" test meaningless. Fixed by
+  adding libavfilter's `arealtime` audio filter via `--af=rubberband,lavfi=[arealtime]`,
+  which forces the decode to pace itself to real wall-clock time even with a `pcm` ao — a
+  12-second file then correctly took ~12 real seconds, and mid-playback property changes
+  could be tested meaningfully.
+- A byte-alignment bug in the test harness itself (an odd starting byte offset when reading
+  16-bit samples from the raw PCM buffer) produced pure noise misread as "the audio is
+  corrupted", before being traced back to the harness, not mpv.
+
+With real-time-paced measurement: `af-command all pitch-scale <value>` (the original
+mechanism, "confirmed empirically" in the Phase 3 session) never changes the output
+frequency, at any point in the file, in the installed mpv build (v0.41.0) — a dead command
+that returns success and does nothing. `af-command <explicit-label> pitch-scale <value>`
+(tried with `--af=@a:rubberband` and `af-command a ...`) instead returns an outright error,
+which at least would have been noticed sooner. mpv's own `--pitch`/`pitch` property (a
+plain multiplicative ratio, `0.01`-`100`, same shape `semitonesToPitchScale()` already
+produces) **does** work — both as a startup option and set live via `set_property` mid
+-playback, taking effect within about a second, and still correct with `--af=rubberband`
+present in the chain. `src/playback.js`'s `setKey()` now calls
+`mpv.setProperty('pitch', pitchScale)` instead of the old `af-command`. Lesson for next
+time, generalized: for anything audio/video, "the command didn't error" is not evidence it
+worked — verify by measuring the actual output.
+
+**Smaller fixes from the same feedback round, no architecture questions involved:**
+- **Tap-to-add.** Search results only added a song when the small "+" button itself was
+  tapped — too fiddly on a phone per direct feedback. The whole `.song-item` row is now the
+  tap target (button stays as a visual affordance); Queue tab's rows deliberately did *not*
+  get the same treatment (a tap-to-remove queue row is a much worse accidental-tap outcome
+  than a tap-to-add search row).
+- **WiFi credentials moved from `launch.bat`'s `setx`-based prompt to a plain JSON file**
+  (`config.local.json`, seeded from a checked-in `config.example.json`, read via the new
+  `src/config.js`). Requested directly ("it's a hotspot so it's not that bad" re: plaintext)
+  — also sidesteps both real cmd.exe quirks documented in the previous Interim section
+  entirely, since there's no longer a multi-prompt `.bat` flow for this at all.
+- **Now-playing bar hidden ⇒ highlighted queue row instead of just disappearing.** When
+  `showNowPlayingBar` is off, the Queue tab now shows the current song as a distinct
+  highlighted row at the top with its own play/pause/skip controls
+  (`renderNowPlayingQueueRow()` in `app.js`) rather than the "now playing" concept vanishing
+  from the UI entirely.
+- **Emoji buttons replaced with inline SVG** for play/pause/skip specifically — reported as
+  looking bad on iPhone (inconsistent emoji glyph rendering/sizing across platforms/fonts).
+  `currentColor`-filled SVG paths, sized to match the old glyphs, no icon font/asset needed.
+- **README.md was still just a title.** Replaced with an actual quick-start (prerequisites,
+  `launch.bat` walkthrough, dev commands), pointing to `plan.md`/`CLAUDE.md` for depth.
+
+Explicitly **not** done in this round, held for a later dedicated discussion per the user's
+own request: reducing the mpv/browser window count below two. There's no way to render
+mpv's video inside a browser page's DOM (no foreign-native-window embedding in a browser
+sandbox, and piping mpv's output through a `<video>` tag would mean a real-time transcode
+adding latency this app can't afford); realistic options are a borderless/precisely-docked
+second window (a "looks integrated" hack, still two OS windows underneath) or a real
+architecture change to Electron/Tauri (embedding mpv via `--wid`) — either is a bigger
+decision than fits in this bug-fix round.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

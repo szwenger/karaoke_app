@@ -40,28 +40,22 @@ on every task, but defer to `plan.md` itself if anything here goes stale.
   un-minimize it for logs/errors, it just isn't in the way by default. Not run from
   `npm`/`node` directly; it's a convenience wrapper around the same `npm start`.
 
-  Also prompts once for `WIFI_SSID`/`WIFI_PASSWORD` (optional, skippable by leaving the
-  SSID blank) so the idle/TV display can show a second, WiFi-join QR code alongside the
-  app-join one — see the QR/host-display entry below for why this is a manual one-time
-  prompt rather than autodetected. Guarded by a separate `WIFI_SETUP_DONE` marker, not by
-  checking `WIFI_SSID` itself — found via testing against real `cmd.exe` that `if defined
-  VAR` treats an empty-but-set variable as NOT defined (confirmed: `set VAR` shows `VAR=`
-  in the environment block, but `if defined VAR` still says not defined). Persisting a
-  skipped answer as `WIFI_SSID=""` would have re-prompted on every single future launch
-  instead of just once, which is exactly the bug this separate marker avoids.
-
-  A second real-`cmd.exe` finding while testing this new block: `set /p` reading from
-  **redirected/piped** stdin (not a real interactive console) only successfully captures
-  input for the *first* `set /p` in a script — every subsequent `set /p` gets an empty
-  result, confirmed by isolating it in a minimal two-prompt script. This is a well-known
-  cmd.exe limitation specific to piped/redirected input, not a defect in this script's
-  logic, and does not apply to a real user typing at a real console (each `set /p` blocks
-  on its own `ReadConsole` call there) — but it does mean the two-sequential-prompts flow
-  (SSID then password) could not be fully automated-verified end to end the way the
-  single-prompt `MEDIA_DIR` block was; only the branching/skip logic and the first prompt
-  were confirmed this way. If a future change adds more sequential prompts to this file
-  and something seems to silently capture nothing, check this first before assuming the
-  script itself is wrong.
+  Also seeds `config.local.json` from the checked-in `config.example.json` on first run if
+  it doesn't exist yet (a plain `copy`, then a printed reminder) — that file optionally
+  holds `wifiSsid`/`wifiPassword` for the idle/TV display's second, WiFi-join QR code (see
+  `src/config.js`, and the QR/host-display entry below for why this is manual rather than
+  autodetected). This replaced an earlier `WIFI_SSID`/`WIFI_PASSWORD` `setx`-based prompt
+  block by explicit request ("it's a hotspot, editing a JSON file is fine") — that old block
+  is also where two real, `cmd.exe`-verified quirks were found and are worth remembering for
+  any *other* multi-prompt `.bat` work in this repo: `if defined VAR` treats an
+  empty-but-set variable as NOT defined (confirmed: `set VAR` shows `VAR=` in the
+  environment block, but `if defined VAR` still says not defined — this is why the old code
+  needed a separate `WIFI_SETUP_DONE` marker rather than checking `WIFI_SSID` itself), and
+  `set /p` reading from **redirected/piped** stdin (not a real interactive console) only
+  successfully captures input for the *first* `set /p` in a script, every subsequent one
+  getting an empty result (confirmed by isolating it in a minimal two-prompt script) — a
+  well-known cmd.exe limitation specific to piped input, not a defect in script logic, and
+  not reproducible by a real user typing at a real console.
 
   **Batch gotcha found on a real first launch, not by reading the script:** a `MEDIA_DIR`
   value ending in a backslash (e.g. `D:\`, the script's own example) breaks
@@ -310,6 +304,26 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `{semitones}` (400 on out-of-range input, 503 if mpv isn't connected). Changes broadcast
   over WebSocket as `{type:'playback', speed, keySemitones}`, same pattern as queue
   changes.
+
+  **Key/pitch mechanism corrected post-launch:** the original implementation sent
+  `af-command all pitch-scale <value>` — this returned success (no IPC error) but, per a
+  real user report ("key doesn't work, speed does"), did **nothing** audible. Root-caused by
+  actually measuring mpv's rendered audio output (a synthetic sine tone through a real
+  spawned mpv, frequency-analyzed via ffmpeg/zero-crossing counting), not just checking for
+  an error — the first couple of measurement attempts were themselves invalid (an early one
+  used `--ao=pcm` to a file, which mpv renders as fast as it can with **no real-time
+  pacing at all**, so a property set 300ms-1s after `loadfile` landed long after the whole
+  file had already been decoded; fixed by adding libavfilter's `arealtime` af, via
+  `--af=lavfi=[arealtime]`, to force real-time pacing during the test). Once measurement was
+  actually trustworthy: `af-command all/rubberband pitch-scale <value>` never changes the
+  output frequency, at any point, even given the full file to play with — a dead command in
+  the installed mpv build (v0.41.0). mpv's own `pitch` property (`set_property pitch
+  <ratio>`, same 0.01-100 double range as `--pitch`) **does** work, both as a startup option
+  and set live via IPC mid-playback (confirmed taking effect within about a second, even
+  with `--af=rubberband` still in the filter chain) — `src/playback.js`'s `setKey()` now
+  calls `setProperty('pitch', ...)` instead. Lesson for next time: "the command didn't
+  error" is not "the command worked" — for anything audio/video, verify by actually
+  measuring the output, not just the IPC response.
 - **Song index** (`src/songIndex.js`, implemented): boot-time recursive scan of
   `$MEDIA_DIR` for mkv/mp4/m4a, filename parsing (`"Artist - Title.ext"`, requiring
   whitespace around the hyphen so a name like "a-ha" or "Blink-182" isn't split on its own
@@ -426,12 +440,20 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   afterward, so it's shown as a *second*, separate QR code alongside the existing app-join
   one on `host.html`, not merged into one. `buildWifiQrPayload(ssid, password)` builds the
   standard `WIFI:T:WPA;S:...;P:...;;` payload (`escapeWifiField()` escapes the field
-  delimiters `\ ; , " :`). `ssid`/`password` come from `WIFI_SSID`/`WIFI_PASSWORD`, a
-  one-time optional prompt in `launch.bat` (same shape as its `MEDIA_DIR` prompt) — **not**
-  autodetected, because there's no clean scriptable way to read Windows Mobile Hotspot's
-  actual SSID/password back out (unlike the *IP*, which `platform/windows.js` already
-  detects); a registry-based read exists but is undocumented and version-fragile, so
-  manual one-time entry was chosen over that risk.
+  delimiters `\ ; , " :`). `ssid`/`password` come from `config.local.json` (`wifiSsid`/
+  `wifiPassword`, read via `src/config.js`'s `loadConfig()`) — **not** autodetected, because
+  there's no clean scriptable way to read Windows Mobile Hotspot's actual SSID/password back
+  out (unlike the *IP*, which `platform/windows.js` already detects); a registry-based read
+  exists but is undocumented and version-fragile, so manual entry was chosen over that risk.
+  This used to be a one-time `launch.bat` prompt persisting `WIFI_SSID`/`WIFI_PASSWORD` via
+  `setx`; switched to a plain gitignored JSON file (`config.local.json`, seeded from the
+  checked-in `config.example.json` on first `launch.bat` run) by explicit request — editing
+  a text file is simpler than the old two-sequential-`set /p` flow (which had its own
+  real, documented cmd.exe quirks, see the `launch.bat` entry below), and this is a hotspot
+  password, not a secret worth more ceremony than that. `src/config.js`'s `loadConfig()`
+  takes an optional path param (defaults to `CONFIG_PATH`) purely so tests can point it at a
+  temp file instead of the real repo-root one; missing/invalid JSON both resolve to `{}`,
+  same graceful-degradation convention as everything else here.
 
   The network-interface fallback needed two real fixes, both found by actually booting
   the server on this dev machine and reading the logged PIN/URL line, not by code review:
@@ -446,9 +468,13 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   keep that habit for anything touching network interface enumeration.
 - **Frontend** (`public/index.html`, `public/app.js`, `public/styles.css`, implemented):
   mobile-first single page, vanilla JS, no bundler/build step, served via
-  `express.static`. Search tab (debounced `GET /api/songs?q=`, tap to add — a successful
-  add also flashes the button to a green checkmark for ~1.5s via `flashAdded()`, on top
-  of the toast, which is easy to miss) and Queue tab (live via WebSocket, remove buttons,
+  `express.static`. Search tab (debounced `GET /api/songs?q=`, tap **anywhere on the row**
+  to add, not just the small "+" button — the button stays as a visual affordance but the
+  whole `.song-item` is the tap target, per real-user feedback that just the button was too
+  fiddly on a phone; a successful add also flashes the button to a green checkmark for ~1.5s
+  via `flashAdded()`, on top of the toast, which is easy to miss) and Queue tab (live via
+  WebSocket, remove buttons — tapping the row itself does *not* remove, unlike Search's
+  tap-to-add, since an accidental removal is a worse mistake than an accidental add;
   Sortable.js-driven drag-and-drop reorder posting the new id order to `POST
   /api/queue/reorder` and refetching on a 409 conflict, speed/key sliders).
 
@@ -460,14 +486,36 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   src="/api/songs/:id/thumbnail">`) additionally hidden unless
   `state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail` — two independent
   settings, not one, since an admin might want the bar without the art specifically. The
-  play/pause button reflects `state.paused` (icon + aria-label swap) and posts
-  `{paused: !state.paused}` to `POST /api/playback/pause`; both it and the skip button are
-  `disabled` whenever nothing's playing, regardless of admin/permission status — the same
-  pattern the old Skip button used. The admin settings panel gained three more checkboxes
-  (`restrictPlaybackControlsToAdmin`, `showNowPlayingBar`, `showThumbnailInNowPlayingBar`),
-  wired through the same generic `SETTINGS_CHECKBOXES` map in `app.js` as
-  `restrictQueueControlsToAdmin`/`autoAdvance` — add a future settings checkbox there
-  rather than writing another one-off wiring block.
+  play/pause button reflects `state.paused` (icon swap) and posts `{paused: !state.paused}`
+  to `POST /api/playback/pause`; both it and the skip button are `disabled` whenever
+  nothing's playing, regardless of admin/permission status.
+
+  **When `showNowPlayingBar` is off, the current song doesn't just disappear** —
+  `renderNowPlayingQueueRow()` in `app.js` renders it as a highlighted row
+  (`.now-playing-item`, tinted via an accent border) at the top of the Queue tab's list
+  instead, with the same play/pause/skip controls, gated by the same
+  `.playback-controls-only` class. This row isn't a real `state.queue` entry (the playing
+  song is already dequeued, see the Playback orchestrator entry above) — it's synthesized
+  fresh in `renderQueue()` and excluded from both Sortable (`filter: '.now-playing-item'`,
+  it also has no `.drag-handle` so it can't be dragged) and `onQueueReordered()`'s
+  `orderedIds` collection (`:not(.now-playing-item)`) — it must never be sent as part of a
+  reorder payload, since the server has no matching queue-item id for it. Its play/pause/
+  skip buttons (`data-queue-playpause`/`data-queue-skip`) are handled by the same delegated
+  `#queue-list` click listener as the remove button, calling the same `togglePause()`/
+  `skipSong()` helpers the bottom bar's own buttons call — one action, two possible trigger
+  points, not two implementations.
+
+  **Icons are inline SVG (`ICONS` in `app.js`, `currentColor`-filled), not emoji** — play,
+  pause, and skip specifically; a real user report was that the emoji glyphs (⏸ ⏭) looked
+  bad on iPhone (inconsistent rendering/sizing across platforms). `.icon-button`'s existing
+  `color`/flex-centering CSS was already exactly what an SVG icon needs, no new styling
+  required. The theme toggle's sun/moon emoji were left alone — not part of this complaint,
+  and a deliberate light/dark visual cue elsewhere in this file already.
+
+  The admin settings panel gained three more checkboxes (`restrictPlaybackControlsToAdmin`,
+  `showNowPlayingBar`, `showThumbnailInNowPlayingBar`), wired through the same generic
+  `SETTINGS_CHECKBOXES` map in `app.js` as `restrictQueueControlsToAdmin`/`autoAdvance` —
+  add a future settings checkbox there rather than writing another one-off wiring block.
 
   Three distinct visibility conditions now, driven by different state, easy to conflate:
   - `.admin-only` (CSS class + `body.is-admin`, driven purely by `state.isAdmin`) — the

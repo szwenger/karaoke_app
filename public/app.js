@@ -26,6 +26,19 @@
     return song.artist ? `${song.artist} — ${song.title}` : song.title;
   }
 
+  // Inline SVG (currentColor-filled, so theme/CSS color rules apply for
+  // free) instead of emoji glyphs for the transport controls — emoji glyph
+  // rendering/sizing is inconsistent across platforms and looked
+  // specifically bad on iPhone (reported by real testing, not assumed).
+  const ICONS = {
+    play: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    pause:
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+    skip: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5v14l8.5-7z M16 5h2v14h-2z"/></svg>',
+    playing:
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+  };
+
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
@@ -193,10 +206,15 @@
       debounceTimer = setTimeout(runSearch, 250);
     });
 
+    // Tapping anywhere on the row adds it, not just the small "+" button —
+    // the button stays as a visual affordance but is no longer the only
+    // tappable target (reported as too fiddly on a phone).
     document.getElementById('search-results').addEventListener('click', async (e) => {
-      const btn = e.target?.closest?.('[data-add]');
-      const songId = btn?.dataset?.add;
+      const li = e.target?.closest?.('.song-item');
+      const songId = li?.dataset?.id;
       if (!songId) return;
+      const btn = li.querySelector('[data-add]');
+      if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
       try {
         await api('POST', '/api/queue', { songId });
         showToast(t('toast.addedToQueue'));
@@ -228,12 +246,34 @@
 
   let sortable = null;
 
+  // When the bottom now-playing bar is hidden (admin setting), the currently
+  // playing song shouldn't just disappear — it's shown as a highlighted row
+  // at the top of the queue instead, with the same play/pause/skip controls
+  // (gated by the same .playback-controls-only condition as the bar).
+  function renderNowPlayingQueueRow(song) {
+    return `
+      <li class="song-item now-playing-item">
+        <span class="now-playing-item-badge" aria-hidden="true">${ICONS.playing}</span>
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(song.title)}</div>
+          <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+        </div>
+        <div class="now-playing-item-controls playback-controls-only">
+          <button type="button" class="icon-button" data-queue-playpause aria-label="${escapeHtml(t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'))}">${state.paused ? ICONS.play : ICONS.pause}</button>
+          <button type="button" class="icon-button" data-queue-skip aria-label="${escapeHtml(t('nowPlaying.skip'))}">${ICONS.skip}</button>
+        </div>
+      </li>`;
+  }
+
   function renderQueue() {
     const list = document.getElementById('queue-list');
     const empty = document.getElementById('queue-empty');
     const countBadge = document.getElementById('queue-count');
 
-    list.innerHTML = state.queue
+    const showNowPlayingRow = Boolean(state.nowPlaying) && !state.settings.showNowPlayingBar;
+    const nowPlayingRowHtml = showNowPlayingRow ? renderNowPlayingQueueRow(state.nowPlaying) : '';
+
+    list.innerHTML = nowPlayingRowHtml + state.queue
       .map(
         (item) => `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
@@ -247,7 +287,7 @@
       )
       .join('');
 
-    empty.hidden = state.queue.length > 0;
+    empty.hidden = state.queue.length > 0 || showNowPlayingRow;
     countBadge.hidden = state.queue.length === 0;
     countBadge.textContent = String(state.queue.length);
 
@@ -256,6 +296,7 @@
     if (!sortable && window.Sortable) {
       sortable = window.Sortable.create(list, {
         handle: '.drag-handle',
+        filter: '.now-playing-item',
         animation: 150,
         disabled: !controlsVisible,
         onEnd: onQueueReordered,
@@ -266,7 +307,13 @@
   }
 
   async function onQueueReordered() {
-    const orderedIds = Array.from(document.querySelectorAll('#queue-list .song-item')).map((li) => li.dataset.id);
+    // The highlighted now-playing row (see renderNowPlayingQueueRow) isn't a
+    // real queue entry and has no drag handle, but it's excluded here too in
+    // case Sortable's DOM manipulation ever shifts it — it must never be
+    // sent as part of the reorder payload.
+    const orderedIds = Array.from(document.querySelectorAll('#queue-list .song-item:not(.now-playing-item)')).map(
+      (li) => li.dataset.id,
+    );
     try {
       await api('POST', '/api/queue/reorder', { orderedIds });
     } catch {
@@ -284,14 +331,42 @@
     }
   }
 
+  // Shared by both the bottom now-playing bar's buttons and the
+  // highlighted-queue-row buttons (renderNowPlayingQueueRow) that replace it
+  // when the bar is hidden — same action, two possible places to trigger it
+  // from.
+  async function togglePause() {
+    try {
+      await api('POST', '/api/playback/pause', { paused: !state.paused });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function skipSong() {
+    try {
+      await api('POST', '/api/playback/next');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   function initQueue() {
     document.getElementById('queue-list').addEventListener('click', async (e) => {
-      const id = e.target?.dataset?.remove;
-      if (!id || !queueControlsVisible()) return;
-      try {
-        await api('DELETE', `/api/queue/${encodeURIComponent(id)}`);
-      } catch (err) {
-        showToast(err.message);
+      const removeId = e.target?.dataset?.remove;
+      if (removeId) {
+        if (!queueControlsVisible()) return;
+        try {
+          await api('DELETE', `/api/queue/${encodeURIComponent(removeId)}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+        return;
+      }
+      if (e.target?.closest?.('[data-queue-playpause]')) {
+        await togglePause();
+      } else if (e.target?.closest?.('[data-queue-skip]')) {
+        await skipSong();
       }
     });
   }
@@ -309,6 +384,7 @@
 
     document.body.classList.toggle('now-playing-bar-visible', Boolean(song) && state.settings.showNowPlayingBar);
     bar.hidden = !song || !state.settings.showNowPlayingBar;
+    skipButton.innerHTML = ICONS.skip;
     if (!song) {
       skipButton.disabled = true;
       playPauseButton.disabled = true;
@@ -324,25 +400,13 @@
 
     skipButton.disabled = false;
     playPauseButton.disabled = false;
-    playPauseButton.textContent = state.paused ? '▶' : '⏸';
+    playPauseButton.innerHTML = state.paused ? ICONS.play : ICONS.pause;
     playPauseButton.setAttribute('aria-label', t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'));
   }
 
   function initNowPlaying() {
-    document.getElementById('skip-button').addEventListener('click', async () => {
-      try {
-        await api('POST', '/api/playback/next');
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-    document.getElementById('playpause-button').addEventListener('click', async () => {
-      try {
-        await api('POST', '/api/playback/pause', { paused: !state.paused });
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
+    document.getElementById('skip-button').addEventListener('click', skipSong);
+    document.getElementById('playpause-button').addEventListener('click', togglePause);
   }
 
   // ---- Playback controls ----
@@ -430,6 +494,7 @@
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
         renderNowPlaying();
+        renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
       }
     });
 

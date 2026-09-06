@@ -1,1 +1,64 @@
 # karaoke_app
+
+A self-hosted karaoke system for a house party. One host machine (Windows for now) plays
+video/audio through mpv to a TV; phones on the same WiFi network open a small webapp — no
+install — to search a local song library, add to a shared queue, and (if allowed) control
+playback.
+
+## What you need
+
+- **Windows** (Linux/macOS support is planned but not implemented yet).
+- **[Node.js](https://nodejs.org/)** 18 or later.
+- **[mpv](https://mpv.io/)** with `librubberband` support — the
+  [shinchiro Windows builds](https://sourceforge.net/projects/mpv-player-windows/) work; on
+  Windows you can also `winget install shinchiro.mpv`. It doesn't need to be on your `PATH`.
+- **ffmpeg/ffprobe** on your `PATH` — used to read song metadata and (optionally) extract
+  embedded cover art. A `winget`/`choco install ffmpeg` is the easiest route.
+- A folder of karaoke video/audio files (`.mkv`, `.mp4`, `.m4a`), ideally named
+  `Artist - Title.ext`.
+
+## Quick start (no command line needed)
+
+1. Double-click **`launch.bat`**.
+2. The first time, it asks for the folder your karaoke files live in and remembers it.
+3. It starts the server (minimized console window) and opens two browser windows:
+   - the **control center** — search, queue, and admin controls, meant for your own laptop.
+   - **`host.html`** — the idle/TV display with a join QR code; drag this one to your second
+     monitor/TV and press `F11` to fullscreen it.
+4. Phones connect to the same WiFi/hotspot the host is on, then scan the QR code (or open the
+   printed URL) to join.
+
+Optional: edit **`config.local.json`** (created from `config.example.json` on first launch) to
+add your hotspot's WiFi name/password, which adds a second, WiFi-join QR code to the TV
+display so guests don't have to type a password.
+
+## Running it directly (for development)
+
+```sh
+npm install
+MEDIA_DIR="D:/Karaoke" npm start   # PowerShell: $env:MEDIA_DIR="D:/Karaoke"; npm start
+```
+
+Then open `http://localhost:3000/` (control center) and `http://localhost:3000/host.html`
+(TV display) yourself. Without `MEDIA_DIR` the server still starts, just with an empty song
+library.
+
+## Admin controls
+
+There's no login system — a random 4-digit PIN is generated each time the server starts and
+printed to the console (also shown in the control center's QR modal). Anyone who enters it
+gets a token that unlocks reordering the queue, restricting queue/playback controls to admins
+only, and adjusting playback speed/key. This is a courtesy gate for people already in the
+room, not real access control.
+
+## Running the tests
+
+```sh
+npm test
+```
+
+## More detail
+
+`plan.md` is the full design document (architecture, decisions, and their reasoning);
+`CLAUDE.md` is a working-notes summary aimed at an AI assistant picking up this codebase, but
+is equally useful as a terse technical reference for a human.

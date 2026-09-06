@@ -17,29 +17,18 @@ if not defined MEDIA_DIR (
   )
 )
 
-rem WIFI_SETUP_DONE is a separate marker from WIFI_SSID itself - found via
-rem testing against real cmd.exe that "if defined VAR" treats an empty-but-set
-rem VAR as NOT defined (cmd's defined check is really "expands to a non-empty
-rem string", not "present in the environment block"; confirmed with
-rem `set WIFI_SSID` showing `WIFI_SSID=` while `if defined WIFI_SSID` said
-rem NOT DEFINED). Persisting WIFI_SSID itself as "" on a skipped answer would
-rem have re-prompted on every single future launch instead of just once.
-if not defined WIFI_SETUP_DONE (
+rem Optional WiFi-join QR code (host.html) reads its credentials from
+rem config.local.json (see src/config.js), not an env var/setx prompt like
+rem this used to be - editing a plain JSON file by hand is simpler than a
+rem two-prompt cmd.exe flow, and ran into real cmd.exe bugs doing it that way
+rem (see CLAUDE.md/plan.md's Interim section). Just seed it from the
+rem checked-in example on first run; the file itself is gitignored.
+if not exist "%~dp0config.local.json" (
+  copy "%~dp0config.example.json" "%~dp0config.local.json" >nul
   echo.
-  echo Optional: a WiFi-join QR code can be shown on the TV display alongside
-  echo the app QR code, so guests can join your hotspot without typing a
-  echo password. Leave blank to skip this - you can always add it later by
-  echo running "setx WIFI_SSID name" and "setx WIFI_PASSWORD pass" yourself.
-  set /p WIFI_SSID="Enter your hotspot's WiFi network name (SSID), or leave blank to skip: "
-  if defined WIFI_SSID (
-    if "!WIFI_SSID:~-1!"=="\" set "WIFI_SSID=!WIFI_SSID:~0,-1!"
-    setx WIFI_SSID "!WIFI_SSID!" >nul
-    set /p WIFI_PASSWORD="Enter the WiFi password: "
-    if "!WIFI_PASSWORD:~-1!"=="\" set "WIFI_PASSWORD=!WIFI_PASSWORD:~0,-1!"
-    setx WIFI_PASSWORD "!WIFI_PASSWORD!" >nul
-    echo Saved - future launches won't ask again.
-  )
-  setx WIFI_SETUP_DONE "1" >nul
+  echo Created config.local.json - edit it to add your hotspot's WiFi name/
+  echo password if you want a WiFi-join QR code on the TV display alongside
+  echo the app QR code. Optional; leave it blank to skip.
 )
 
 echo.
