@@ -1,0 +1,113 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {
+  DOWNLOADS_DIRNAME,
+  getDownloadsDir,
+  checkYtDlpAvailable,
+  searchYoutube,
+  parseSearchLine,
+  sanitizeFilenameComponent,
+  downloadYoutubeVideo,
+  applyMetadataTags,
+} = require('../src/youtube');
+
+test('getDownloadsDir joins mediaDir with the fixed downloads dirname', () => {
+  assert.equal(getDownloadsDir('/media'), path.join('/media', DOWNLOADS_DIRNAME));
+});
+
+test('checkYtDlpAvailable resolves true/false based on execFile succeeding or erroring, never throws', async () => {
+  assert.equal(await checkYtDlpAvailable({ execFileImpl: (bin, args, opts, cb) => cb(null) }), true);
+  assert.equal(await checkYtDlpAvailable({ execFileImpl: (bin, args, opts, cb) => cb(new Error('not found')) }), false);
+});
+
+test('parseSearchLine extracts the expected fields, preferring channel over uploader and the last (largest) thumbnail', () => {
+  assert.deepEqual(
+    parseSearchLine(JSON.stringify({
+      id: 'abc123',
+      title: 'Take on Me',
+      channel: 'a-ha',
+      duration: 225,
+      thumbnails: [{ url: 'small.jpg' }, { url: 'large.jpg' }],
+    })),
+    { videoId: 'abc123', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: 'large.jpg' },
+  );
+});
+
+test('parseSearchLine falls back to uploader, id, and null thumbnail when fields are missing', () => {
+  assert.deepEqual(
+    parseSearchLine(JSON.stringify({ id: 'xyz', uploader: 'Some Channel' })),
+    { videoId: 'xyz', title: 'xyz', channel: 'Some Channel', duration: null, thumbnailUrl: null },
+  );
+});
+
+test('parseSearchLine returns null for invalid JSON or an entry with no id', () => {
+  assert.equal(parseSearchLine('not json'), null);
+  assert.equal(parseSearchLine(JSON.stringify({ title: 'no id here' })), null);
+});
+
+test('searchYoutube resolves [] for an empty query without shelling out', async () => {
+  let called = false;
+  const execFileImpl = () => { called = true; };
+  assert.deepEqual(await searchYoutube('', { execFileImpl }), []);
+  assert.deepEqual(await searchYoutube('   ', { execFileImpl }), []);
+  assert.equal(called, false);
+});
+
+test('searchYoutube parses multi-line JSON output into an array of results', async () => {
+  const lines = [
+    JSON.stringify({ id: '1', title: 'Song One', channel: 'Chan', duration: 100, thumbnails: [{ url: 'a.jpg' }] }),
+    JSON.stringify({ id: '2', title: 'Song Two', channel: 'Chan2', duration: 200, thumbnails: [{ url: 'b.jpg' }] }),
+  ].join('\n');
+  const execFileImpl = (bin, args, opts, cb) => cb(null, lines);
+  const results = await searchYoutube('a query', { execFileImpl });
+  assert.equal(results.length, 2);
+  assert.equal(results[0].videoId, '1');
+  assert.equal(results[1].videoId, '2');
+});
+
+test('searchYoutube resolves [] on execFile error or missing stdout, never throws', async () => {
+  assert.deepEqual(await searchYoutube('q', { execFileImpl: (bin, args, opts, cb) => cb(new Error('boom')) }), []);
+  assert.deepEqual(await searchYoutube('q', { execFileImpl: (bin, args, opts, cb) => cb(null, '') }), []);
+});
+
+test('sanitizeFilenameComponent strips filesystem-hostile characters and collapses whitespace', () => {
+  assert.equal(sanitizeFilenameComponent('  A/B: C*D?  '), 'AB CD');
+  assert.equal(sanitizeFilenameComponent('a-ha'), 'a-ha');
+  assert.equal(sanitizeFilenameComponent('Multiple   Spaces'), 'Multiple Spaces');
+});
+
+test('downloadYoutubeVideo resolves true/false based on execFile succeeding or erroring, never throws', async () => {
+  assert.equal(
+    await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl: (bin, args, opts, cb) => cb(null) }),
+    true,
+  );
+  assert.equal(
+    await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl: (bin, args, opts, cb) => cb(new Error('fail')) }),
+    false,
+  );
+});
+
+test('downloadYoutubeVideo calls yt-dlp with the videoId watch URL and out path', async () => {
+  let capturedArgs;
+  const execFileImpl = (bin, args, opts, cb) => {
+    capturedArgs = args;
+    cb(null);
+  };
+  await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl });
+  assert.ok(capturedArgs.includes('https://www.youtube.com/watch?v=vid123'));
+  assert.ok(capturedArgs.includes('/out.mp4'));
+});
+
+test('applyMetadataTags resolves false without shelling out when there are no non-null tags', async () => {
+  let called = false;
+  const execFileImpl = () => { called = true; };
+  assert.equal(await applyMetadataTags('/song.mp4', null, { execFileImpl }), false);
+  assert.equal(await applyMetadataTags('/song.mp4', { artist: null, title: null }, { execFileImpl }), false);
+  assert.equal(called, false);
+});
+
+test('applyMetadataTags resolves false when ffmpeg fails, without touching the original file', async () => {
+  const execFileImpl = (bin, args, opts, cb) => cb(new Error('ffmpeg failed'));
+  assert.equal(await applyMetadataTags('/song.mp4', { artist: 'a-ha' }, { execFileImpl }), false);
+});

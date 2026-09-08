@@ -14,6 +14,10 @@ playback.
   Windows you can also `winget install shinchiro.mpv`. It doesn't need to be on your `PATH`.
 - **ffmpeg/ffprobe** on your `PATH` — used to read song metadata and (optionally) extract
   embedded cover art. A `winget`/`choco install ffmpeg` is the easiest route.
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** on your `PATH` — optional, only needed for the
+  "search YouTube" fallback when a song isn't in your local library
+  (`winget install yt-dlp.yt-dlp` or `pip install -U yt-dlp`). If it's missing, the rest of the
+  app works fine; that one feature just does nothing (a startup warning says so).
 - A folder of karaoke video/audio files (`.mkv`, `.mp4`, `.m4a`), ideally named
   `Artist - Title.ext`.
 
@@ -29,6 +33,9 @@ playback.
    empty again — no separate TV-side browser page to manage.
 5. Phones connect to the same WiFi/hotspot the host is on, then scan the QR code (or open the
    printed URL) to join.
+6. Searching for a song that isn't in your library? A "Search YouTube" button offers to find
+   and download it (via yt-dlp) into your library, tag it, and queue it right away — open to
+   everyone by default, an admin can restrict or fully disable it in Settings.
 
 Optional: edit **`config.local.json`** (created from `config.example.json` on first launch) to
 add your hotspot's WiFi name/password, which adds a second, WiFi-join QR code to the TV

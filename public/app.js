@@ -55,10 +55,13 @@
       restrictPlaybackControlsToAdmin: false,
       showNowPlayingBar: true,
       showThumbnailInNowPlayingBar: true,
+      youtubeDownloadsEnabled: true,
+      restrictDownloadsToAdmin: false,
     },
     nowPlaying: null,
     paused: false,
     lastSongs: [],
+    lastYoutubeResults: [],
     connected: false,
     isAdmin: false,
     adminToken: null,
@@ -75,6 +78,14 @@
   // independent of the queue-controls one.
   function playbackControlsVisible() {
     return state.isAdmin || !state.settings.restrictPlaybackControlsToAdmin;
+  }
+
+  // Same shape again, but for the confirm modal's actual Download button
+  // (src/settings.js's restrictDownloadsToAdmin) — search/preview itself is
+  // gated only by youtubeDownloadsEnabled (a full kill switch, handled
+  // separately in updateYoutubeVisibility), not by this.
+  function downloadsVisible() {
+    return state.isAdmin || !state.settings.restrictDownloadsToAdmin;
   }
   const t = (key) => window.i18n.t(key);
   const ADMIN_TOKEN_STORAGE_KEY = 'karaoke.adminToken';
@@ -157,14 +168,24 @@
 
   // ---- Search ----
 
+  // Counts non-space characters only — a query of just spaces shouldn't
+  // count as "2 characters typed" for the Search YouTube? prompt below.
+  function nonSpaceLength(str) {
+    return str.replace(/\s+/g, '').length;
+  }
+
   // The empty-state message depends on whether a query has been typed, not
   // just on the result count, so it's derived fresh each render (and
   // re-derived on a language switch, via the i18n:applied listener below)
-  // rather than being a static data-i18n string.
+  // rather than being a static data-i18n string. Same for the "Search
+  // YouTube?" prompt nested inside it (see index.html) — it only makes sense
+  // once local search has actually come up empty for a real query.
   function renderSearchResults(songs) {
     state.lastSongs = songs;
     const list = document.getElementById('search-results');
     const empty = document.getElementById('search-empty');
+    const emptyText = document.getElementById('search-empty-text');
+    const youtubePrompt = document.getElementById('youtube-search-prompt');
     list.innerHTML = songs
       .map(
         (song) => `
@@ -178,9 +199,23 @@
       )
       .join('');
 
-    const hasQuery = document.getElementById('search-input').value.trim().length > 0;
+    const query = document.getElementById('search-input').value.trim();
+    const hasQuery = query.length > 0;
     empty.hidden = songs.length > 0;
-    empty.textContent = songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+    emptyText.textContent = songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+
+    // Only offer the YouTube fallback once local search has genuinely come
+    // up empty for a real query (>= 2 non-space characters, per explicit
+    // request — a 1-character query is too noisy to bother yt-dlp with) and
+    // the feature isn't fully disabled (the kill switch).
+    const canOfferYoutube = songs.length === 0 && nonSpaceLength(query) >= 2 && state.settings.youtubeDownloadsEnabled;
+    youtubePrompt.hidden = !canOfferYoutube;
+    if (!canOfferYoutube) {
+      // Clear any stale YouTube results from a previous query/state — this
+      // covers the input changing, local results reappearing, and the kill
+      // switch flipping off, all in one place.
+      renderYoutubeResults([], true);
+    }
   }
 
   function initSearch() {
@@ -202,6 +237,7 @@
     }
 
     input.addEventListener('input', () => {
+      renderYoutubeResults([]); // stale results for the previous query, not this one
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 250);
     });
@@ -240,6 +276,120 @@
       btn.disabled = false;
       delete btn.dataset.flashing;
     }, 1500);
+  }
+
+  // ---- YouTube download fallback ----
+
+  // Simple client-side "Artist - Title" split for the confirm modal's
+  // prefill — good enough for a starting point the user can freely edit,
+  // matching the same convention this library's own filenames already use
+  // (see src/songIndex.js's parseFilename). Falls back to putting the whole
+  // title in the songname field with no artist guess if there's no " - ".
+  function splitYoutubeTitle(title) {
+    const match = title.match(/^(.+?)\s+-\s+(.+)$/);
+    if (match) return { artist: match[1].trim(), title: match[2].trim() };
+    return { artist: '', title };
+  }
+
+  // `ytDlpAvailable` (from GET /api/youtube/search's response, see
+  // src/server.js) distinguishes "we searched and truly found nothing" from
+  // "yt-dlp isn't installed on the host" — both look identical as an empty
+  // array, but silently showing "No results" for the latter is exactly what
+  // made a real test pass look like "clicking did nothing."
+  function renderYoutubeResults(results, ytDlpAvailable = true) {
+    state.lastYoutubeResults = results;
+    const list = document.getElementById('youtube-results');
+    const empty = document.getElementById('youtube-empty');
+    list.hidden = results.length === 0;
+    empty.hidden = results.length > 0;
+    empty.textContent = results.length > 0 ? '' : t(ytDlpAvailable ? 'youtube.resultsEmpty' : 'youtube.notAvailable');
+    list.innerHTML = results
+      .map(
+        (r) => `
+      <li class="song-item" data-video-id="${escapeHtml(r.videoId)}">
+        ${r.thumbnailUrl ? `<img class="song-thumb" src="${escapeHtml(r.thumbnailUrl)}" alt="" />` : ''}
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(r.title)}</div>
+          <div class="song-artist">${escapeHtml(r.channel || '')}</div>
+        </div>
+      </li>`,
+      )
+      .join('');
+  }
+
+  function initYoutubeSearch() {
+    const button = document.getElementById('youtube-search-prompt');
+    button.addEventListener('click', async () => {
+      const q = document.getElementById('search-input').value.trim();
+      if (!q) return;
+      button.disabled = true;
+      try {
+        const { results, ytDlpAvailable } = await api('GET', `/api/youtube/search?q=${encodeURIComponent(q)}`);
+        renderYoutubeResults(results, ytDlpAvailable);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById('youtube-results').addEventListener('click', (e) => {
+      const li = e.target?.closest?.('.song-item');
+      const videoId = li?.dataset?.videoId;
+      if (!videoId) return;
+      const result = state.lastYoutubeResults.find((r) => r.videoId === videoId);
+      if (result) openYoutubeConfirmModal(result);
+    });
+  }
+
+  function openYoutubeConfirmModal(result) {
+    const modal = document.getElementById('youtube-confirm-modal');
+    const thumb = document.getElementById('youtube-confirm-thumb');
+    const artistInput = document.getElementById('youtube-confirm-artist');
+    const titleInput = document.getElementById('youtube-confirm-title');
+    const error = document.getElementById('youtube-confirm-error');
+    const downloadButton = document.getElementById('youtube-confirm-download');
+    const cancelButton = document.getElementById('youtube-confirm-cancel');
+
+    const guess = splitYoutubeTitle(result.title);
+    thumb.src = result.thumbnailUrl || '';
+    artistInput.value = guess.artist;
+    titleInput.value = guess.title;
+    error.hidden = true;
+    downloadButton.disabled = false;
+    cancelButton.disabled = false;
+    downloadButton.textContent = t('youtube.downloadButton');
+    modal.hidden = false;
+
+    async function download() {
+      const artist = artistInput.value.trim();
+      const title = titleInput.value.trim();
+      if (!artist || !title) {
+        error.textContent = t('youtube.fieldsRequired');
+        error.hidden = false;
+        return;
+      }
+      downloadButton.disabled = true;
+      cancelButton.disabled = true;
+      error.hidden = true;
+      downloadButton.textContent = t('youtube.downloading');
+      try {
+        await api('POST', '/api/youtube/download', { videoId: result.videoId, artist, title });
+        modal.hidden = true;
+        showToast(t('toast.downloadSuccess'));
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        downloadButton.disabled = false;
+        cancelButton.disabled = false;
+        downloadButton.textContent = t('youtube.downloadButton');
+      }
+    }
+
+    downloadButton.onclick = download;
+    cancelButton.onclick = () => {
+      modal.hidden = true;
+    };
   }
 
   // ---- Queue ----
@@ -485,11 +635,15 @@
           restrictPlaybackControlsToAdmin: msg.restrictPlaybackControlsToAdmin,
           showNowPlayingBar: msg.showNowPlayingBar,
           showThumbnailInNowPlayingBar: msg.showThumbnailInNowPlayingBar,
+          youtubeDownloadsEnabled: msg.youtubeDownloadsEnabled,
+          restrictDownloadsToAdmin: msg.restrictDownloadsToAdmin,
         };
         renderQueue(); // queue-controls visibility depends on this
         renderNowPlaying(); // bar/thumbnail visibility depends on this too
         updateAdminSettingsPanel();
         updatePlaybackControlsVisibility();
+        updateDownloadsVisibility();
+        updateYoutubeVisibility();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
@@ -513,6 +667,21 @@
     document.body.classList.toggle('playback-controls-visible', playbackControlsVisible());
   }
 
+  function updateDownloadsVisibility() {
+    document.body.classList.toggle('downloads-visible', downloadsVisible());
+  }
+
+  // The whole feature's kill switch (see src/settings.js) — distinct from
+  // downloadsVisible() above, which only gates the confirm modal's actual
+  // Download button. The Search YouTube? prompt itself is computed inside
+  // renderSearchResults() (it also depends on the current query and local
+  // result count, not just this setting) — re-running it here is what hides
+  // the prompt (and clears any stale results) the moment this flips off,
+  // live over the WS broadcast, for everyone including admins.
+  function updateYoutubeVisibility() {
+    renderSearchResults(state.lastSongs);
+  }
+
   function updateAdminUI() {
     document.body.classList.toggle('is-admin', state.isAdmin);
     const toggle = document.getElementById('admin-toggle');
@@ -528,6 +697,7 @@
     document.body.classList.toggle('queue-controls-visible', controlsVisible);
     if (sortable) sortable.option('disabled', !controlsVisible);
     updatePlaybackControlsVisibility();
+    updateDownloadsVisibility();
     updateAdminSettingsPanel();
   }
 
@@ -537,6 +707,8 @@
     'restrict-playback-controls-checkbox': 'restrictPlaybackControlsToAdmin',
     'show-now-playing-bar-checkbox': 'showNowPlayingBar',
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
+    'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
+    'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
   };
 
   function updateAdminSettingsPanel() {
@@ -731,6 +903,7 @@
     initLanguage();
     initTabs();
     initSearch();
+    initYoutubeSearch();
     initQueue();
     initPlayback();
     initNowPlaying();
@@ -741,6 +914,7 @@
     renderNowPlaying();
     updateConnectionDot();
     updateAdminUI();
+    updateYoutubeVisibility();
     checkAdminSession();
     connectWebSocket();
   });

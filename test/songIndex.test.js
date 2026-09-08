@@ -269,3 +269,27 @@ test('SongIndex.getById and getAll', () => {
   assert.equal(index.getById('missing'), null);
   assert.equal(index.getAll().length, 1);
 });
+
+test('SongIndex.setSongs() fully replaces the index, immediately reflected by search() and getById()', () => {
+  // Formalizes the live-update behavior the YouTube download fallback relies
+  // on (see src/server.js's POST /api/youtube/download): setSongs() must
+  // rebuild both the plain array and the Fuse instance, not just one of them,
+  // or a newly added song would be findable via getById() but not search().
+  const index = new SongIndex([{ id: '1', title: 'Bohemian Rhapsody', artist: 'Queen' }]);
+  assert.equal(index.search('bohemian').length, 1);
+
+  index.setSongs([
+    { id: '1', title: 'Bohemian Rhapsody', artist: 'Queen' },
+    { id: '2', title: 'Take on Me', artist: 'a-ha' },
+  ]);
+
+  assert.equal(index.getAll().length, 2);
+  assert.equal(index.getById('2').title, 'Take on Me');
+  const results = index.search('take on me');
+  assert.ok(results.some((s) => s.id === '2'));
+
+  // A song removed via setSongs() is no longer findable either way.
+  index.setSongs([{ id: '2', title: 'Take on Me', artist: 'a-ha' }]);
+  assert.equal(index.getById('1'), null);
+  assert.equal(index.search('bohemian').length, 0);
+});

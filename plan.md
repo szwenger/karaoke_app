@@ -672,6 +672,155 @@ this one small piece of platform-specific knowledge went into a new
 exist) rather than a `process.platform` branch inside `src/idleScreen.js`, per this repo's hard
 rule about where OS-specific branches are allowed to live.
 
+### Interim — live production testing: mpv respawn, single-display focus loss, real shutdown (2026-09-06)
+
+Found by the user booting the actual production server with a real display attached (not the
+headless test setup used earlier in Phase 5) and reporting three real bugs in sequence.
+
+- **No content played at all on first real boot.** Root-caused to `orchestrator.initialize()`
+  being wired only via `mpv.on('connect', ...)`, registered *after* `buildHostInfo()`/
+  `buildIdleScreen()`'s own async work in `main()` — slow enough that mpv's IPC `'connect'`
+  event had already fired and passed before the listener existed to hear it (EventEmitter
+  never replays a past event to a late listener). Fixed by also calling
+  `orchestrator.initialize()` unconditionally right after registering the listener — a safe
+  no-op if mpv isn't connected yet, and the listener still covers every later reconnect.
+- **With no second display attached, mpv's fullscreen window would minimize and then the
+  process itself would exit a few seconds later** — reported once as "minimize behavior is a
+  bug," then corrected by the user after watching a reproduction attempt: the actual trigger
+  was losing window focus (clicking away), not the minimize action itself. Root-caused to
+  Windows' "Fullscreen Optimizations" subsystem, a known trigger for GPU-accelerated app
+  crashes on focus loss. Fixed via the `__COMPAT_LAYER=DISABLEDXMAXIMIZEDWINDOWEDMODE`
+  environment variable on the spawned mpv process (the scriptable equivalent of the "Disable
+  fullscreen optimizations" compatibility checkbox) — added through a new
+  `platform.getMpvEnvOverrides()` adapter method (Windows-real, Linux/mac genuine no-ops),
+  per this repo's hard rule that `process.platform`-adjacent knowledge only lives in
+  `platform/*.js`. `src/mpvProcess.js`'s `spawnMpv()` now accepts `envOverrides` and merges
+  them into the spawned child's environment.
+- **Fixing the above (auto-respawning a crashed mpv process) introduced a new, worse bug: mpv
+  could no longer be closed at all** — closing every browser/console window still left mpv
+  respawning forever, since nothing distinguished "died unexpectedly, respawn it" from "the
+  server is shutting down on purpose, don't." Fixed by having `startMpv()` return
+  `{ mpv, stopMpv }` instead of a bare client — `stopMpv()` sets a `shuttingDown` flag first
+  (so the exit handler skips respawning), sends a clean IPC `quit`, and force-kills after a 2s
+  timeout if that doesn't land. `main()` wires `stopMpv()` into `process.on('SIGINT'/'SIGTERM'/
+  'SIGHUP', ...)` — `SIGHUP` specifically because that's what Node delivers on Windows when the
+  console window itself is closed (not just Ctrl+C), which is what "closing the window should
+  actually shut everything down" needs to mean.
+- **The idle screen stopped reloading after a respawn.** Root-caused to `PlaybackOrchestrator`
+  state (`#idleScreenShowing`, `#nowPlaying`, `#currentEntryId`, etc.) staying stale from the
+  dead mpv process across a respawn — nothing ever reset it. Fixed by resetting all of that
+  state on the `MpvClient`'s own `'disconnect'` event, not just on the happy-path `'connect'`.
+- Verifying `stopMpv()` actually worked hit a real tooling limitation, not a code bug: neither
+  Git Bash/MinTTY nor this session's own shell tool provide a real attached Win32 console, so
+  cross-process (and even self-directed) `process.kill(pid, 'SIGINT')` never reached Node's
+  `process.on('SIGINT', ...)` handler when tested that way. Verified by calling `stopMpv()`
+  directly in-process instead (bypassing OS signal delivery entirely), which did work —
+  confirmed the mpv PID vanished immediately and stayed gone, respawn correctly suppressed.
+- All 141 tests green after each fix; the full combination (env-override + auto-respawn +
+  disconnect-state-reset + shutdown handling) was confirmed working live twice by the user
+  directly, across two separate rounds of real-display testing.
+
+### Interim — YouTube download fallback for songs missing from the library (2026-09-06)
+
+Real gap found during the live testing above: searching for a song not in the local library
+left nothing to do about it in-app. Implemented per an explicitly-approved plan (two access
+control decisions made up front: downloads open-to-everyone by default but independently a
+full kill switch *and* admin-restrictable; a confirm/edit step for Artist/Songname before an
+automatic MusicBrainz lookup enriches embedded tags only, never overriding the confirmed
+values or the actual filename). Full technical detail — exact functions, route shapes, CSS
+gotchas — is in `CLAUDE.md`'s Architecture section (`src/youtube.js`, `src/musicbrainz.js`,
+the Settings entry, and the Frontend entry's "YouTube search/download UI" paragraph); this
+entry is the narrative/decisions record `CLAUDE.md` doesn't carry.
+
+**What shipped:** `src/youtube.js` (yt-dlp search/download/tagging shelling, all
+`execFile`-based and non-throwing per this repo's established convention),
+`src/musicbrainz.js` (metadata enrichment lookup), two new `src/settings.js` flags, two new
+`src/server.js` routes, and the full frontend flow (search button → results → confirm modal
+→ download → toast → auto-queue), plus new/updated tests across `musicbrainz.test.js` (new),
+`youtube.test.js` (new), `songIndex.test.js` (a `setSongs()` live-update test), `settings.test.js`,
+and `server.test.js`.
+
+**Real findings, not assumed from docs:**
+- The user supplied their own long-standing yt-dlp format-selector recipe
+  (`-ciw -f 137+bestaudio/248+bestaudio/247+bestaudio/136+bestaudio/best`) for this exact kind
+  of karaoke library, used as-is instead of a generic `bestvideo+bestaudio/best` selector —
+  deliberately trading "always literally the best" for "good enough, smaller files," matching
+  what the rest of their existing library already looks like (explicit instruction: "please
+  use the same flags if nothing speaks against this").
+- Verified end-to-end against the *real* installed yt-dlp (2026.08.19, not on PATH on the dev
+  machine — installed via `pip install -U yt-dlp` purely for this verification pass; needs to
+  be reachable as bare `yt-dlp` on PATH for real use, now documented in the README
+  prerequisites), the real MusicBrainz API (correct query/User-Agent, real response shape),
+  and real ffmpeg (the remux-to-temp-then-rename tagging approach). yt-dlp's flat-playlist
+  JSON search output was confirmed field-by-field empirically (`channel` vs `uploader`,
+  `thumbnails[]` array with no singular `thumbnail` field) rather than trusted from docs.
+- **A scary-looking `npm test` hang turned out to be a stale test assertion, not a deadlock.**
+  Adding the two new settings keys without updating three pre-existing
+  `assert.deepEqual(...)` calls against a full settings-state object in `test/server.test.js`
+  made those assertions throw mid-test; two of the three were inside WebSocket-based tests
+  whose own `ws.close()` cleanup sat *after* the now-throwing assertion, so it never ran. The
+  leaked client/server socket pairs kept `node --test`'s process alive well past the test
+  suite's actual completion (confirmed via `process._getActiveHandles()` — the suite itself
+  finished in under a second; only process exit was hanging), which read exactly like a real
+  deadlock or infinite loop until traced. Fixed by updating all three assertions; the "hang"
+  disappeared entirely, no other change needed. Worth remembering next time a `node --test`
+  run seems to hang right after adding a settings key: check for exactly this before assuming
+  a real concurrency bug.
+- Verified the whole frontend flow live with Playwright (driven ad hoc from its global npx
+  cache, same as Phase 3's frontend verification) against a real Express server (fake
+  yt-dlp/MusicBrainz/ffmpeg calls only, to keep the check fast and offline) — search → results
+  → confirm-modal prefill from a real `"Artist - Title"` split → download → toast →
+  auto-queued row visible in the Queue tab, plus both new settings actually gating the
+  Download button and the search entry point live over a WS broadcast, no page reload needed.
+
+### Interim — YouTube search UX fixes from real testing, plus two deferred asks (2026-09-08)
+
+Real feedback from the user actually trying the feature above:
+
+- **"The search youtube button is always shown"** and **"clicking on the current
+  implementation didn't do anything."** Root-caused the second one first, since it explained
+  why the first complaint mattered: `GET /api/youtube/search` returns `[]` both when yt-dlp
+  genuinely finds nothing *and* when `yt-dlp` isn't installed at all (confirmed by actually
+  hitting the real route with no `yt-dlp` on PATH in this dev shell — `{"results":[],
+  "ytDlpAvailable":false}` after the fix, bare `[]` with zero signal before it) — a real user
+  clicking the always-visible button with `yt-dlp` not yet installed (a brand-new prerequisite
+  this same feature round added to the README) saw literally nothing happen, no error, no
+  feedback. Fixed by changing the route's response to `{results, ytDlpAvailable}`
+  (`checkYtDlpAvailable()` now also runs per-search, injectable via `youtubeDeps` like every
+  other external call in this file) and having the frontend show a distinct "yt-dlp isn't
+  installed on the host" message instead of the generic "No results" one when that flag is
+  false — see `CLAUDE.md`'s YouTube-fallback entries for the exact shape.
+- Combined both complaints into one redesign rather than two patches: replaced the
+  permanently-visible "Search YouTube" button below the results list with a highlighted
+  `.youtube-search-prompt` button nested *inside* the existing "No songs found" empty state
+  (`#search-empty`) — it now only appears once local search has actually come up empty for a
+  real query (>= 2 non-space characters, an explicit request), reads as "here's what to do
+  next" instead of a permanent fixture, and solid-accent-filled ("highlighted... to emphasize
+  actionability," verbatim) instead of the previous dashed-outline style. Hit the
+  `[hidden]`-vs-own-`display` gotcha a second time in the same pass, giving `.empty-state`
+  (shared by both the local and YouTube empty states) its own `display: flex` to stack the
+  text above the new button — same fix pattern as every prior occurrence, `.empty-state[hidden]
+  { display: none }`.
+- Verified with Playwright against the real (not faked) `src/youtube.js`/`src/server.js`, with
+  `yt-dlp` genuinely absent from this dev shell: prompt hidden at 0 and 1 non-space characters
+  (including a spaces-only query), visible at 2+ with no local match, and clicking it shows the
+  new "yt-dlp isn't installed" message rather than a silent no-op — exactly reproducing and
+  then confirming the fix for the reported bug.
+
+Two more items came up in the same feedback round, **deliberately not implemented yet** —
+flagged here as explicit future work rather than acted on, per the user's own framing:
+
+- **"I still don't like that a shell for the server has to be running."** `launch.bat` starts
+  the server in a minimized (not hidden) console window by design (see the `launch.bat` entry
+  above) — the user finds even that minimized window undesirable and asked to revisit it
+  later, not now. Options to actually solve this properly (a real background/service process,
+  a tray icon, `node-windows`-style service registration, or bundling as a hidden-window
+  executable) haven't been evaluated yet.
+- **Manual `MEDIA_DIR` entry.** Currently a typed path, persisted via `setx` on first
+  `launch.bat` run (see above). The user wants a native folder-picker (Explorer dialog)
+  instead, ideally surfaced right at `launch.bat` time, and asked for options/tradeoffs rather
+  than a specific implementation — not done in this pass, pending that discussion.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

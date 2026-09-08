@@ -8,10 +8,12 @@ Phases 1 (shared backend core), 2 (song index + search), 3 (frontend webapp), an
 (admin/PIN flow + QR generation) are done, plus a round of post-Phase-4 feature requests
 (theme toggle, in-app QR modal, settings-gated queue controls, scan caching), and Phase 5
 is in progress — its first and most load-bearing piece, actual mpv playback orchestration
-(nothing played anything before this), is done — see `plan.md` → Build Phases for what's
-done and what's next. `plan.md` is the authoritative design doc — read it in full before
-starting any implementation work; the summary below exists so you don't have to re-read it
-on every task, but defer to `plan.md` itself if anything here goes stale.
+(nothing played anything before this), is done, plus a YouTube-download fallback for songs
+missing from the local library (`src/youtube.js`, `src/musicbrainz.js` — see the Architecture
+section below) — see `plan.md` → Build Phases for what's done and what's next. `plan.md` is
+the authoritative design doc — read it in full before starting any implementation work; the
+summary below exists so you don't have to re-read it on every task, but defer to `plan.md`
+itself if anything here goes stale.
 
 ## Commands
 
@@ -229,6 +231,21 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   by `request_id`. This is IPC only, never spawns anything (see `src/mpvProcess.js` below
   for that) — deliberately kept a thin, dumb client so it's easy to point at a fake IPC
   server in tests (see `test/mpv.test.js`).
+
+  **Live-verification gotcha, found booting the real production server, not in any
+  automated test:** opening a *second*, separate `MpvClient`/raw IPC connection to the same
+  named pipe while the real production client is already connected on it knocked that first
+  connection off (`mpv IPC disconnected, retrying...`) and brought the whole mpv process down
+  with it (`connect ENOENT` on every retry afterward — the pipe itself was gone, not just
+  rejecting connections). A clean single-client run loading the exact same file played it
+  perfectly (real video/audio, correct sync, clean exit on `quit`), so this isn't a bug in
+  the shipped code — it's this mpv build's named-pipe IPC server apparently not tolerating a
+  second concurrent client the way a Unix socket server typically would. **Never open a
+  second IPC connection to a pipe a real, already-running production `MpvClient` is using**
+  — for any live/manual verification of a *running* server, check state via its HTTP API
+  only; if mpv-internal state genuinely needs inspecting, do it against a wholly separate,
+  disposable mpv instance (its own `--input-ipc-server` pipe name), the same way the
+  headless orchestrator verification in Phase 5/this session's Interim section already does.
 - **mpv process** (`src/mpvProcess.js`, implemented, Phase 5): actually launches mpv now
   — before this, only the IPC *client* above existed, connecting to a pipe nothing ever
   created; there was no way for a real TV to show anything. `startMpv()` in `server.js`
@@ -421,7 +438,7 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   gate for a private LAN/hotspot with people already in the room, not a defense against a
   real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
-  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Five flags,
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Seven flags,
   all **default to the permissive/automatic option**: `restrictQueueControlsToAdmin`
   (`false` — open to everyone; added by explicit request after Phase 4 shipped
   reorder/remove as unconditionally admin-only, the ask was "open by default, admin
@@ -429,25 +446,118 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   orchestrator entry above), `restrictPlaybackControlsToAdmin` (`false` — same
   open-by-default shape as the queue one, but for play/pause/next; a separate flag since
   it wasn't part of the original queue-controls request), `showNowPlayingBar` (`true` —
-  admin can hide the whole bottom now-playing bar), and `showThumbnailInNowPlayingBar`
-  (`true` — admin can hide just the thumbnail within it, independent of the bar itself). A
-  single `update(partial)` method (PATCH semantics — merges only the given keys, validates
-  all of them before applying any, rejects unknown keys) replaced the original
-  one-setter-per-field design once a second field showed up; add any future setting to
-  `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more dedicated setter
-  methods. `GET /api/settings` is public (every client needs the current values to decide
-  what UI to show); `POST /api/settings` is admin-gated and passes `req.body` straight to
-  `update()`. `conditionalAdmin(adminAuth, settings, settingKey)` in `server.js` (a small
-  generic factory, not one bespoke middleware per setting) wraps `DELETE /api/queue/:id` +
-  `POST /api/queue/reorder` with `restrictQueueControlsToAdmin`, and
+  admin can hide the whole bottom now-playing bar), `showThumbnailInNowPlayingBar`
+  (`true` — admin can hide just the thumbnail within it, independent of the bar itself),
+  `youtubeDownloadsEnabled` (`true` — a full kill switch for the YouTube-download fallback
+  below, off means off for everyone including admins, not just "restricted"), and
+  `restrictDownloadsToAdmin` (`false` — same open-by-default/admin-can-restrict shape as the
+  other `restrict*` flags, but only gates the *download* action; search/preview is gated only
+  by `youtubeDownloadsEnabled`). A single `update(partial)` method (PATCH semantics — merges
+  only the given keys, validates all of them before applying any, rejects unknown keys)
+  replaced the original one-setter-per-field design once a second field showed up; add any
+  future setting to `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more
+  dedicated setter methods. `GET /api/settings` is public (every client needs the current
+  values to decide what UI to show); `POST /api/settings` is admin-gated and passes
+  `req.body` straight to `update()`. `conditionalAdmin(adminAuth, settings, settingKey)` in
+  `server.js` (a small generic factory, not one bespoke middleware per setting) wraps
+  `DELETE /api/queue/:id` + `POST /api/queue/reorder` with `restrictQueueControlsToAdmin`,
   `POST /api/playback/next` + `POST /api/playback/pause` with
-  `restrictPlaybackControlsToAdmin` — checking the relevant flag per request rather than
-  gating unconditionally; `autoAdvance`/`showNowPlayingBar`/`showThumbnailInNowPlayingBar`
-  have no route gating at all — the orchestrator and frontend just read them directly.
-  Changes broadcast over WebSocket as `{type:'settings', restrictQueueControlsToAdmin,
-  autoAdvance, restrictPlaybackControlsToAdmin, showNowPlayingBar,
-  showThumbnailInNowPlayingBar}`, sent as part of the initial four-message burst (`queue`,
-  `playback`, `settings`, `nowPlaying`, in that order) on a new WS connection.
+  `restrictPlaybackControlsToAdmin`, and `POST /api/youtube/download` with
+  `restrictDownloadsToAdmin` — checking the relevant flag per request rather than gating
+  unconditionally; `autoAdvance`/`showNowPlayingBar`/`showThumbnailInNowPlayingBar` have no
+  route gating at all — the orchestrator and frontend just read them directly. Changes
+  broadcast over WebSocket as `{type:'settings', restrictQueueControlsToAdmin, autoAdvance,
+  restrictPlaybackControlsToAdmin, showNowPlayingBar, showThumbnailInNowPlayingBar,
+  youtubeDownloadsEnabled, restrictDownloadsToAdmin}`, sent as part of the initial
+  four-message burst (`queue`, `playback`, `settings`, `nowPlaying`, in that order) on a new
+  WS connection.
+- **YouTube download fallback** (`src/youtube.js`, `src/musicbrainz.js`, implemented): if a
+  search turns up nothing locally, a "Search YouTube" button lets anyone (unless restricted,
+  see Settings above) find and download a video into the library — confirming/editing
+  Artist/Songname first, then auto-queuing the result. Two access-control settings, not one
+  (`youtubeDownloadsEnabled`/`restrictDownloadsToAdmin` above) — a full kill switch plus an
+  independent admin-only-download restriction, since search/preview and the actual download
+  are different levels of exposure.
+  - **`src/youtube.js`**: `checkYtDlpAvailable()` (boot-time-only, same warn-don't-fail shape
+    as `platform.checkRubberbandSupport()` — a missing `yt-dlp` just means search resolves
+    `[]` and download resolves `false`, not a crash). `searchYoutube(query)` shells
+    `yt-dlp "ytsearchN:<query>" --dump-json --flat-playlist --no-warnings --skip-download`
+    (one JSON object per line); confirmed empirically against a real installed yt-dlp
+    (2026.08.19) which fields are actually present in flat-playlist mode: `id`, `title`,
+    `channel` (fallback `uploader`), `duration`, and a `thumbnails[]` array with no singular
+    `thumbnail` field — always take the array's *last* (largest) entry.
+    `downloadYoutubeVideo(videoId, outPath)` shells yt-dlp with the project's own
+    known-working format-selector recipe for this kind of karaoke library —
+    `-ciw -f 137+bestaudio/248+bestaudio/247+bestaudio/136+bestaudio/best --merge-output-format mp4`
+    (specific itags for progressively-lower-than-1080p video-only streams, each paired with
+    `bestaudio`, rather than a generic `bestvideo`/`best` selector — deliberately trades
+    "always the literal highest quality" for "good enough, smaller files," `-c`/continue lets
+    an interrupted download resume). `applyMetadataTags(filePath, tags)` is a best-effort
+    ffmpeg remux (`-c copy -metadata k=v`, stream-copy only — can't edit container tags
+    in-place, so this writes to a temp file then renames over the original); a failure here
+    must never undo an otherwise-successful download, same "belt-and-suspenders, don't undo
+    the main success" philosophy as the `pause`/`loop-file` resets in
+    `playbackOrchestrator.js`. `sanitizeFilenameComponent()` strips filesystem-hostile
+    characters from the admin-confirmed Artist/Songname before they become the actual saved
+    filename (free text, so this has to be defensive). Downloads land in
+    `MEDIA_DIR/karaoke_app-downloads/` (`getDownloadsDir()`/`DOWNLOADS_DIRNAME`), created on
+    first use — a fixed, predictable subfolder rather than dumping into the library root.
+  - **`src/musicbrainz.js`**: `lookupRecording(artist, title)` enriches the downloaded file's
+    *embedded tags only* — it never overrides the confirmed Artist/Songname or the actual
+    filename, since this app's own song index already treats the filename as authoritative
+    over embedded tags for real, tested reasons (see the Song index entry above), and that
+    convention doesn't change just because this file came from a download instead of a scan.
+    Requires a real, identifying `User-Agent` (MusicBrainz API policy rejects generic/missing
+    ones; confirmed against the real API) and Lucene-escapes the artist/title query values
+    (`escapeLucene()`) since either can contain Lucene special characters. Never throws —
+    resolves `null` on any network error, non-200, empty result, or parse failure, letting
+    the download still succeed with no MusicBrainz enrichment.
+  - **`src/server.js` routes**: `GET /api/youtube/search?q=` is public as long as
+    `youtubeDownloadsEnabled` (404s otherwise, the full kill switch — checked via a small
+    `requireYoutubeEnabled` middleware shared by both routes). Its response is
+    `{results, ytDlpAvailable}`, not a bare array — **found via real user testing**: a
+    missing `yt-dlp` binary and a genuine "found nothing" both make `searchYoutube()`
+    resolve `[]` (see below), and shipping just the array gave the frontend no way to tell
+    them apart, so a user with `yt-dlp` not yet installed saw the Search YouTube button
+    apparently "do nothing" — no error, no feedback, just a silent empty state. `ytDlpAvailable`
+    comes from `checkYtDlpAvailableImpl()` (now also injectable via `youtubeDeps`, called
+    once per search request — cheap, a user-triggered one-off action, same "no rate-limiting
+    needed" reasoning as the MusicBrainz lookup below) and lets the frontend show a distinct
+    "yt-dlp isn't installed on the host" message (`youtube.notAvailable` in `public/i18n.js`)
+    instead of the generic "No YouTube results." one. `POST /api/youtube/download`
+    `{videoId, artist, title}` is gated by `requireYoutubeEnabled` then
+    `requireAdminForDownloads` (`conditionalAdmin(..., 'restrictDownloadsToAdmin')`, the same
+    factory the queue/playback-controls gates use) — 400 if any field is missing, 503 if no
+    `mediaDir` is configured, 502 if the download itself fails (nothing added anywhere in
+    that case). On success: MusicBrainz lookup + tagging (both best-effort, swallowed on
+    failure), then `buildSongRecord(mediaDir, outPath, probe)` (the exact same function a
+    normal scan uses, so a downloaded song is indistinguishable from a scanned one) fed into
+    `songIndex.setSongs([...songIndex.getAll(), record])` — immediately searchable everywhere
+    with zero new plumbing, since `songIndex` is the same object reference threaded through
+    `createApp`/`attachWebSocketServer`/`PlaybackOrchestrator` — followed by `queue.add(record.id)`
+    to auto-queue it (closes the loop: the point was wanting to sing it, so it doesn't leave
+    the user to re-search and re-add manually). `createApp(...)`'s trailing `youtubeDeps = {}`
+    param (same injectable-trailing-param convention as `ensureThumbnail`) makes every
+    external call — `searchYoutube`/`downloadYoutubeVideo`/`applyMetadataTags`/
+    `lookupRecording`/`probe`, plus `mediaDir` itself (defaults to `process.env.MEDIA_DIR`,
+    same env var `buildSongIndex()` already reads, so no change was needed at the
+    `createApp(...)` call site in `main()`) — overridable for tests without touching a real
+    yt-dlp/ffmpeg/network. `checkYtDlpAvailable()` runs once at boot in `main()`, same
+    non-fatal warn-don't-fail shape as the rubberband check.
+  - **Deliberately simple progress UX**: the download `POST` just runs the whole flow and
+    resolves when done (frontend shows a disabled/"downloading" button state, then a toast) —
+    no live WS download-progress messages. A real design choice, not an oversight: live
+    progress would need a new WS message type and yt-dlp stdout-progress parsing, and wasn't
+    judged worth it for a first version.
+  - **Test-suite gotcha found shipping this feature, not specific to YouTube**: three
+    `test/server.test.js` tests assert a full settings-state object with `assert.deepEqual`;
+    adding the two new settings keys without updating those exact-match assertions made them
+    throw *mid-test*, which skipped those tests' own `ws.close()`/cleanup in two WS-based
+    cases — the leaked sockets kept `node --test`'s process alive indefinitely (confirmed via
+    `process._getActiveHandles()`), which read exactly like a hang/deadlock but was actually
+    just an un-updated assertion. Lesson: an exact `assert.deepEqual(...)` against a whole
+    settings-state object anywhere in the suite must be updated in the same change that adds
+    a new setting key, or a failure there can masquerade as something far scarier than it is.
 - **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
   `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
   skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →
@@ -639,6 +749,51 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   is deliberate (the explicit block must win over the media query once the user has
   toggled). Any new themed color needs both blocks kept in sync, not just one.
 
+  **YouTube search/download UI** (see the YouTube download fallback entry above for the
+  backend side): originally a permanently-visible "Search YouTube" button under the local
+  results list — **replaced after real user testing** (a standalone button that's always
+  there, regardless of whether local search even ran, read as pointless clutter; and
+  clicking it with `yt-dlp` not yet installed silently did nothing, no error, no feedback —
+  see the `ytDlpAvailable` entry in the backend section above for the root cause) with a
+  highlighted `<button id="youtube-search-prompt">` nested *inside* `#search-empty`
+  (`.youtube-search-prompt`, solid accent fill unlike the outline style used elsewhere, "to
+  emphasize actionability" per explicit request) — it only appears once local search has
+  actually come up empty for a real query, computed fresh in `renderSearchResults()`
+  alongside the existing empty-state text: `songs.length === 0 && nonSpaceLength(query) >= 2
+  && state.settings.youtubeDownloadsEnabled` (the 2-non-space-character minimum is also an
+  explicit request — a 1-character query is too noisy to bother `yt-dlp` with).
+  `updateYoutubeVisibility()` (the kill switch's live-WS-broadcast handler) is now just a
+  thin wrapper that re-runs `renderSearchResults(state.lastSongs)`, since the prompt's
+  visibility already depends on that setting as one of its three conditions — no separate
+  toggle-and-clear logic needed. Clicking the prompt calls `GET /api/youtube/search?q=` with
+  the current search box's query and renders results into `#youtube-results` (an explicit
+  action, not fired on every keystroke like local search — yt-dlp search is much slower),
+  reusing the existing `.song-list`/`.song-item` markup; the response's `ytDlpAvailable` flag
+  (see backend section) drives which message `#youtube-empty` shows on a zero-result response
+  — `youtube.resultsEmpty` ("No YouTube results.") when `yt-dlp` genuinely found nothing,
+  `youtube.notAvailable` ("yt-dlp isn't installed on the host") when it isn't — previously
+  this distinction didn't exist and both cases looked identical (silently nothing). Tapping a
+  result opens `#youtube-confirm-modal` (same `.modal-overlay`/`.modal`/`.modal-actions`
+  structure as `#admin-modal`/`#qr-modal`), prefilled via `splitYoutubeTitle()` (a simple
+  client-side `" - "` split of the video title, good enough for an editable starting point —
+  same convention this library's own filenames already use). The modal's actual Download
+  button carries a `downloads-only` CSS class (mirroring
+  `.queue-controls-only`/`.playback-controls-only` exactly — a `display: none` default,
+  `display: revert` under a `body.downloads-visible` class driven by a new
+  `downloadsVisible()` helper); everyone can search/preview regardless. On confirm, the
+  button shows a disabled "downloading" text state (no live progress, see the backend entry
+  above) then closes + toasts on success or shows the error inline on failure. Two new
+  checkboxes (`youtube-downloads-enabled-checkbox`/`restrict-downloads-checkbox`) slot into
+  the existing `SETTINGS_CHECKBOXES` map exactly like the five that already existed.
+  `#youtube-results` reuses `.song-list`, which sets its own `display: flex` — toggling it
+  via `hidden` hit the same `[hidden]`-vs-own-`display` gotcha documented elsewhere in this
+  file (`.song-list[hidden] { display: none }` was added to `styles.css` to fix it); giving
+  `.empty-state` (shared by `#search-empty` and `#youtube-empty`) its own `display: flex` —
+  needed to stack the empty-state text above the new prompt button — hit the exact same
+  gotcha a second time in the same pass (`.empty-state[hidden] { display: none }` fixes it).
+  `#youtube-confirm-thumb`/labels deliberately avoid setting their own `display` where
+  they're toggled via `hidden`, sidestepping the gotcha instead of needing another override.
+
   `public/app.js` structures its pure helpers (`escapeHtml`, `formatSpeed`, `formatKey`,
   `songLabel`) to also load under `node:test` (checks `typeof document === 'undefined'`
   and exports via `module.exports` in that branch) — see `test/app.test.js`; that's the
@@ -647,7 +802,11 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   from its global npx cache — see Commands above) at both desktop and iPhone-13 viewport
   sizes, in both themes, and across two isolated browser contexts to confirm a
   guest-session's WS-driven UI actually reacts to another (admin) session's settings
-  change; screenshots aren't kept in the repo.
+  change; screenshots aren't kept in the repo. The YouTube search/download flow above was
+  verified the same way, end to end against a real browser (not just the route-level tests):
+  search → results → confirm-modal prefill → download → toast → auto-queued-in-Queue-tab,
+  plus both new settings actually gating the Download button/search entry point live via a
+  WS broadcast with no page reload required.
 - **i18n** (`public/i18n.js`, implemented): English/German/Russian, added mid-Phase-3 by
   request. Same load-both-in-browser-and-node:test pattern as `app.js`; see
   `test/i18n.test.js`, which asserts all three locales carry the exact same key set — the

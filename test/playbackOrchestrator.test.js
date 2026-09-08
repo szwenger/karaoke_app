@@ -345,6 +345,39 @@ test('the idle screen is not redundantly reloaded while already showing', async 
   assert.deepEqual(mpv.calls, [], 'no second loadfile for the idle screen while it is already showing');
 });
 
+// Regression coverage for a real bug found live: mpv auto-respawning after a
+// crash (see server.js's launchMpvProcess) resulted in a brand-new process
+// with nothing loaded, but the orchestrator still thought the idle screen
+// was showing (stale from the dead process) and silently skipped reloading
+// it — the TV just stayed blank after every respawn.
+test('a disconnect resets playback state so a respawned mpv gets a fresh initialize()', async () => {
+  const { mpv, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize();
+  assert.equal(orchestrator.getState().nowPlaying, null);
+
+  mpv.emit('disconnect');
+  mpv.calls = [];
+
+  // Simulates server.js calling initialize() again from mpv's 'connect'
+  // handler once the respawned process reconnects.
+  await orchestrator.initialize();
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+  ]);
+});
+
+test('a disconnect while a song is playing clears nowPlaying instead of leaving stale state', async () => {
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+
+  mpv.emit('disconnect');
+
+  assert.equal(orchestrator.getState().nowPlaying, null);
+});
+
 test('with no idleScreenPath configured, an empty queue is a no-op (today\'s status quo)', async () => {
   const { mpv, orchestrator } = setup();
   await orchestrator.initialize();

@@ -24,9 +24,18 @@ function buildMpvArgs(ipcPath, extraArgs = []) {
 // found/executed at all) — does not wait for the IPC pipe to become
 // connectable, since MpvClient already retries that independently with
 // backoff (see src/mpv.js).
-function spawnMpv(mpvBinaryPath, ipcPath, { extraArgs = [] } = {}) {
+//
+// `envOverrides` (from platform.getMpvEnvOverrides(), e.g. Windows'
+// __COMPAT_LAYER=DISABLEDXMAXIMIZEDWINDOWEDMODE to disable "Fullscreen
+// Optimizations" — see platform/windows.js for why) is merged on top of
+// this process' own environment rather than replacing it, so mpv still
+// inherits normal things like PATH.
+function spawnMpv(mpvBinaryPath, ipcPath, { extraArgs = [], envOverrides = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(mpvBinaryPath, buildMpvArgs(ipcPath, extraArgs), { stdio: 'ignore' });
+    const child = spawn(mpvBinaryPath, buildMpvArgs(ipcPath, extraArgs), {
+      stdio: 'ignore',
+      env: { ...process.env, ...envOverrides },
+    });
     child.once('error', reject); // e.g. ENOENT — binary not found/executable
     child.once('spawn', () => resolve(child));
   });

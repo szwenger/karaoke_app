@@ -22,6 +22,15 @@ const DEFAULTS = {
   // the TV-adjacent control laptop) without losing the bar itself.
   showNowPlayingBar: true,
   showThumbnailInNowPlayingBar: true,
+  // Two independent flags, not one, for the YouTube-download fallback (see
+  // src/youtube.js) — explicit user request: a full kill switch (off means
+  // off for everyone, including admins, not just "restricted") plus a
+  // separate open-by-default/admin-can-restrict flag for the download
+  // action specifically, same shape as the other restrict* flags above.
+  // Search/preview is only gated by the enabled flag; only the actual
+  // download is gated by the restrict flag.
+  youtubeDownloadsEnabled: true,
+  restrictDownloadsToAdmin: false,
 };
 
 const VALIDATORS = {
@@ -30,6 +39,8 @@ const VALIDATORS = {
   restrictPlaybackControlsToAdmin: (v) => typeof v === 'boolean',
   showNowPlayingBar: (v) => typeof v === 'boolean',
   showThumbnailInNowPlayingBar: (v) => typeof v === 'boolean',
+  youtubeDownloadsEnabled: (v) => typeof v === 'boolean',
+  restrictDownloadsToAdmin: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

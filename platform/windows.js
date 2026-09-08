@@ -50,6 +50,25 @@ function getMpvIpcPath() {
   return '\\\\.\\pipe\\karaoke-mpv';
 }
 
+// Real-usage finding, not a hypothetical: on a single-display setup, once the
+// mpv window loses OS focus (e.g. clicking another window/the taskbar) it
+// gets minimized and the whole process exits a few seconds later — confirmed
+// by watching it happen live, repeatedly, to a real spawned instance.
+// Windows' "Fullscreen Optimizations" subsystem (introduced for game
+// compatibility) auto-minimizes any window it detects as fullscreen-sized on
+// focus loss and is a known trigger for exactly this kind of crash in
+// GPU-accelerated apps — it only reacts to genuine user-driven focus changes
+// (confirmed the hard way: simulating focus loss via raw Win32 calls from an
+// unrelated background script never reproduced it, only the user's own real
+// click-away did). The normal fix is the "Disable fullscreen optimizations"
+// checkbox on an .exe's Properties > Compatibility tab; its scriptable
+// equivalent is the __COMPAT_LAYER environment variable set on the child
+// process itself, so this can be applied automatically at spawn time instead
+// of requiring a manual one-time GUI step per machine (see src/mpvProcess.js).
+function getMpvEnvOverrides() {
+  return { __COMPAT_LAYER: 'DISABLEDXMAXIMIZEDWINDOWEDMODE' };
+}
+
 function checkRubberbandSupport() {
   return new Promise((resolve) => {
     let mpvPath;
@@ -103,5 +122,6 @@ module.exports = {
   getMpvIpcPath,
   checkRubberbandSupport,
   getSystemFontPath,
+  getMpvEnvOverrides,
   SYSTEM_FONT_CANDIDATES,
 };

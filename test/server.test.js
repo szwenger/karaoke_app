@@ -14,7 +14,7 @@ const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -27,13 +27,13 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedPlayback = playback ?? new PlaybackController(null);
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail);
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps);
   const server = http.createServer(app);
   attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator);
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
-  return { queue, server, baseUrl: `http://localhost:${port}`, wsUrl: `ws://localhost:${port}` };
+  return { queue, songIndex: sharedSongIndex, server, baseUrl: `http://localhost:${port}`, wsUrl: `ws://localhost:${port}` };
 }
 
 function closeServer(server) {
@@ -193,6 +193,8 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       restrictPlaybackControlsToAdmin: false,
       showNowPlayingBar: true,
       showThumbnailInNowPlayingBar: true,
+      youtubeDownloadsEnabled: true,
+      restrictDownloadsToAdmin: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -229,6 +231,8 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       restrictPlaybackControlsToAdmin: false,
       showNowPlayingBar: true,
       showThumbnailInNowPlayingBar: true,
+      youtubeDownloadsEnabled: true,
+      restrictDownloadsToAdmin: false,
     });
 
     ws.close();
@@ -478,6 +482,8 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       restrictPlaybackControlsToAdmin: false,
       showNowPlayingBar: true,
       showThumbnailInNowPlayingBar: true,
+      youtubeDownloadsEnabled: true,
+      restrictDownloadsToAdmin: false,
     };
 
     // GET /api/settings is public.
@@ -588,5 +594,212 @@ test('GET /api/admin/display-info is public and returns the PIN', async () => {
     assert.deepEqual(res.json(), hostInfo);
   } finally {
     closeServer(server);
+  }
+});
+
+test('GET /api/youtube/search is open by default and calls the injected search implementation', async () => {
+  let capturedQuery;
+  const youtubeDeps = {
+    searchYoutube: async (q) => {
+      capturedQuery = q;
+      return [{ videoId: 'abc', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: 'x.jpg' }];
+    },
+    checkYtDlpAvailable: async () => true,
+  };
+  const { server, baseUrl } = await startServer({ youtubeDeps });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/search?q=take+on+me');
+    assert.equal(res.status, 200);
+    assert.equal(capturedQuery, 'take on me');
+    assert.deepEqual(res.json(), {
+      results: [{ videoId: 'abc', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: 'x.jpg' }],
+      ytDlpAvailable: true,
+    });
+  } finally {
+    closeServer(server);
+  }
+});
+
+// The frontend needs this to tell "yt-dlp genuinely found nothing" apart
+// from "yt-dlp isn't installed" — both look like an empty results array
+// otherwise (see the comment on this route in src/server.js).
+test('GET /api/youtube/search reports ytDlpAvailable: false when yt-dlp is missing, distinct from a genuine empty result', async () => {
+  const youtubeDeps = { searchYoutube: async () => [], checkYtDlpAvailable: async () => false };
+  const { server, baseUrl } = await startServer({ youtubeDeps });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/search?q=x');
+    assert.deepEqual(res.json(), { results: [], ytDlpAvailable: false });
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/youtube/search 404s when youtubeDownloadsEnabled is false, the full kill switch', async () => {
+  const settings = new Settings();
+  settings.update({ youtubeDownloadsEnabled: false });
+  const { server, baseUrl } = await startServer({ settings, youtubeDeps: { searchYoutube: async () => [] } });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/search?q=x');
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download requires videoId, artist, and title', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc' });
+    assert.equal(res.status, 400);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download 404s when youtubeDownloadsEnabled is false', async () => {
+  const settings = new Settings();
+  settings.update({ youtubeDownloadsEnabled: false });
+  const { server, baseUrl } = await startServer({ settings });
+  try {
+    const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a', title: 't' });
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download is admin-gated only when restrictDownloadsToAdmin is true', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const settings = new Settings();
+  settings.update({ restrictDownloadsToAdmin: true });
+  const { server, baseUrl } = await startServer({
+    adminAuth,
+    settings,
+    youtubeDeps: {
+      downloadYoutubeVideo: async () => false, // fail fast, this test only cares about the auth gate
+    },
+  });
+  try {
+    const noToken = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a', title: 't' });
+    assert.equal(noToken.status, 401);
+    const withToken = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a', title: 't' }, { token });
+    assert.equal(withToken.status, 502); // past the auth gate, fails at the (faked) download step instead
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download responds 503 when mediaDir is not configured', async () => {
+  // Explicitly null, not undefined — a destructuring default only kicks in
+  // for undefined, so an unset mediaDir here would otherwise silently fall
+  // through to this dev machine's own process.env.MEDIA_DIR.
+  const { server, baseUrl } = await startServer({ youtubeDeps: { mediaDir: null } });
+  try {
+    const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a', title: 't' });
+    assert.equal(res.status, 503);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download responds 502 and adds nothing when the download itself fails', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const queue = new Queue();
+    const songIndex = new SongIndex();
+    const { server, baseUrl } = await startServer({
+      queue,
+      songIndex,
+      youtubeDeps: { mediaDir: dir, downloadYoutubeVideo: async () => false },
+    });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 502);
+      assert.equal(songIndex.getAll().length, 0);
+      assert.equal(queue.snapshot().length, 0);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: on success, indexes the song immediately and auto-queues it', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const queue = new Queue();
+    const songIndex = new SongIndex();
+    let taggedPath;
+    let taggedWith;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async (artist, title) => ({ artist, title, album: 'Hunting High and Low', date: '1985' }),
+      applyMetadataTags: async (filePath, tags) => {
+        taggedPath = filePath;
+        taggedWith = tags;
+        return true;
+      },
+      probe: async () => ({ title: null, artist: null, duration: 225, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ queue, songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      const body = res.json();
+      assert.equal(body.song.artist, 'a-ha');
+      assert.equal(body.song.title, 'Take on Me');
+      assert.ok(body.queueItem.id);
+
+      // Immediately searchable, no restart, no re-scan.
+      assert.equal(songIndex.getAll().length, 1);
+      assert.ok(songIndex.search('take on me').some((s) => s.id === body.song.id));
+
+      // Auto-queued, not left for the user to re-search and re-add.
+      assert.equal(queue.snapshot().length, 1);
+      assert.equal(queue.snapshot()[0].songId, body.song.id);
+
+      // MusicBrainz enrichment ran against the confirmed artist/title, tagging the downloaded file.
+      assert.equal(taggedPath, body.song.filePath);
+      assert.deepEqual(taggedWith, { artist: 'a-ha', title: 'Take on Me', album: 'Hunting High and Low', date: '1985' });
+
+      // Filename comes from the sanitized confirmed artist/title, inside karaoke_app-downloads.
+      assert.ok(body.song.filePath.includes('karaoke_app-downloads'));
+      assert.ok(body.song.filePath.includes('a-ha - Take on Me'));
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, the request still succeeds', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async () => {
+        throw new Error('musicbrainz down');
+      },
+      applyMetadataTags: async () => {
+        throw new Error('ffmpeg failed');
+      },
+      probe: async () => null,
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.equal(songIndex.getAll().length, 1);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
