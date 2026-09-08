@@ -31,8 +31,21 @@ itself if anything here goes stale.
   folder means the app is unreachable until the boot-time scan finishes (minutes, not
   seconds, for a few thousand files) — watch the console for `Song index: scanning...`
   progress lines rather than assuming it's hung.
-- `launch.bat` (repo root, Windows) — double-click launcher for non-CLI use: prompts for
-  and persists `MEDIA_DIR` via `setx` on first run, starts the server in its own console
+- `launch.bat` (repo root, Windows) — double-click launcher for non-CLI use: on first run,
+  opens a native Explorer-style folder dialog (WinForms `FolderBrowserDialog`, run via the
+  Windows-builtin `powershell.exe -STA`, no new dependency) to pick `MEDIA_DIR`, persisted
+  via `setx`; falls back to the old typed `set /p` prompt if the dialog is cancelled or
+  PowerShell isn't reachable, so a cancel can't leave `MEDIA_DIR` stuck unset. Replaced a
+  plain typed-path prompt by explicit request ("selectable via the usual explorer"). **Not
+  verified end-to-end in the session that added it** — the sandboxed tool environment used
+  to build it has no interactive window station for a modal WinForms dialog to render
+  into/receive input from (`ShowDialog()` just blocks forever there, confirmed by
+  deliberately testing it and having to force-kill the hung process); the batch-side
+  capture/normalization logic around it *was* verified directly (stand-in output piped
+  through the same `for /f` + trailing-backslash/bare-drive-letter normalization as
+  before). If you touch this block again, get the user to confirm the dialog itself still
+  opens/behaves on a real double-click — this class of GUI code can't be verified from
+  here. Then starts the server in its own console
   window (minimized, not a visible window — see below), polls until it's reachable, then
   opens just the main app (the "control center", for the host's own laptop) in the default
   browser. Exactly **two** real windows by design: the control-center browser tab above,
@@ -260,6 +273,53 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   but never actually called anywhere) and warns if it's missing, since key/pitch changes
   depend on it and now that real files actually play, that gap would otherwise go
   unnoticed until someone tried it live.
+
+  **Three real bugs found only by real production testing with a display actually
+  attached** (not the headless test setup used earlier in Phase 5), fixed together since
+  each fix's absence made the next one worse:
+  1. **mpv's fullscreen window loses focus (e.g. clicking to another window) and the
+     process itself exits a few seconds later**, on a single-display setup — root-caused
+     to Windows' "Fullscreen Optimizations" subsystem (a known trigger for GPU-accelerated
+     app crashes on focus loss), not this app's IPC code; `MpvClient`'s reconnect loop only
+     retries the *socket*, so once the process itself is gone the pipe never comes back on
+     its own. Fixed two ways together: `platform.getMpvEnvOverrides()` (a new adapter
+     method — Windows-real via `__COMPAT_LAYER=DISABLEDXMAXIMIZEDWINDOWEDMODE`, the
+     scriptable equivalent of the "Disable fullscreen optimizations" compatibility
+     checkbox; Linux/mac genuine no-ops, per this repo's hard rule that
+     `process.platform`-adjacent knowledge only lives in `platform/*.js`) merged into
+     `spawnMpv()`'s child environment, *and* `startMpv()`'s `launchMpvProcess()`
+     auto-respawning the child on its own unexpected `'exit'` (a `RESPAWN_COOLDOWN_MS`/
+     `MAX_CONSECUTIVE_RESPAWNS`-capped retry, so a persistently broken environment gives up
+     with a clear log line instead of spinning forever) — belt-and-suspenders, since the
+     env override alone wasn't trusted to eliminate every possible cause.
+  2. **Auto-respawn on its own then made mpv impossible to actually close** — closing every
+     browser/console window still left it coming back, since nothing distinguished "died
+     unexpectedly, respawn it" from "shutting down on purpose, don't." Fixed by having
+     `startMpv()` return `{ mpv, stopMpv }` instead of a bare client: `stopMpv()` sets an
+     internal `shuttingDown` flag *first* (so the `'exit'` handler sees it and skips
+     respawning), sends a clean IPC `quit`, and force-`SIGKILL`s the tracked child after a
+     2s timeout if that round-trip never resolves. `main()` wires this into
+     `process.on('SIGINT'/'SIGTERM'/'SIGHUP', ...)` — `SIGHUP` specifically because that's
+     what Node delivers on Windows when the console window itself is closed (not just
+     Ctrl+C), which is what "closing the window shuts everything down" actually needs.
+     Verifying this hit a real tooling limitation, not a code bug: neither Git Bash/MinTTY
+     nor this session's own shell tool provide a real attached Win32 console, so
+     `process.kill(pid, 'SIGINT')` never reached the handler when tested that way —
+     confirmed instead by calling `stopMpv()` directly in-process (bypassing OS signal
+     delivery), which did correctly kill the mpv PID and keep it gone.
+  3. **The idle screen stopped reloading after a respawn.** `PlaybackOrchestrator`'s
+     internal state (`#idleScreenShowing`, `#nowPlaying`, `#currentEntryId`, etc.) stayed
+     stale from the dead process across a respawn, so `#refreshIdleScreen()` silently
+     no-op'd forever, believing the idle screen was "already showing" in a process that no
+     longer existed — see the Playback orchestrator entry below for the fix
+     (`MpvClient`'s `'disconnect'` event resets all of it).
+  Also found the same session: `orchestrator.initialize()` was wired only via
+  `mpv.on('connect', ...)`, registered *after* `buildHostInfo()`/`buildIdleScreen()`'s own
+  async work in `main()` — slow enough that mpv's real IPC `'connect'` had already fired
+  and passed before the listener existed (`EventEmitter` never replays a past event to a
+  late listener), so nothing ever played on a real first boot. Fixed by also calling
+  `orchestrator.initialize()` unconditionally right after registering the listener — a
+  safe no-op if mpv isn't connected yet, the listener still covers every later reconnect.
 - **Playback orchestrator** (`src/playbackOrchestrator.js`, implemented, Phase 5): the
   piece that actually decides what plays. Pulls the first `Queue` item, resolves it via
   `SongIndex`, dequeues it (a playing song is *removed* from the queue, not marked — the
@@ -306,6 +366,15 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     notice mpv is idle again. Showing the idle screen is treated as a separate concern from
     auto-advancing to a queued song — it needs to happen either way, whenever nothing's
     currently playing, regardless of that setting.
+  - **State reset on mpv disconnect**: a `'disconnect'` on the injected `mpv` client (in
+    practice, the process died and `startMpv()` is auto-respawning it — see the mpv process
+    entry above, not a transient socket blip) resets `#nowPlaying`, `#paused`,
+    `#idleScreenShowing`, `#currentEntryId`, and `#skipRequested` all at once, then emits a
+    change. Found live: without this, `#idleScreenShowing` stayed stuck `true` from the now-dead
+    process, so `#refreshIdleScreen()` silently no-op'd forever after every respawn, believing
+    the idle screen was already showing in a process that no longer existed. The reset just
+    clears state and waits — it's the `'connect'` handler's `initialize()` call (`server.js`)
+    that re-establishes real state once the new mpv process is actually up.
   - **Three real bugs found only by testing against real mpv, not the fake IPC server used
     everywhere else in this file's test suite** — all documented in full in `plan.md`'s
     dated Interim section, summarized here since they affect how this class reasons about
@@ -697,6 +766,20 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `skipSong()` helpers the bottom bar's own buttons call — one action, two possible trigger
   points, not two implementations.
 
+  **All client state (`state.queue`/`settings`/`playback`/`nowPlaying`) comes only from the
+  WebSocket connection's four-message burst** — there's no separate REST-based initial/resync
+  load. A real bug traced to this: a queue row stayed visible (and 404'd on delete) after its
+  song had already started playing, most likely because a backgrounded phone tab (screen
+  locked, app switched away — the normal way this gets used) silently missed the `queue`
+  broadcast while suspended, without the socket ever firing `close`. Two fixes, not verified
+  against a real backgrounded session but the best-fit explanation for the symptom (see
+  `plan.md`'s dated Interim section): the remove handler now `refreshQueue()`s on a 404 instead
+  of leaving the dead row in place (same refetch-and-retry shape the 409-reorder-conflict path
+  already used), and `initVisibilityResync()` forces a fresh WebSocket connection — re-triggering
+  the full four-message burst — on every `visibilitychange` to `visible`, with `activeWs`
+  tracking in `connectWebSocket()` so the superseded old socket's own `close` handler knows not
+  to also schedule a redundant reconnect.
+
   **Icons are inline SVG (`ICONS` in `app.js`, `currentColor`-filled), not emoji** — play,
   pause, and skip specifically; a real user report was that the emoji glyphs (⏸ ⏭) looked
   bad on iPhone (inconsistent rendering/sizing across platforms). `.icon-button`'s existing
@@ -748,6 +831,34 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   explicit `[data-theme="dark"]` block providing the same dark values — the redundancy
   is deliberate (the explicit block must win over the media query once the user has
   toggled). Any new themed color needs both blocks kept in sync, not just one.
+
+  **Installable PWA** (`public/manifest.json`, plus `<head>` additions in `index.html`):
+  "Add to Home Screen" on iOS/Android now launches full-screen with no browser chrome, its
+  own name, and its own icon, instead of just bookmarking a browser tab — added by explicit
+  request after a brainstorm. No service worker/offline caching (deliberate: this app is
+  inherently live/online-only, WebSocket-driven, so there's nothing useful to serve offline
+  and a cache layer risks stale UI against a live server). iOS Safari needs its own
+  `apple-mobile-web-app-*` meta trio, not just the manifest's `display: "standalone"` — see
+  `plan.md`'s dated Interim section for the full trace, including the `env(safe-area-inset-*)`
+  CSS additions to `.app-header`/`.now-playing-bar` that `apple-mobile-web-app-status-bar-style:
+  black-translucent` requires. The icon (a simple mic glyph on `--accent` purple,
+  `public/icons/*.png`) is generated by `scripts/generate-icons.ps1` via .NET's
+  `System.Drawing`, not by rasterizing `public/icons/icon.svg` (the hand-authored reference)
+  — the ffmpeg build on this machine has no working SVG decoder, confirmed by trying it, and
+  this avoids a new npm dependency for a one-off static asset; re-run that script if the
+  design/accent color ever changes. **Not verified on a real iPhone** — confirmed the new
+  static files (`/manifest.json`, `/icons/*.png`) actually serve correctly against a real,
+  briefly-started production server, but the actual "Add to Home Screen" → standalone-launch
+  behavior needs confirming on a real device.
+
+  **`#install-banner`** (`app.js`'s `initInstallBanner()`): nudges toward installing, since no
+  browser on any platform lets a page auto-trigger its own install flow (from a QR scan or
+  otherwise) without a real in-page user gesture — this is the closest achievable substitute,
+  not a workaround for that limit. iOS gets text instructions only (Safari has no install API
+  to call); Android/Chrome gets a real **Install** button wired to the browser's own
+  `beforeinstallprompt` event, so tapping it shows the actual native install dialog rather than
+  more instructions. Dismissed state and "already running standalone" both suppress it,
+  persisted the same per-viewer `localStorage` way as the theme/language pickers.
 
   **YouTube search/download UI** (see the YouTube download fallback entry above for the
   backend side): originally a permanently-visible "Search YouTube" button under the local

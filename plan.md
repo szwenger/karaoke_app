@@ -821,6 +821,182 @@ flagged here as explicit future work rather than acted on, per the user's own fr
   instead, ideally surfaced right at `launch.bat` time, and asked for options/tradeoffs rather
   than a specific implementation — not done in this pass, pending that discussion.
 
+### Interim — real user's "download failed" report exposes a logging gap; one more deferred ask (2026-09-08)
+
+The user's wife tried the YouTube download feature and got a generic "download failed" toast
+with no way for the user to tell why. Investigating turned up a real gap, not (as far as
+could be shown) a fundamental break in the feature:
+
+- **`downloadYoutubeVideo()` (`src/youtube.js`) discarded the actual yt-dlp error entirely** —
+  `execFile(..., (err) => resolve(!err))` only ever kept a boolean, and the `POST
+  /api/youtube/download` route (`src/server.js`) just turned a `false` into a bare `502
+  {error: 'download failed'}` with nothing logged server-side either. So there was and is no
+  log file, and even the console window `launch.bat` opens wouldn't have shown a reason —
+  there was nothing to check. Fixed by having `downloadYoutubeVideo()` `console.error` the
+  real `err.message` plus yt-dlp's `stderr` (where yt-dlp actually puts the human-readable
+  failure reason — bot-check, region/age block, no matching format, disk error, etc.) on
+  failure, still resolving a plain boolean so nothing else about the function's contract
+  changes. This app still has no persisted log file anywhere — "logs" means whatever's
+  printed to that console window, live, for the process's own lifetime; nothing is captured
+  once the window's scrollback or the process itself is gone.
+- **This fix doesn't apply to a server process already running** — Node caches required
+  modules at startup, and the production server on this machine was already running (started
+  via `launch.bat` earlier the same day) when this fix was made, so it's running the old
+  discard-the-error code until it's restarted. Deliberately **not restarted** as part of this
+  investigation/fix — same reasoning as never fullscreen-launching mpv unprompted (see the
+  Playback orchestrator section of `CLAUDE.md`): this is the real, possibly-in-use production
+  server, restarting it drops the live in-memory queue and rotates the admin PIN (see `src/
+  auth.js` — PINs don't survive a restart), and that's a real-world disruption to just hand
+  the user without asking first.
+- **Verified the download recipe itself still works right now, on this machine, using the
+  exact format-selector/merge command `src/youtube.js` builds** — ran it directly against
+  yt-dlp (2026.08.19) with `--simulate` against a real, always-available public video; it
+  resolved the intended `137+251` format pair with no bot-check or other error. This doesn't
+  rule out what actually happened in the wife's specific attempt (a different, possibly
+  restricted video; a transient bot-check that resolved by the time this was retested; some
+  other video-specific issue) — without the restart above there's no way to get the real
+  reason for *that* attempt — but it does rule out yt-dlp/ffmpeg/network being broken
+  wholesale on this host at this point in time.
+
+### Interim — real bug: stale queue row survives its song starting to play (2026-09-08)
+
+Real report right after the download-logging fix above: "the queue was empty but the song was
+still visible in the queue, clicking on x (delete) gave the toast 'not found'." Two things
+found, one fixed as a direct symptom fix and one as the likely root cause:
+
+- **`initQueue()`'s remove handler (`public/app.js`) never resynced on a failed delete.** A 404
+  here always means the row is already stale (`Queue.remove()` returns `false` once the item's
+  gone, e.g. because it already started playing and `PlaybackOrchestrator` dequeued it — see
+  the Playback orchestrator section of `CLAUDE.md`) — but the handler just toasted the raw
+  server error and left the dead row in place, so it would 404 again on every retry. Fixed to
+  `refreshQueue()` after the toast, the same refetch-and-retry shape `onQueueReordered()` already
+  uses for a 409 conflict.
+- **Likely root cause: this app has no REST-based initial/resync load at all — `state.queue`,
+  `state.settings`, `state.playback`, and `state.nowPlaying` are populated *only* from the WS
+  connection's four-message burst** (`connectWebSocket()`'s `message` handler is the only place
+  any of them are assigned, aside from `refreshQueue()`'s new call above). That's fine as long as
+  the socket stays open and every broadcast arrives — but mobile browsers can suspend a
+  backgrounded tab's JS/timers (screen locked, app switched away, which is exactly how this app
+  gets used — a phone in someone's hand at a party) without ever delivering the socket's `close`
+  event, so a broadcast that fires while backgrounded (like the `queue` update when a song
+  starts playing) can be silently missed while the socket still *looks* connected once the tab
+  comes back. Mitigated by forcing a fresh WebSocket connection (which re-triggers the full
+  four-message burst) on `visibilitychange` → `visible`, via a new `initVisibilityResync()`;
+  `activeWs` tracking added to `connectWebSocket()` so the old, superseded socket's own `close`
+  handler can tell it's been replaced and skip scheduling a redundant second reconnect. Not
+  independently reproduced against a real backgrounded mobile session in this pass — this is the
+  best-fit explanation given the symptom and the code, not a confirmed root cause; the 404
+  self-heal above fixes the actual symptom either way, for whoever hits it before the resync
+  kicks in.
+
+**Deferred, per explicit request** — not implemented in this pass:
+
+- **Re-do the idle-screen animation as a prebaked Node-generated video, closer to "the one we
+  did in the very beginning," with the QR code composited over it** — the user's read is that
+  today's `src/idleScreen.js` ffmpeg-lavfi version (see its `CLAUDE.md` entry) "doesn't look
+  as good and [is] kinda bloated" next to an earlier version they remember being nicer. That
+  earlier version isn't identified yet (which prior implementation, what made it look better,
+  whether "using Node.js" means a Node-side canvas/animation library instead of raw ffmpeg
+  filtergraphs, or just prebaking to a file once via *some* tool rather than generating filter
+  strings by hand) — needs that discussion, plus a look at whatever the earlier version
+  actually was, before design/implementation. Whatever the earlier implementation turns out to
+  be, the goal is visual parity with its actual look, not a generic/simpler stand-in — the
+  same lesson already learned once building `src/idleScreen.js` itself (see its own
+  `CLAUDE.md` entry: the blurred-circle background was deliberately matched to the old
+  `host.html`/`host.css` look after a flatter generic-gradient first draft was rejected).
+
+### Interim — installable PWA / "Add to Home Screen" (2026-09-08)
+
+Requested after a brainstorm about making the phone webapp feel less like a browser tab —
+added a `manifest.json` plus the iOS-specific meta tags Safari actually needs (iOS has never
+adopted the standard `display: standalone` from the manifest alone; confirmed against current
+Safari behavior, not assumed from possibly-stale docs), so "Add to Home Screen" now launches
+full-screen with no browser chrome/URL bar, its own icon, and its own name, on both iOS and
+Android. No service worker/offline caching added — this app is inherently live/online-only
+(WebSocket-driven state, real-time playback control), so there's nothing meaningful to serve
+offline, and a caching layer would risk showing stale UI against a live server.
+
+- **Icon**: a simple white mic glyph (capsule head, "U" cradle, stem, base — the classic flat
+  mic icon shape) on the app's `--accent` purple (`#7c5cff`, matching `public/styles.css`).
+  `public/icons/icon.svg` is the hand-authored reference; the actual served PNGs
+  (`icon-512.png`, `icon-192.png`, `apple-touch-icon.png` at 180×180, `favicon-32.png`) are
+  rendered by `scripts/generate-icons.ps1` via .NET's `System.Drawing` (GDI+) directly, not
+  by rasterizing the SVG — the ffmpeg build on this machine has no working SVG decoder
+  (`Decoding requested, but no decoder found for: svg`, confirmed by actually trying it, not
+  assumed), and this avoids adding any new npm dependency for a one-off static asset. Every
+  shape in the glyph is a thick round-capped `Pen` line/arc (GDI+ round caps produce an exact
+  capsule shape for free), so the whole icon is four `DrawLine`/`DrawArc` calls, real
+  anti-aliasing included. Re-run the script if the design or accent color ever changes; the
+  PNGs are committed as static assets, generated once, not regenerated at boot like
+  `src/idleScreen.js`'s per-host video.
+- **`public/manifest.json`**: `display: "standalone"`, `background_color`/`theme_color`
+  matching the dark theme's `--bg`/`--accent`, and both `"any"` and `"maskable"` purpose
+  entries reusing the same PNGs — the glyph's bounding box already sits well inside the
+  maskable safe zone (roughly 19-21% margin on every side, checked against the actual
+  coordinates), so no separate maskable-safe variant was needed.
+- **`public/index.html`**: `<link rel="manifest">`, `apple-touch-icon`, a plain favicon, and
+  the `apple-mobile-web-app-capable`/`-status-bar-style` (`black-translucent`)/`-title` trio
+  Safari specifically needs. `black-translucent` draws the iOS status bar over the page
+  instead of reserving space for it, so `viewport-fit=cover` was added to the viewport meta
+  (required for `env(safe-area-inset-*)` to report anything other than 0) and
+  `public/styles.css` grew `padding-top: max(1rem, env(safe-area-inset-top))` on
+  `.app-header` and a matching `env(safe-area-inset-bottom)` addition to `.now-playing-bar`'s
+  padding plus the two places that already reserved fixed space for it
+  (`body.now-playing-bar-visible`'s padding and the toast's `bottom` offset) — otherwise the
+  notch/status bar and home-indicator strip would sit on top of real content specifically in
+  standalone mode, while being a harmless no-op (`env()` evaluates to 0) in a normal browser
+  tab or on a non-notch device.
+- **Verified against a real, briefly-started production server** (boot-scanned the real
+  8078-file library first, per this app's normal startup — see the Song index section above)
+  rather than assumed: `GET /manifest.json` → `200 application/json`, `GET
+  /icons/apple-touch-icon.png` and `/icons/icon-512.png` → `200 image/png`, `GET /` still
+  `200 text/html`. Not verified end-to-end on a real iPhone in this pass (no physical device
+  available here) — the actual "Add to Home Screen" → standalone-launch → safe-area-padding
+  behavior should be confirmed on a real iPhone before considering this fully done.
+- **Known tooling gap hit while verifying**: this sandboxed environment can cleanly start a
+  server for verification but has no reliable way to *stop* one afterward — `kill $PID` from
+  the Bash tool doesn't deliver a real signal to a Windows node process (same limitation
+  already documented in the mpv-process section above, confirmed again here), and the
+  permission classifier separately blocks a `Stop-Process` call outright (both with and
+  without `-Force`) as a risky action needing explicit user approval. The verification
+  server and the mpv window it spawned were left running and handed to the user to close
+  manually rather than worked around.
+
+**Follow-up in the same session**: asked whether the QR code could auto-prompt an iPhone to
+add-to-home-screen/install. It can't — no browser on any platform (iOS or Android) exposes an
+API for a page to trigger its own install flow without a real user gesture on an in-page
+control, and a QR scan is just "open this URL in Safari," no different from typing it; this
+is a deliberate cross-platform security boundary, not an iOS-specific gap to work around.
+Built the closest real substitute instead:
+
+- **`#install-banner`** (`public/index.html`/`app.js`/`styles.css`): shown under the header
+  once, unless already dismissed (`localStorage`, same per-viewer-convenience pattern as the
+  theme/language preferences) or already running standalone
+  (`navigator.standalone` / `matchMedia('(display-mode: standalone)')`). Two different bodies
+  behind one markup block, chosen by `initInstallBanner()`'s user-agent sniff: **iOS** gets
+  plain instructions only (Safari has no install API at all to hook into — text-only is the
+  ceiling here); **Android/Chrome** gets a real **Install** button wired to the browser's own
+  `beforeinstallprompt` event (captured via `preventDefault()` + stashing the event, fired only
+  from the button's click handler — `deferredPrompt.prompt()` still needs that user gesture,
+  same boundary as above, this is just the one path where the *browser* then shows its own
+  genuine native install dialog rather than this app improvising instructions). `appinstalled`
+  also dismisses the banner, so it doesn't linger for someone who already installed via the
+  browser's own separate UI.
+  - New i18n keys (`install.iosBannerText`, `install.androidBannerText`,
+    `install.installButton`, `install.dismiss`) added to all three locales in the same pass —
+    `test/i18n.test.js`'s key-parity check (see its `CLAUDE.md` entry) would otherwise catch a
+    mismatch, so this was done immediately rather than left for a follow-up like some earlier
+    features' post-hoc fixes.
+- **Icon-matching follow-up, same conversation**: asked to match the browser tab's favicon to
+  the new PWA icon. Already done as part of the manifest work above (`<link rel="icon"
+  href="/icons/favicon-32.png">`, generated by the same script/design) — confirmed by actually
+  viewing the rendered PNG rather than assuming. Started additionally hand-rolling a
+  root-level `/favicon.ico` (some browsers/OS chrome request that path by convention
+  regardless of the `<link>` tag) via a manually-built ICO container in
+  `scripts/generate-icons.ps1`, but the user said to drop it mid-implementation ("forgt
+  \[forget] the icon") once it was clear the existing favicon link already matched — reverted
+  that script addition before running it, so no `favicon.ico` exists and none was committed.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows
