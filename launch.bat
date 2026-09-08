@@ -7,11 +7,27 @@ if not defined PORT set PORT=3000
 
 if not defined MEDIA_DIR (
   echo No MEDIA_DIR is set yet - that's the folder your karaoke songs live in.
-  set /p MEDIA_DIR="Enter the path to your karaoke song folder, e.g. D:\ or D:\Sing King: "
+  echo Opening a folder picker...
+
+  rem Native Explorer-style folder dialog via .NET WinForms, run through
+  rem Windows PowerShell (ships with Windows, no new dependency). -STA is
+  rem needed for FolderBrowserDialog to work reliably from a non-interactive
+  rem invocation like this. Prints nothing if the dialog is cancelled or
+  rem PowerShell itself isn't available - both fall through to the typed
+  rem prompt below rather than leaving MEDIA_DIR stuck unset.
+  set "MEDIA_DIR="
+  for /f "usebackq delims=" %%P in (`powershell.exe -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Select your karaoke song folder'; $f.ShowNewFolderButton = $false; if ($f.ShowDialog() -eq 'OK') { $f.SelectedPath }" 2^>nul`) do set "MEDIA_DIR=%%P"
+
+  if not defined MEDIA_DIR (
+    echo No folder was selected - you can type the path instead.
+    set /p MEDIA_DIR="Enter the path to your karaoke song folder, e.g. D:\ or D:\Sing King: "
+  )
+
   if defined MEDIA_DIR (
     if "!MEDIA_DIR:~-1!"=="\" set "MEDIA_DIR=!MEDIA_DIR:~0,-1!"
     if "!MEDIA_DIR:~1,1!"==":" if "!MEDIA_DIR:~2!"=="" set "MEDIA_DIR=!MEDIA_DIR!/"
     setx MEDIA_DIR "!MEDIA_DIR!" >nul
+    echo Using: !MEDIA_DIR!
     echo Saved as your default MEDIA_DIR - future launches won't ask again.
     echo ^(To change it later: run "setx MEDIA_DIR path\to\folder" in a terminal.^)
   )

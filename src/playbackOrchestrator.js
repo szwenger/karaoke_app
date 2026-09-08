@@ -32,6 +32,24 @@ class PlaybackOrchestrator extends EventEmitter {
     this.#idleScreenPath = idleScreenPath;
 
     this.#mpv?.on('event', (message) => this.#onMpvEvent(message));
+    // A disconnect (see src/mpv.js/src/server.js — in practice this means
+    // the mpv *process* died and is being auto-respawned, not a transient
+    // socket blip) means whatever this instance thinks is currently loaded
+    // is wrong: a fresh mpv process has nothing loaded at all. Found live —
+    // without this, #idleScreenShowing stayed stuck true from the dead
+    // process, so #refreshIdleScreen() silently no-op'd forever after every
+    // respawn, thinking the idle screen was "already showing" in a process
+    // that no longer even exists. Reset everything and let the 'connect'
+    // handler's initialize() call (see server.js) re-establish real state
+    // once the new process is actually up.
+    this.#mpv?.on('disconnect', () => {
+      this.#nowPlaying = null;
+      this.#paused = false;
+      this.#idleScreenShowing = false;
+      this.#currentEntryId = null;
+      this.#skipRequested = false;
+      this.#emitChange();
+    });
     this.#queue.on('change', () => {
       if (this.#settings.getState().autoAdvance) this.#tryAdvance();
     });

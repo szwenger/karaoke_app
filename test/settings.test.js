@@ -8,6 +8,8 @@ const DEFAULT_STATE = {
   restrictPlaybackControlsToAdmin: false,
   showNowPlayingBar: true,
   showThumbnailInNowPlayingBar: true,
+  youtubeDownloadsEnabled: true,
+  restrictDownloadsToAdmin: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -63,6 +65,18 @@ test('update() rejects non-boolean values without applying any change in the sam
   // A bad field alongside a good one should apply neither.
   assert.throws(() => settings.update({ autoAdvance: false, restrictQueueControlsToAdmin: 'nope' }), RangeError);
   assert.deepEqual(settings.getState(), DEFAULT_STATE);
+});
+
+test('update() can change the YouTube-download settings', () => {
+  const settings = new Settings();
+  const result = settings.update({ youtubeDownloadsEnabled: false, restrictDownloadsToAdmin: true });
+  assert.deepEqual(result, {
+    ...DEFAULT_STATE,
+    youtubeDownloadsEnabled: false,
+    restrictDownloadsToAdmin: true,
+  });
+  assert.throws(() => settings.update({ youtubeDownloadsEnabled: 'nope' }), RangeError);
+  assert.throws(() => settings.update({ restrictDownloadsToAdmin: 1 }), RangeError);
 });
 
 test('update() rejects unknown keys and non-object input', () => {

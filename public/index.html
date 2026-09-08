@@ -34,6 +34,22 @@
     </div>
   </div>
 
+  <div id="youtube-confirm-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="youtube.confirmTitle">Confirm download</h2>
+      <img id="youtube-confirm-thumb" class="confirm-thumb" alt="" />
+      <label class="confirm-field-label" for="youtube-confirm-artist" data-i18n="youtube.artistLabel">Artist</label>
+      <input id="youtube-confirm-artist" type="text" class="text-input" autocomplete="off" />
+      <label class="confirm-field-label" for="youtube-confirm-title" data-i18n="youtube.songnameLabel">Song name</label>
+      <input id="youtube-confirm-title" type="text" class="text-input" autocomplete="off" />
+      <p id="youtube-confirm-error" class="modal-error" hidden></p>
+      <div class="modal-actions">
+        <button type="button" id="youtube-confirm-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
+        <button type="button" id="youtube-confirm-download" class="modal-button primary downloads-only" data-i18n="youtube.downloadButton">Download</button>
+      </div>
+    </div>
+  </div>
+
   <div id="qr-modal" class="modal-overlay" hidden>
     <div class="modal">
       <h2 data-i18n="qr.title">Scan to join</h2>
@@ -65,7 +81,13 @@
     <section id="tab-search" class="tab-panel active">
       <input id="search-input" type="search" placeholder="Search songs or artists..." data-i18n-placeholder="search.placeholder" autocomplete="off" />
       <ul id="search-results" class="song-list"></ul>
-      <p id="search-empty" class="empty-state">Start typing to search the song library.</p>
+      <div id="search-empty" class="empty-state">
+        <p id="search-empty-text" data-i18n="search.empty.initial">Start typing to search the song library.</p>
+        <button type="button" id="youtube-search-prompt" class="youtube-search-prompt" hidden data-i18n="youtube.searchPrompt">Search YouTube?</button>
+      </div>
+
+      <ul id="youtube-results" class="song-list" hidden></ul>
+      <p id="youtube-empty" class="empty-state" hidden></p>
     </section>
 
     <section id="tab-queue" class="tab-panel">
@@ -101,6 +123,14 @@
         <label class="switch-row">
           <span data-i18n="settings.showThumbnail">Show song thumbnail in the now-playing bar</span>
           <input type="checkbox" id="show-thumbnail-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.youtubeDownloadsEnabled">Enable YouTube download fallback</span>
+          <input type="checkbox" id="youtube-downloads-enabled-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.restrictDownloads">Restrict YouTube downloads to admins only</span>
+          <input type="checkbox" id="restrict-downloads-checkbox" />
         </label>
       </div>
 

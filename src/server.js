@@ -1,11 +1,12 @@
 const http = require('node:http');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
 const { spawnMpv } = require('./mpvProcess');
-const { scanMediaFolder, SongIndex } = require('./songIndex');
+const { scanMediaFolder, SongIndex, buildSongRecord, ffprobe } = require('./songIndex');
 const { PlaybackController } = require('./playback');
 const { PlaybackOrchestrator } = require('./playbackOrchestrator');
 const { AdminAuth } = require('./auth');
@@ -15,6 +16,15 @@ const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { loadConfig } = require('./config');
 const { buildIdleScreen } = require('./idleScreen');
+const {
+  checkYtDlpAvailable,
+  searchYoutube,
+  downloadYoutubeVideo,
+  applyMetadataTags,
+  getDownloadsDir,
+  sanitizeFilenameComponent,
+} = require('./youtube');
+const { lookupRecording } = require('./musicbrainz');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -54,10 +64,32 @@ function createApp(
   settings = new Settings(),
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
   ensureThumbnail = ensureThumbnailExtracted,
+  youtubeDeps = {},
 ) {
+  // All overridable for tests (same injectable-trailing-param convention as
+  // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
+  // buildSongIndex() itself reads, so a real boot needs no extra wiring.
+  const {
+    searchYoutube: searchYoutubeImpl = searchYoutube,
+    downloadYoutubeVideo: downloadYoutubeVideoImpl = downloadYoutubeVideo,
+    applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
+    lookupRecording: lookupRecordingImpl = lookupRecording,
+    checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
+    probe = ffprobe,
+    mediaDir = process.env.MEDIA_DIR,
+  } = youtubeDeps;
+
   const app = express();
   const requireAdminForQueueControls = conditionalAdmin(adminAuth, settings, 'restrictQueueControlsToAdmin');
   const requireAdminForPlaybackControls = conditionalAdmin(adminAuth, settings, 'restrictPlaybackControlsToAdmin');
+  const requireAdminForDownloads = conditionalAdmin(adminAuth, settings, 'restrictDownloadsToAdmin');
+  // Gates both YouTube routes below regardless of admin status — this is a
+  // full kill switch (see src/settings.js), not a restriction, per explicit
+  // request: "off" means off for everyone, admins included.
+  function requireYoutubeEnabled(req, res, next) {
+    if (!settings.getState().youtubeDownloadsEnabled) return res.status(404).json({ error: 'not found' });
+    next();
+  }
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
@@ -158,6 +190,62 @@ function createApp(
     res.sendFile(thumbPath);
   });
 
+  // Public preview as long as the feature isn't fully disabled — everyone can
+  // search/preview YouTube results, only requireAdminForDownloads (below)
+  // gates the actual download. Never throws (see src/youtube.js); an empty
+  // or missing query just returns [] rather than erroring.
+  //
+  // `ytDlpAvailable` rides along in the same response rather than a separate
+  // endpoint — a missing yt-dlp binary and a real "found nothing" both look
+  // like an empty results array, and without this the frontend has no way to
+  // tell a genuine empty search apart from the feature quietly doing nothing
+  // (found during real use: yt-dlp wasn't on PATH yet, so every search
+  // silently resolved [] with zero feedback — looked exactly like the button
+  // "not doing anything").
+  app.get('/api/youtube/search', requireYoutubeEnabled, async (req, res) => {
+    const [results, ytDlpAvailable] = await Promise.all([
+      searchYoutubeImpl(req.query.q),
+      checkYtDlpAvailableImpl(),
+    ]);
+    res.json({ results, ytDlpAvailable });
+  });
+
+  // Confirmed Artist/Songname from the frontend's confirm modal (see plan.md)
+  // are what's actually saved as the filename and the song index's
+  // title/artist — MusicBrainz only enriches embedded tags afterward, it
+  // never overrides these (see CLAUDE.md's Song index notes on why filename
+  // stays authoritative over embedded tags in this app).
+  app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, async (req, res) => {
+    const { videoId, artist, title } = req.body || {};
+    if (!videoId || !artist || !title) {
+      return res.status(400).json({ error: 'videoId, artist, and title are required' });
+    }
+    if (!mediaDir) {
+      return res.status(503).json({ error: 'MEDIA_DIR is not configured' });
+    }
+
+    const downloadsDir = getDownloadsDir(mediaDir);
+    await fs.mkdir(downloadsDir, { recursive: true });
+    const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
+    const outPath = path.join(downloadsDir, filename);
+
+    const downloaded = await downloadYoutubeVideoImpl(videoId, outPath);
+    if (!downloaded) {
+      return res.status(502).json({ error: 'download failed' });
+    }
+
+    // Both best-effort — a tagging or metadata-lookup failure must not fail
+    // an otherwise-successful download (same philosophy as the pause/loop-file
+    // resets in playbackOrchestrator.js).
+    const mbTags = await lookupRecordingImpl(artist, title).catch(() => null);
+    if (mbTags) await applyMetadataTagsImpl(outPath, mbTags).catch(() => {});
+
+    const record = await buildSongRecord(mediaDir, outPath, probe);
+    songIndex.setSongs([...songIndex.getAll(), record]);
+    const queueItem = queue.add(record.id);
+    res.status(201).json({ song: record, queueItem });
+  });
+
   app.get('/api/queue', (req, res) => {
     res.json(enrichQueueSnapshot(queue.snapshot(), songIndex));
   });
@@ -227,6 +315,31 @@ function attachWebSocketServer(
 // server still starts, MpvClient just keeps retrying the pipe in the
 // background (with backoff, see src/mpv.js) in case mpv gets started some
 // other way.
+//
+// Real-usage finding, not a hypothetical: with only one display attached,
+// mpv's fullscreen window can end up minimized/losing focus (e.g. clicking
+// away to another window) and the mpv *process itself* then exits a few
+// seconds later — confirmed by watching it happen to a real spawned
+// instance, though the exact internal mechanism (Windows/GPU-driver side,
+// not this app's IPC code) wasn't fully pinned down. Whatever the trigger,
+// MpvClient's own reconnect loop above only retries the *IPC socket* — if
+// the process is actually gone, that pipe will never come back on its own,
+// so without this, one lost-focus event would permanently kill playback
+// until someone manually relaunches the whole server. `#launchMpvProcess`
+// below listens for the child process's own `exit` and respawns it, with a
+// simple cooldown-based cap (MAX_CONSECUTIVE_RESPAWNS within
+// RESPAWN_COOLDOWN_MS) so a persistently broken environment (corrupted
+// install, etc.) logs a clear message and gives up instead of spinning
+// forever.
+const RESPAWN_COOLDOWN_MS = 30_000;
+const MAX_CONSECUTIVE_RESPAWNS = 5;
+
+// Returns { mpv, stopMpv } rather than just the MpvClient — stopMpv() is how
+// callers (see main()'s shutdown handling below) distinguish "the process
+// died on its own, respawn it" from "the server is shutting down on purpose,
+// don't." Without that distinction, there was no way to actually close mpv
+// at all: it would just come back a moment later regardless of how it was
+// asked to stop, which is exactly the "I cannot end it" problem found live.
 async function startMpv() {
   let binaryPath;
   let ipcPath;
@@ -235,7 +348,7 @@ async function startMpv() {
     ipcPath = platform.getMpvIpcPath();
   } catch (err) {
     console.warn('mpv not started:', err.message);
-    return null;
+    return { mpv: null, stopMpv: async () => {} };
   }
 
   try {
@@ -247,19 +360,71 @@ async function startMpv() {
     console.warn('Could not check mpv rubberband support:', err.message);
   }
 
-  try {
-    await spawnMpv(binaryPath, ipcPath);
-    console.log(`mpv process started (${binaryPath})`);
-  } catch (err) {
-    console.warn(`Failed to start mpv (${err.message}) — will keep trying to connect in case one starts another way.`);
-  }
-
   const mpv = new MpvClient(ipcPath);
   mpv.on('connect', () => console.log('mpv IPC connected'));
   mpv.on('disconnect', () => console.log('mpv IPC disconnected, retrying...'));
   mpv.on('error', (err) => console.warn('mpv IPC error:', err.message));
+
+  let consecutiveRespawns = 0;
+  let lastExitAt = 0;
+  let shuttingDown = false;
+  let currentChild = null;
+
+  const envOverrides = platform.getMpvEnvOverrides();
+
+  async function launchMpvProcess() {
+    try {
+      const child = await spawnMpv(binaryPath, ipcPath, { envOverrides });
+      currentChild = child;
+      console.log(`mpv process started (${binaryPath})`);
+      child.once('exit', (code, signal) => {
+        currentChild = null;
+        if (shuttingDown) return; // intentional stop (see stopMpv below) — never respawn this one
+        const now = Date.now();
+        consecutiveRespawns = now - lastExitAt < RESPAWN_COOLDOWN_MS ? consecutiveRespawns + 1 : 1;
+        lastExitAt = now;
+        if (consecutiveRespawns > MAX_CONSECUTIVE_RESPAWNS) {
+          console.error(
+            `mpv exited ${consecutiveRespawns} times in a row (code=${code}, signal=${signal}) — giving up on ` +
+              'auto-respawn. Restart the server once the underlying issue is resolved.',
+          );
+          return;
+        }
+        console.warn(`mpv process exited unexpectedly (code=${code}, signal=${signal}) — respawning...`);
+        launchMpvProcess().then(() => mpv.connect()); // connect() resets backoff to the base delay for a quick reconnect
+      });
+    } catch (err) {
+      console.warn(`Failed to start mpv (${err.message}) — will keep trying to connect in case one starts another way.`);
+    }
+  }
+
+  // Called once, from main()'s own shutdown handling (Ctrl+C, the console
+  // window closing, etc. — see below) — sets shuttingDown first so the exit
+  // handler above sees it and skips respawning, then actually closes mpv:
+  // a clean IPC `quit` if connected, falling back to killing the tracked
+  // child directly (e.g. mpv never finished connecting yet) so this can't
+  // just hang waiting for an IPC round-trip that will never arrive.
+  async function stopMpv() {
+    shuttingDown = true; // set first: if 'exit' fires while we're still in here, it must not respawn
+    const child = currentChild;
+    if (!child) return; // never actually running (spawn failed, or already stopped)
+    await mpv.sendCommand(['quit']).catch(() => {});
+    if (currentChild !== child) return; // the 'exit' handler already ran (currentChild is set to null there) and quit already worked
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL'); // quit's IPC round-trip never resolved anything — force it
+        resolve();
+      }, 2000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  await launchMpvProcess();
   mpv.connect();
-  return mpv;
+  return { mpv, stopMpv };
 }
 
 // MEDIA_DIR is a stopgap for plan.md's still-open "media folder location"
@@ -316,7 +481,14 @@ async function buildSongIndex() {
 async function main() {
   const queue = new Queue();
   const songIndex = await buildSongIndex();
-  const mpv = await startMpv();
+  // Same warn-don't-fail shape as checkRubberbandSupport() below — a missing
+  // yt-dlp just means the download-fallback feature quietly does nothing
+  // (search resolves [], download resolves false) rather than crashing boot.
+  const hasYtDlp = await checkYtDlpAvailable();
+  if (!hasYtDlp) {
+    console.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
+  }
+  const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
   const adminAuth = new AdminAuth();
   const settings = new Settings();
@@ -346,6 +518,17 @@ async function main() {
   // screen also comes back if mpv's IPC connection ever drops and
   // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
   mpv?.on('connect', () => orchestrator.initialize());
+  // Also call it once right here, unconditionally — found via a real live
+  // boot, not a hypothetical: buildHostInfo()/buildIdleScreen() above can
+  // easily take longer than mpv's IPC reconnect delay, so by the time this
+  // line runs, mpv may have *already* connected and fired 'connect' before
+  // the listener above even existed to hear it — EventEmitter never replays
+  // a past event to a late listener, so the idle screen silently never
+  // loaded. This call is a safe no-op if mpv isn't connected yet (its
+  // sendCommand calls just reject and get swallowed, same as any other
+  // best-effort mpv call here); the listener above still handles every
+  // later (re)connect.
+  orchestrator.initialize();
 
   const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
   const server = http.createServer(app);
@@ -357,7 +540,29 @@ async function main() {
     if (!hostInfo.url) console.warn('Could not determine a LAN IP — host display QR code will be unavailable.');
   });
 
-  return { app, server, wss, queue, songIndex, playback, orchestrator, adminAuth, settings, hostInfo, mpv };
+  // Found live: there was no shutdown handling at all before this, so there
+  // was no way to actually close mpv short of killing its process directly —
+  // closing the server console window or Ctrl+C just orphaned mpv (Windows
+  // doesn't cascade-kill child processes when a parent exits) and, worse,
+  // startMpv()'s own auto-respawn couldn't tell that apart from an
+  // unexpected crash, so it would come back on its own regardless. SIGHUP is
+  // what Node.js delivers on Windows when the console window itself is
+  // closed (Ctrl+C/Ctrl+Break are SIGINT/SIGBREAK) — handling all three is
+  // what makes "close the window" actually mean "shut everything down."
+  let shuttingDown = false;
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\nReceived ${signal}, shutting down...`);
+    await stopMpv();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref(); // safety net if server.close() ever hangs
+  }
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGHUP', () => shutdown('SIGHUP'));
+
+  return { app, server, wss, queue, songIndex, playback, orchestrator, adminAuth, settings, hostInfo, mpv, stopMpv };
 }
 
 if (require.main === module) {

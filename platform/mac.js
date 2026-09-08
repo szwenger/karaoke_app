@@ -13,4 +13,8 @@ module.exports = {
   getMpvIpcPath: () => notImplemented('getMpvIpcPath'),
   checkRubberbandSupport: () => notImplemented('checkRubberbandSupport'),
   getSystemFontPath: () => notImplemented('getSystemFontPath'),
+  // Not a stub: __COMPAT_LAYER/"Fullscreen Optimizations" is a genuinely
+  // Windows-only concept (see platform/windows.js), there's nothing
+  // equivalent to override here.
+  getMpvEnvOverrides: () => ({}),
 };
