@@ -507,8 +507,10 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   gate for a private LAN/hotspot with people already in the room, not a defense against a
   real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
-  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Seven flags,
-  all **default to the permissive/automatic option**: `restrictQueueControlsToAdmin`
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Eight flags,
+  all **default to the permissive/automatic option except `installBannerEnabled`** (see
+  below — that one's default is deliberately the opposite, by explicit request):
+  `restrictQueueControlsToAdmin`
   (`false` — open to everyone; added by explicit request after Phase 4 shipped
   reorder/remove as unconditionally admin-only, the ask was "open by default, admin
   opt-in to restrict," not the reverse), `autoAdvance` (`true` — see the Playback
@@ -521,25 +523,49 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   below, off means off for everyone including admins, not just "restricted"), and
   `restrictDownloadsToAdmin` (`false` — same open-by-default/admin-can-restrict shape as the
   other `restrict*` flags, but only gates the *download* action; search/preview is gated only
-  by `youtubeDownloadsEnabled`). A single `update(partial)` method (PATCH semantics — merges
-  only the given keys, validates all of them before applying any, rejects unknown keys)
-  replaced the original one-setter-per-field design once a second field showed up; add any
-  future setting to `DEFAULTS`/`VALIDATORS` in `src/settings.js` rather than growing more
-  dedicated setter methods. `GET /api/settings` is public (every client needs the current
-  values to decide what UI to show); `POST /api/settings` is admin-gated and passes
-  `req.body` straight to `update()`. `conditionalAdmin(adminAuth, settings, settingKey)` in
-  `server.js` (a small generic factory, not one bespoke middleware per setting) wraps
-  `DELETE /api/queue/:id` + `POST /api/queue/reorder` with `restrictQueueControlsToAdmin`,
-  `POST /api/playback/next` + `POST /api/playback/pause` with
-  `restrictPlaybackControlsToAdmin`, and `POST /api/youtube/download` with
-  `restrictDownloadsToAdmin` — checking the relevant flag per request rather than gating
-  unconditionally; `autoAdvance`/`showNowPlayingBar`/`showThumbnailInNowPlayingBar` have no
-  route gating at all — the orchestrator and frontend just read them directly. Changes
-  broadcast over WebSocket as `{type:'settings', restrictQueueControlsToAdmin, autoAdvance,
+  by `youtubeDownloadsEnabled`), and `installBannerEnabled` (`false` — gates the
+  "Add to Home Screen" nudge banner, see the frontend section's install-banner entry below;
+  default OFF, unlike every other flag here, per explicit request — an admin opts *in*
+  rather than an admin opting to restrict something open by default). A single
+  `update(partial)` method (PATCH semantics — merges only the given keys, validates all of
+  them before applying any, rejects unknown keys) replaced the original one-setter-per-field
+  design once a second field showed up; add any future setting to `DEFAULTS`/`VALIDATORS` in
+  `src/settings.js` rather than growing more dedicated setter methods. `GET /api/settings` is
+  public (every client needs the current values to decide what UI to show); `POST
+  /api/settings` is admin-gated and passes `req.body` straight to `update()`.
+  `conditionalAdmin(adminAuth, settings, settingKey)` in `server.js` (a small generic
+  factory, not one bespoke middleware per setting) wraps `DELETE /api/queue/:id` + `POST
+  /api/queue/reorder` with `restrictQueueControlsToAdmin`, `POST /api/playback/next` + `POST
+  /api/playback/pause` with `restrictPlaybackControlsToAdmin`, and `POST
+  /api/youtube/download` with `restrictDownloadsToAdmin` — checking the relevant flag per
+  request rather than gating unconditionally; `autoAdvance`/`showNowPlayingBar`/
+  `showThumbnailInNowPlayingBar`/`installBannerEnabled` have no route gating at all — the
+  orchestrator/frontend just read them directly. Changes broadcast over WebSocket as
+  `{type:'settings', restrictQueueControlsToAdmin, autoAdvance,
   restrictPlaybackControlsToAdmin, showNowPlayingBar, showThumbnailInNowPlayingBar,
-  youtubeDownloadsEnabled, restrictDownloadsToAdmin}`, sent as part of the initial
-  four-message burst (`queue`, `playback`, `settings`, `nowPlaying`, in that order) on a new
-  WS connection.
+  youtubeDownloadsEnabled, restrictDownloadsToAdmin, installBannerEnabled}`, sent as part of
+  the initial four-message burst (`queue`, `playback`, `settings`, `nowPlaying`, in that
+  order) on a new WS connection.
+
+  **Config-driven defaults** (added by explicit request — "expand the config to be able to
+  enable/disable features already changeable in the admin settings"): `Settings`'s
+  constructor now takes an optional `overrides` object, applied on top of `DEFAULTS` at
+  construction time only — `main()` in `src/server.js` passes it
+  `loadConfig().defaultSettings` (`src/config.js` — same gitignored `config.local.json` file
+  that already held `wifiSsid`/`wifiPassword`, seeded from `config.example.json`, which now
+  documents all eight keys as an example block), so a host operator can hand-edit that file
+  once to change what a fresh server boots up with, without needing to re-click through the
+  admin panel every launch. This is boot-time-only and independent of the live admin panel —
+  answering the "if that even is possible with the server running" question that prompted
+  this: yes, exactly like every other setting, `POST /api/settings` (admin panel checkbox)
+  changes the *running* in-memory value immediately via the same `update()`/WS-broadcast path
+  as always; it just doesn't persist back into `config.local.json` (nothing in this app
+  persists across a restart except that one config file, which is edited by hand, not by the
+  server). An unknown or invalid (non-boolean) key in `defaultSettings` is dropped with a
+  `console.warn` rather than crashing boot — same graceful-degradation convention as a
+  missing/invalid `config.local.json` file itself already gets in `loadConfig()`. `config.js`
+  itself needed no changes — it already just returns whatever JSON it parses, so the new
+  `defaultSettings` sub-object flows through for free.
 - **YouTube download fallback** (`src/youtube.js`, `src/musicbrainz.js`, implemented): if a
   search turns up nothing locally, a "Search YouTube" button lets anyone (unless restricted,
   see Settings above) find and download a video into the library — confirming/editing
@@ -581,6 +607,37 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     (`escapeLucene()`) since either can contain Lucene special characters. Never throws —
     resolves `null` on any network error, non-200, empty result, or parse failure, letting
     the download still succeed with no MusicBrainz enrichment.
+  - **`src/yandexMusic.js`** (added by explicit request, "is there a Russian alternative
+    equal to MusicBrainz?"): `lookupTrack(artist, title)`, a second-choice enrichment source
+    consulted only when `lookupRecording()` above resolves `null` (see the fallback chain in
+    the `POST /api/youtube/download` route below) — MusicBrainz's own catalog skews
+    Western/English, and this library's real Russian/CIS files (see the Song index entry's
+    "Kalinka Karaoke"/karaoke.online provider notes) hit that gap in practice, prompted by a
+    real download (an all-caps channel-style artist name + Cyrillic title) coming back with
+    zero embedded tags. Same enrichment-only scope, contract, and never-throws convention as
+    `musicbrainz.js` — only ever adds tags on top of the confirmed-artist/title floor (see
+    below), never touches the filename or song-index record. Yandex Music has no official
+    public API; this calls the same undocumented `api.music.yandex.net/search` endpoint that
+    community-maintained unofficial clients use for anonymous search (confirmed by reading
+    the source of the most widely used one, MarshalX/yandex-music-api: its `Client` accepts
+    no token and only attaches an `Authorization` header when one is actually set) — no
+    login/token needed, just the same `X-Yandex-Music-Client: YandexMusicAndroid/24023621`
+    header that project's Android-identity uses (a generic/missing one risks rejection, the
+    same lesson as MusicBrainz's own `User-Agent` requirement above). **Not verified against
+    a real successful response** — every live request from this session's sandboxed network
+    came back `451 Unavailable For Legal Reasons` specifically on `api.music.yandex.net` (the
+    plain `music.yandex.ru` web frontend returned 200 from the same network, so it's a block
+    on that API host, not the whole site — plausibly a sanctions-related geo/region block,
+    not something this app can work around); the response-shape parsing is instead based on
+    reading the unofficial library's own model definitions (`search.py`/`track.py`/
+    `artist.py`/`album.py` — `result.tracks.results[0]`, `.artists[0].name`, `.albums[0]`
+    with `.title`/`.releaseDate`/`.year`). Whoever next touches this from a non-blocked
+    network should confirm a real response actually parses the way this expects — same "the
+    command didn't error is not the command worked" lesson as the key/pitch fix in
+    `src/playback.js`. Resolves `null` on literally any problem (bad response shape included,
+    since it's read with optional chaining, not asserted), so a parsing mismatch here would
+    fail silently into "no enrichment," not a crash — worth knowing if Russian/CIS downloads
+    keep coming back untagged even after this fallback exists.
   - **`src/server.js` routes**: `GET /api/youtube/search?q=` is public as long as
     `youtubeDownloadsEnabled` (404s otherwise, the full kill switch — checked via a small
     `requireYoutubeEnabled` middleware shared by both routes). Its response is
@@ -599,7 +656,34 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     factory the queue/playback-controls gates use) — 400 if any field is missing, 503 if no
     `mediaDir` is configured, 502 if the download itself fails (nothing added anywhere in
     that case). On success: MusicBrainz lookup + tagging (both best-effort, swallowed on
-    failure), then `buildSongRecord(mediaDir, outPath, probe)` (the exact same function a
+    failure). **Real bug found by a real user's download, not by inspection**: the tags
+    actually written used to be `mbTags` (MusicBrainz's own result) directly, so when
+    `lookupRecording()` legitimately resolved `null` — genuinely not found, not an error;
+    MusicBrainz's coverage skews Western/English, and an obscure or non-English artist (a
+    real report: an all-caps channel-style artist name paired with a Cyrillic title) often
+    just isn't in it — `applyMetadataTagsImpl` was never even called, so the downloaded file
+    came back with **zero embedded tags**, not even the Artist/Songname the admin had just
+    confirmed in the modal. Fixed by always building the tags object with the confirmed
+    `artist`/`title` as a floor (`{ artist, title, album: null, date: null, ...mbTags }` —
+    spreading `null` into an object literal is a no-op in JS, so this degrades cleanly when
+    `mbTags` is `null`) and always calling `applyMetadataTagsImpl`, which already drops
+    null-valued fields itself before touching ffmpeg (see `applyMetadataTags`'s own
+    `entries.length` early-return above) — so a MusicBrainz hit still overrides/enriches the
+    floor with real album/date (and MusicBrainz's own artist/title spelling) exactly as
+    before, but a miss now leaves at least the confirmed values as tags instead of nothing.
+    Still never touches the actual filename or song-index record — this is only about what
+    ends up in the file's own embedded tags, same "enrichment only" scope as before.
+
+    **Yandex Music fallback layered on top of that same fix, same session**: a `null`
+    MusicBrainz result now also tries `lookupYandexTrackImpl` (`src/yandexMusic.js`, see
+    above) before falling through to the floor — `let enrichmentTags =
+    await lookupRecordingImpl(...).catch(() => null); if (!enrichmentTags) enrichmentTags =
+    await lookupYandexTrackImpl(...).catch(() => null);` — so the two sources are tried in
+    order, not merged; whichever one actually finds something wins outright, on the theory
+    that a mismatched partial merge (MusicBrainz's title with Yandex's album, say) is worse
+    than picking one consistent source. MusicBrainz stays first/primary (more stable, no
+    known geo-blocking) since it already existed and this was purely additive. Then
+    `buildSongRecord(mediaDir, outPath, probe)` (the exact same function a
     normal scan uses, so a downloaded song is indistinguishable from a scanned one) fed into
     `songIndex.setSongs([...songIndex.getAll(), record])` — immediately searchable everywhere
     with zero new plumbing, since `songIndex` is the same object reference threaded through
@@ -608,7 +692,8 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     the user to re-search and re-add manually). `createApp(...)`'s trailing `youtubeDeps = {}`
     param (same injectable-trailing-param convention as `ensureThumbnail`) makes every
     external call — `searchYoutube`/`downloadYoutubeVideo`/`applyMetadataTags`/
-    `lookupRecording`/`probe`, plus `mediaDir` itself (defaults to `process.env.MEDIA_DIR`,
+    `lookupRecording`/`lookupYandexTrack`/`probe`, plus `mediaDir` itself (defaults to
+    `process.env.MEDIA_DIR`,
     same env var `buildSongIndex()` already reads, so no change was needed at the
     `createApp(...)` call site in `main()`) — overridable for tests without touching a real
     yt-dlp/ffmpeg/network. `checkYtDlpAvailable()` runs once at boot in `main()`, same
@@ -859,6 +944,24 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   `beforeinstallprompt` event, so tapping it shows the actual native install dialog rather than
   more instructions. Dismissed state and "already running standalone" both suppress it,
   persisted the same per-viewer `localStorage` way as the theme/language pickers.
+
+  Now also gated by `settings.installBannerEnabled` (default OFF, admin opt-in — see the
+  Settings entry above), added by explicit request. This is a separate axis from the
+  per-viewer dismissed/standalone checks, not a replacement for them, and it's the one
+  reactive to a live WS change (a viewer's own dismissal is permanent for that viewer
+  regardless). `initInstallBanner()` still runs once at `DOMContentLoaded`, before the
+  WebSocket's first `settings` broadcast has necessarily arrived, so it no longer decides
+  visibility directly — it now only tracks per-viewer *eligibility*
+  (`installBannerEligible`: iOS detected, or Android's `beforeinstallprompt` actually
+  captured) and calls a new `updateInstallBannerVisibility()`, which ANDs eligibility against
+  `!dismissed && state.settings.installBannerEnabled` and is the only place that actually
+  sets `banner.hidden`. That function is called from every place eligibility or the setting
+  can change: inside `initInstallBanner()` itself (iOS/Android eligibility), `dismiss()`, and
+  the WS `'settings'` message handler in `connectWebSocket()` (alongside the existing
+  `updatePlaybackControlsVisibility()`/`updateDownloadsVisibility()` calls there) — so
+  toggling the setting live in the admin panel shows/hides the banner for every already-open,
+  eligible, non-dismissed tab immediately, no reload needed, same as every other setting in
+  this app.
 
   **YouTube search/download UI** (see the YouTube download fallback entry above for the
   backend side): originally a permanently-visible "Search YouTube" button under the local

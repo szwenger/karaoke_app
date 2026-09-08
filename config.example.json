@@ -1,4 +1,14 @@
 {
   "wifiSsid": "",
-  "wifiPassword": ""
+  "wifiPassword": "",
+  "defaultSettings": {
+    "restrictQueueControlsToAdmin": false,
+    "autoAdvance": true,
+    "restrictPlaybackControlsToAdmin": false,
+    "showNowPlayingBar": true,
+    "showThumbnailInNowPlayingBar": true,
+    "youtubeDownloadsEnabled": true,
+    "restrictDownloadsToAdmin": false,
+    "installBannerEnabled": false
+  }
 }

@@ -195,6 +195,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showThumbnailInNowPlayingBar: true,
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
+      installBannerEnabled: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -233,6 +234,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showThumbnailInNowPlayingBar: true,
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
+      installBannerEnabled: false,
     });
 
     ws.close();
@@ -484,6 +486,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showThumbnailInNowPlayingBar: true,
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
+      installBannerEnabled: false,
     };
 
     // GET /api/settings is public.
@@ -776,6 +779,108 @@ test('POST /api/youtube/download: on success, indexes the song immediately and a
   }
 });
 
+test('POST /api/youtube/download: still tags the file with the confirmed artist/title when MusicBrainz finds no match', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    let taggedWith;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      // A real MusicBrainz response for an artist/title it simply has no
+      // recording for — resolves null, same as a genuine "not found" (see
+      // src/musicbrainz.js), not a thrown error. Yandex Music (the fallback
+      // enrichment source, see src/yandexMusic.js) also finds nothing here —
+      // the point of this test is the floor, not the fallback chain itself
+      // (see the dedicated fallback tests below).
+      lookupRecording: async () => null,
+      lookupYandexTrack: async () => null,
+      applyMetadataTags: async (filePath, tags) => {
+        taggedWith = tags;
+        return true;
+      },
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'MILKOVSKYI', title: 'Да или' });
+      assert.equal(res.status, 201);
+      // The confirmed artist/title are still written as tags — a real bug
+      // found live: the old code only tagged the file when lookupRecording
+      // returned non-null, so an obscure/non-English artist MusicBrainz has
+      // no record of came back with zero embedded metadata at all.
+      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: null, date: null });
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: falls back to Yandex Music for enrichment when MusicBrainz finds nothing', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    let taggedWith;
+    let yandexCalledWith;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async () => null,
+      lookupYandexTrack: async (artist, title) => {
+        yandexCalledWith = { artist, title };
+        return { artist: 'MILKOVSKYI', title: 'Да или', album: 'Да или', date: '2022' };
+      },
+      applyMetadataTags: async (filePath, tags) => {
+        taggedWith = tags;
+        return true;
+      },
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'MILKOVSKYI', title: 'Да или' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(yandexCalledWith, { artist: 'MILKOVSKYI', title: 'Да или' });
+      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: 'Да или', date: '2022' });
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: does not call Yandex Music when MusicBrainz already found a match', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    let yandexCalled = false;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async (artist, title) => ({ artist, title, album: 'Hunting High and Low', date: '1985' }),
+      lookupYandexTrack: async () => {
+        yandexCalled = true;
+        return null;
+      },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.equal(yandexCalled, false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, the request still succeeds', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
   try {
@@ -785,6 +890,9 @@ test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, 
       downloadYoutubeVideo: async () => true,
       lookupRecording: async () => {
         throw new Error('musicbrainz down');
+      },
+      lookupYandexTrack: async () => {
+        throw new Error('yandex down too');
       },
       applyMetadataTags: async () => {
         throw new Error('ffmpeg failed');
