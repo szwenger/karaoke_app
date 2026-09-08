@@ -31,6 +31,13 @@ const DEFAULTS = {
   // download is gated by the restrict flag.
   youtubeDownloadsEnabled: true,
   restrictDownloadsToAdmin: false,
+  // "Add to Home Screen" nudge banner (see initInstallBanner() in
+  // public/app.js) — default OFF by explicit request, unlike every other
+  // flag above. The banner itself already has real per-viewer suppression
+  // (dismissed/standalone checks in localStorage), but the request was for
+  // an admin opt-in rather than an opt-out, so this starts closed rather
+  // than open like the others.
+  installBannerEnabled: false,
 };
 
 const VALIDATORS = {
@@ -41,10 +48,32 @@ const VALIDATORS = {
   showThumbnailInNowPlayingBar: (v) => typeof v === 'boolean',
   youtubeDownloadsEnabled: (v) => typeof v === 'boolean',
   restrictDownloadsToAdmin: (v) => typeof v === 'boolean',
+  installBannerEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
-  #state = { ...DEFAULTS };
+  #state;
+
+  // `overrides` lets config.local.json (see src/config.js's `defaultSettings`
+  // key) change what these flags boot up as, without touching the built-in
+  // DEFAULTS above — an admin can still change any of them live afterward via
+  // POST /api/settings, same as always; this only affects the starting
+  // point. Invalid or unrecognized keys are dropped with a warning rather
+  // than thrown, since this is a hand-edited JSON file (same
+  // graceful-degradation convention as loadConfig() itself never throwing).
+  constructor(overrides = {}) {
+    super();
+    this.#state = { ...DEFAULTS };
+    if (overrides && typeof overrides === 'object') {
+      for (const key of Object.keys(overrides)) {
+        if (key in VALIDATORS && VALIDATORS[key](overrides[key])) {
+          this.#state[key] = overrides[key];
+        } else {
+          console.warn(`Settings: ignoring invalid defaultSettings override "${key}" from config.local.json`);
+        }
+      }
+    }
+  }
 
   getState() {
     return { ...this.#state };

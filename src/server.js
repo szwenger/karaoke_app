@@ -25,6 +25,7 @@ const {
   sanitizeFilenameComponent,
 } = require('./youtube');
 const { lookupRecording } = require('./musicbrainz');
+const { lookupTrack: lookupYandexTrack } = require('./yandexMusic');
 const platform = require('../platform');
 
 const PORT = process.env.PORT || 3000;
@@ -74,6 +75,7 @@ function createApp(
     downloadYoutubeVideo: downloadYoutubeVideoImpl = downloadYoutubeVideo,
     applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
     lookupRecording: lookupRecordingImpl = lookupRecording,
+    lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
     probe = ffprobe,
     mediaDir = process.env.MEDIA_DIR,
@@ -237,8 +239,30 @@ function createApp(
     // Both best-effort — a tagging or metadata-lookup failure must not fail
     // an otherwise-successful download (same philosophy as the pause/loop-file
     // resets in playbackOrchestrator.js).
-    const mbTags = await lookupRecordingImpl(artist, title).catch(() => null);
-    if (mbTags) await applyMetadataTagsImpl(outPath, mbTags).catch(() => {});
+    //
+    // The confirmed artist/title are always written as a tags floor, even
+    // when MusicBrainz finds nothing to enrich with (a real gap: this API
+    // skews Western/English, so an obscure or non-English artist — a real
+    // one hit this — often just isn't in it) — found via a real downloaded
+    // file coming back with **no embedded tags at all**, not even the values
+    // the admin had just confirmed in the modal, because the old code only
+    // called applyMetadataTagsImpl when lookupRecordingImpl returned
+    // non-null. MusicBrainz's own artist/title/album/date (spread on top,
+    // when found) are enrichment over that floor, same as before — still
+    // never touches the actual filename or song-index record, only the
+    // file's embedded tags.
+    //
+    // MusicBrainz is tried first; Yandex Music (src/yandexMusic.js) is a
+    // fallback consulted only when MusicBrainz genuinely finds nothing —
+    // added by explicit request for better coverage of Russian/CIS artists,
+    // which MusicBrainz's own catalog is weak on (see CLAUDE.md). Both are
+    // best-effort/never-throwing; either failing or finding nothing just
+    // means less enrichment on top of the confirmed-artist/title floor
+    // above, never a failed download.
+    let enrichmentTags = await lookupRecordingImpl(artist, title).catch(() => null);
+    if (!enrichmentTags) enrichmentTags = await lookupYandexTrackImpl(artist, title).catch(() => null);
+    const tags = { artist, title, album: null, date: null, ...enrichmentTags };
+    await applyMetadataTagsImpl(outPath, tags).catch(() => {});
 
     const record = await buildSongRecord(mediaDir, outPath, probe);
     songIndex.setSongs([...songIndex.getAll(), record]);
@@ -491,8 +515,12 @@ async function main() {
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
   const adminAuth = new AdminAuth();
-  const settings = new Settings();
+  // Loaded before Settings so config.local.json's optional `defaultSettings`
+  // object (same file as wifiSsid/wifiPassword — see src/config.js) can seed
+  // the flags below with different boot-time defaults; an admin can still
+  // change any of them live afterward via the settings panel regardless.
   const config = loadConfig();
+  const settings = new Settings(config.defaultSettings);
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,

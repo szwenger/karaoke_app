@@ -57,6 +57,7 @@
       showThumbnailInNowPlayingBar: true,
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
+      installBannerEnabled: false,
     },
     nowPlaying: null,
     paused: false,
@@ -678,6 +679,7 @@
           showThumbnailInNowPlayingBar: msg.showThumbnailInNowPlayingBar,
           youtubeDownloadsEnabled: msg.youtubeDownloadsEnabled,
           restrictDownloadsToAdmin: msg.restrictDownloadsToAdmin,
+          installBannerEnabled: msg.installBannerEnabled,
         };
         renderQueue(); // queue-controls visibility depends on this
         renderNowPlaying(); // bar/thumbnail visibility depends on this too
@@ -685,6 +687,7 @@
         updatePlaybackControlsVisibility();
         updateDownloadsVisibility();
         updateYoutubeVisibility();
+        updateInstallBannerVisibility();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
@@ -773,6 +776,7 @@
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
     'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
+    'install-banner-enabled-checkbox': 'installBannerEnabled',
   };
 
   function updateAdminSettingsPanel() {
@@ -911,6 +915,14 @@
   // updateInstallBannerText() can re-apply the right translation key on a
   // language switch — see the i18n:applied listener in initLanguage() below.
   let installBannerKind = null;
+  // True once this viewer is otherwise eligible for the banner (platform
+  // detected as iOS, or Android's beforeinstallprompt already captured) —
+  // separate from state.settings.installBannerEnabled below, since that
+  // setting (default OFF, see src/settings.js) can arrive/change over the
+  // WebSocket well after eligibility is known, or vice versa.
+  let installBannerEligible = false;
+  let installBannerDismissed = false;
+  let installBannerEl = null;
 
   function isStandaloneDisplay() {
     return window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
@@ -922,6 +934,14 @@
     document.getElementById('install-banner-text').textContent = t(key);
   }
 
+  // Re-run whenever either half of "should this be visible" can have
+  // changed: banner eligibility (set once per page load) or the admin
+  // setting (can change live over the WebSocket at any time).
+  function updateInstallBannerVisibility() {
+    if (!installBannerEl) return;
+    installBannerEl.hidden = !(installBannerEligible && !installBannerDismissed && state.settings.installBannerEnabled);
+  }
+
   // Neither iOS nor Android lets a page trigger its own "install"/"add to
   // home screen" flow without a real user gesture on an in-page control —
   // there is no way to auto-prompt this from a QR-code scan or a page load
@@ -930,23 +950,27 @@
   // achievable substitute: plain instructions on iOS (Safari exposes no
   // programmatic install API at all), a real native install prompt on
   // Android (via the browser's own beforeinstallprompt event, still only
-  // fireable from a tap on this banner's button).
+  // fireable from a tap on this banner's button). Gated by the
+  // installBannerEnabled setting (default off, admin opt-in — see
+  // src/settings.js) on top of the existing per-viewer
+  // dismissed/standalone checks below.
   function initInstallBanner() {
     const banner = document.getElementById('install-banner');
+    installBannerEl = banner;
     const actionButton = document.getElementById('install-banner-action');
     const dismissButton = document.getElementById('install-banner-dismiss');
 
-    let dismissed = false;
     try {
-      dismissed = localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+      installBannerDismissed = localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
     } catch {
       // per-viewer convenience only; fine if it doesn't persist
     }
-    if (dismissed || isStandaloneDisplay()) return;
+    if (installBannerDismissed || isStandaloneDisplay()) return;
 
     function dismiss() {
-      banner.hidden = true;
+      installBannerDismissed = true;
       installBannerKind = null;
+      updateInstallBannerVisibility();
       try {
         localStorage.setItem(INSTALL_DISMISSED_KEY, '1');
       } catch {
@@ -959,7 +983,8 @@
     if (isIos) {
       installBannerKind = 'ios';
       updateInstallBannerText();
-      banner.hidden = false;
+      installBannerEligible = true;
+      updateInstallBannerVisibility();
       return;
     }
 
@@ -975,7 +1000,8 @@
       installBannerKind = 'android';
       updateInstallBannerText();
       actionButton.hidden = false;
-      banner.hidden = false;
+      installBannerEligible = true;
+      updateInstallBannerVisibility();
     });
 
     actionButton.addEventListener('click', async () => {

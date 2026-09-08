@@ -10,6 +10,7 @@ const DEFAULT_STATE = {
   showThumbnailInNowPlayingBar: true,
   youtubeDownloadsEnabled: true,
   restrictDownloadsToAdmin: false,
+  installBannerEnabled: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -84,4 +85,26 @@ test('update() rejects unknown keys and non-object input', () => {
   assert.throws(() => settings.update({ notARealSetting: true }), RangeError);
   assert.throws(() => settings.update(null), RangeError);
   assert.throws(() => settings.update('nope'), RangeError);
+});
+
+test('update() can change installBannerEnabled', () => {
+  const settings = new Settings();
+  const result = settings.update({ installBannerEnabled: true });
+  assert.deepEqual(result, { ...DEFAULT_STATE, installBannerEnabled: true });
+  assert.throws(() => settings.update({ installBannerEnabled: 'nope' }), RangeError);
+});
+
+test('constructor applies valid overrides (e.g. from config.local.json\'s defaultSettings) on top of DEFAULTS', () => {
+  const settings = new Settings({ installBannerEnabled: true, autoAdvance: false });
+  assert.deepEqual(settings.getState(), { ...DEFAULT_STATE, installBannerEnabled: true, autoAdvance: false });
+});
+
+test('constructor silently drops unknown/invalid overrides rather than throwing', () => {
+  const settings = new Settings({ installBannerEnabled: 'yes', notARealSetting: true });
+  assert.deepEqual(settings.getState(), DEFAULT_STATE);
+});
+
+test('constructor with no overrides behaves like the no-arg case', () => {
+  const settings = new Settings(undefined);
+  assert.deepEqual(settings.getState(), DEFAULT_STATE);
 });
