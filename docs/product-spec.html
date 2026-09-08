@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Karaoke App — Product Spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,440;9..144,560;9..144,650&family=Source+Sans+3:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink: #1c1726;
+    --ink-soft: #56506a;
+    --paper: #faf8fc;
+    --surface: #f1edf7;
+    --surface-line: #e6dff2;
+    --accent: #6d4fe0;
+    --accent-soft: #efe9fd;
+    --accent-ink: #4a35a8;
+    --gold: #96700f;
+    --good: #2f7a52;
+    --good-soft: #e4f3ea;
+    --muted: #8a8298;
+    --line: rgba(28, 23, 38, 0.13);
+    --shadow: 0 1px 2px rgba(28, 23, 38, 0.06);
+    --font-display: "Fraunces", ui-serif, Georgia, serif;
+    --font-body: "Source Sans 3", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f1eefc;
+      --ink-soft: #bcb2d8;
+      --paper: #150f20;
+      --surface: #1e1830;
+      --surface-line: #2c2440;
+      --accent: #a58cff;
+      --accent-soft: rgba(165, 140, 255, 0.14);
+      --accent-ink: #cabcff;
+      --gold: #e3bd6c;
+      --good: #6cc79a;
+      --good-soft: rgba(108, 199, 154, 0.13);
+      --muted: #7c7391;
+      --line: rgba(241, 238, 252, 0.14);
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent-ink); }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; color: var(--ink); }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--accent-ink);
+  }
+
+  /* ---------- Masthead ---------- */
+
+  .masthead {
+    border-bottom: 1px solid var(--line);
+    padding: 3.4rem 1.5rem 2.6rem;
+  }
+
+  .masthead-inner {
+    max-width: 78rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  .masthead h1 {
+    margin: 0;
+    font-size: clamp(2.4rem, 5vw, 3.6rem);
+    font-weight: 650;
+    font-optical-sizing: auto;
+    letter-spacing: -0.01em;
+  }
+
+  .masthead .tagline {
+    margin: 0;
+    max-width: 46rem;
+    font-size: 1.18rem;
+    color: var(--ink-soft);
+  }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.7rem;
+    margin-top: 0.6rem;
+  }
+
+  .meta-chip {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.02em;
+    color: var(--ink-soft);
+    background: var(--surface);
+    border: 1px solid var(--surface-line);
+    border-radius: 999px;
+    padding: 0.32rem 0.8rem;
+  }
+
+  /* ---------- Page frame: running order + article ---------- */
+
+  .frame {
+    max-width: 78rem;
+    margin: 0 auto;
+    padding: 2.6rem 1.5rem 5rem;
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    gap: 3.2rem;
+    align-items: start;
+  }
+
+  @media (max-width: 900px) {
+    .frame { grid-template-columns: 1fr; }
+  }
+
+  nav.running-order {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+  }
+
+  @media (max-width: 900px) {
+    nav.running-order { position: static; }
+  }
+
+  .running-order h2 {
+    margin: 0 0 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .running-order ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .running-order li { margin: 0; }
+
+  .running-order a {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+    padding: 0.42rem 0 0.42rem 0.9rem;
+    margin-left: -1px;
+    border-left: 2px solid transparent;
+    text-decoration: none;
+    color: var(--ink-soft);
+    font-size: 0.89rem;
+  }
+
+  .running-order a:hover {
+    color: var(--ink);
+    border-left-color: var(--accent);
+  }
+
+  .running-order .idx {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  article { min-width: 0; }
+
+  section.track {
+    padding: 2.4rem 0;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 3.4rem minmax(0, 1fr);
+    gap: 1.6rem;
+  }
+
+  section.track:first-child { border-top: none; padding-top: 0; }
+
+  @media (max-width: 640px) {
+    section.track { grid-template-columns: 1fr; gap: 0.6rem; }
+  }
+
+  .track-num {
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    padding-top: 0.35rem;
+  }
+
+  .track-body { max-width: 42rem; }
+
+  .track-body h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.55rem;
+    font-weight: 560;
+  }
+
+  .track-body p { margin: 0 0 0.9rem; color: var(--ink); }
+  .track-body p:last-child { margin-bottom: 0; }
+  .track-body .lede { color: var(--ink-soft); font-size: 1.03rem; }
+
+  /* ---------- Who it's for cards ---------- */
+
+  .who-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1rem;
+    max-width: none;
+  }
+
+  @media (max-width: 720px) {
+    .who-grid { grid-template-columns: 1fr; }
+  }
+
+  .who-card {
+    background: var(--surface);
+    border: 1px solid var(--surface-line);
+    border-radius: 10px;
+    padding: 1.2rem 1.3rem;
+  }
+
+  .who-card h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1.02rem;
+    font-weight: 600;
+    font-family: var(--font-body);
+    color: var(--accent-ink);
+  }
+
+  .who-card p { margin: 0; font-size: 0.94rem; color: var(--ink-soft); }
+
+  /* ---------- Flow steps ---------- */
+
+  .flow {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-width: 42rem;
+    position: relative;
+  }
+
+  .flow li {
+    position: relative;
+    padding: 0 0 1.5rem 2.6rem;
+    border-left: 1px solid var(--surface-line);
+    margin-left: 0.9rem;
+  }
+
+  .flow li:last-child { padding-bottom: 0; border-left-color: transparent; }
+
+  .flow .dot {
+    position: absolute;
+    left: -0.9rem;
+    top: 0;
+    width: 1.8rem;
+    height: 1.8rem;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .flow strong { color: var(--ink); }
+  .flow p { margin: 0.25rem 0 0; color: var(--ink-soft); font-size: 0.96rem; }
+
+  /* ---------- Feature groups ---------- */
+
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1rem;
+    max-width: none;
+  }
+
+  @media (max-width: 720px) {
+    .feature-grid { grid-template-columns: 1fr; }
+  }
+
+  .feature-card {
+    border: 1px solid var(--surface-line);
+    border-radius: 10px;
+    padding: 1.2rem 1.3rem 1.3rem;
+    background: var(--paper);
+  }
+
+  .feature-card h3 {
+    margin: 0 0 0.7rem;
+    font-family: var(--font-body);
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .feature-card h3::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: none;
+  }
+
+  .feature-card ul {
+    margin: 0;
+    padding-left: 1.1rem;
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+  }
+
+  .feature-card li { margin-bottom: 0.4rem; }
+  .feature-card li:last-child { margin-bottom: 0; }
+  .feature-card li::marker { color: var(--muted); }
+
+  /* ---------- Non-goals (quiet list) ---------- */
+
+  .quiet-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-width: 42rem;
+  }
+
+  .quiet-list li {
+    display: flex;
+    gap: 0.7rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-soft);
+    font-size: 0.95rem;
+  }
+
+  .quiet-list li:last-child { border-bottom: none; }
+
+  .quiet-list .mark {
+    font-family: var(--font-mono);
+    color: var(--muted);
+    flex: none;
+  }
+
+  /* ---------- Platform table ---------- */
+
+  .table-wrap { overflow-x: auto; max-width: 100%; }
+
+  table.platforms {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 32rem;
+    font-size: 0.93rem;
+  }
+
+  table.platforms th, table.platforms td {
+    text-align: left;
+    padding: 0.7rem 1rem 0.7rem 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+
+  table.platforms th {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  table.platforms td.platform-name {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  table.platforms td.notes { color: var(--ink-soft); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    padding: 0.24rem 0.65rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .pill::before {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+  }
+
+  .pill.done { background: var(--good-soft); color: var(--good); }
+  .pill.done::before { background: var(--good); }
+
+  .pill.pending { background: var(--accent-soft); color: var(--gold); }
+  .pill.pending::before { background: var(--gold); }
+
+  .pill.not-started { background: var(--surface); color: var(--muted); border: 1px solid var(--surface-line); }
+  .pill.not-started::before { background: var(--muted); }
+
+  /* ---------- Where things stand ---------- */
+
+  .stand-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.6rem;
+    max-width: none;
+  }
+
+  @media (max-width: 640px) {
+    .stand-cols { grid-template-columns: 1fr; }
+  }
+
+  .stand-cols h3 {
+    margin: 0 0 0.6rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+
+  .stand-cols .shipped h3 { color: var(--good); }
+  .stand-cols .open h3 { color: var(--gold); }
+
+  .stand-cols ul { margin: 0; padding-left: 1.15rem; font-size: 0.93rem; color: var(--ink-soft); }
+  .stand-cols li { margin-bottom: 0.5rem; }
+  .stand-cols li:last-child { margin-bottom: 0; }
+
+  /* ---------- Open questions ---------- */
+
+  .questions { list-style: none; margin: 0; padding: 0; max-width: 42rem; counter-reset: q; }
+
+  .questions li {
+    counter-increment: q;
+    padding: 1.1rem 0;
+    border-bottom: 1px dashed var(--surface-line);
+    position: relative;
+    padding-left: 2.4rem;
+  }
+
+  .questions li:last-child { border-bottom: none; padding-bottom: 0; }
+  .questions li:first-child { padding-top: 0; }
+
+  .questions li::before {
+    content: counter(q, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 1.15rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--accent-ink);
+  }
+
+  .questions li:first-child::before { top: 0.05rem; }
+
+  .questions strong { display: block; margin-bottom: 0.25rem; color: var(--ink); font-size: 1rem; }
+  .questions span { color: var(--ink-soft); font-size: 0.94rem; }
+
+  /* ---------- Further reading ---------- */
+
+  .reading-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .reading-list a {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    text-decoration: none;
+    background: var(--surface);
+    border: 1px solid var(--surface-line);
+    border-radius: 8px;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.9rem;
+    color: var(--ink);
+  }
+
+  .reading-list a:hover { border-color: var(--accent); color: var(--accent-ink); }
+
+  .reading-list .filename { font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); }
+
+  footer.colophon {
+    max-width: 78rem;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 3rem;
+    color: var(--muted);
+    font-size: 0.82rem;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    a, .running-order a { transition: color 120ms ease, border-color 120ms ease; }
+  }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="masthead-inner">
+    <p class="eyebrow">Product Spec · Karaoke App</p>
+    <h1>Karaoke App</h1>
+    <p class="tagline">A self-hosted karaoke system for house parties — guests join from their own
+      phones over WiFi, search a local song library, queue songs, and (if allowed) steer
+      playback. No install, no accounts, no per-song setup.</p>
+    <div class="meta-row">
+      <span class="meta-chip">doc type: product spec</span>
+      <span class="meta-chip">status: living draft</span>
+      <span class="meta-chip">audience: external brainstorm partners</span>
+      <span class="meta-chip">host platform: Windows (Linux/macOS planned)</span>
+    </div>
+  </div>
+</header>
+
+<div class="frame">
+
+  <nav class="running-order" aria-label="Running order">
+    <h2>Running order</h2>
+    <ol>
+      <li><a href="#one-liner"><span class="idx">01</span> One-liner</a></li>
+      <li><a href="#problem"><span class="idx">02</span> The problem</a></li>
+      <li><a href="#solution"><span class="idx">03</span> The solution</a></li>
+      <li><a href="#who"><span class="idx">04</span> Who it's for</a></li>
+      <li><a href="#flow"><span class="idx">05</span> How it works</a></li>
+      <li><a href="#features"><span class="idx">06</span> Feature set</a></li>
+      <li><a href="#nongoals"><span class="idx">07</span> Non-goals</a></li>
+      <li><a href="#platforms"><span class="idx">08</span> Platform status</a></li>
+      <li><a href="#stand"><span class="idx">09</span> Where things stand</a></li>
+      <li><a href="#questions"><span class="idx">10</span> Open questions</a></li>
+      <li><a href="#reading"><span class="idx">11</span> Further reading</a></li>
+    </ol>
+  </nav>
+
+  <article>
+
+    <section class="track" id="one-liner">
+      <div class="track-num">01</div>
+      <div class="track-body">
+        <h2>One-liner</h2>
+        <p class="lede">Turn any Windows laptop + TV into a full karaoke setup: guests join from
+          their own phones over WiFi, search a local song library, queue up songs, and — if
+          given permission — control playback.</p>
+      </div>
+    </section>
+
+    <section class="track" id="problem">
+      <div class="track-num">02</div>
+      <div class="track-body">
+        <h2>The problem</h2>
+        <p>Karaoke nights with a shared song library usually mean one of: a single person
+          hunched over a laptop as DJ, fielding requests all night; a commercial karaoke box
+          or subscription service with a limited or paid catalog; or physical discs/hardware
+          that's a hassle to source and manage.</p>
+        <p>None of these let guests self-serve — browse, queue, and get realistic control (key,
+          speed) — from a device they already have in their pocket.</p>
+      </div>
+    </section>
+
+    <section class="track" id="solution">
+      <div class="track-num">03</div>
+      <div class="track-body">
+        <h2>The solution</h2>
+        <p>One machine (the "host") does three jobs at once: web server, media player, and
+          display driver to the TV. It indexes a folder of karaoke video files the host owns.
+          Guests connect their phones to the host's WiFi/hotspot, open a webapp — a browser tab
+          that installs like an app — search the library, and add songs to a shared, ordered
+          queue.</p>
+        <p>The TV automatically plays through the queue. An admin (PIN-gated, not a real
+          account system) can nudge the key/speed of the currently playing song, reorder the
+          queue, or change what's open to everyone vs. admin-only. If a requested song isn't in
+          the library, guests can search YouTube and pull it in on the spot — downloaded,
+          tagged, and queued automatically.</p>
+      </div>
+    </section>
+
+    <section class="track" id="who">
+      <div class="track-num">04</div>
+      <div class="track-body">
+        <h2>Who it's for</h2>
+        <div class="who-grid">
+          <div class="who-card">
+            <h3>The host</h3>
+            <p>Owns the laptop, the TV, the song library, and the WiFi/hotspot. Wants a "start
+              it once, mostly ignore it" experience.</p>
+          </div>
+          <div class="who-card">
+            <h3>Guests</h3>
+            <p>Anyone at the party with a phone and no interest in installing anything. They
+              scan a QR code once and they're in.</p>
+          </div>
+          <div class="who-card">
+            <h3>Casual admins</h3>
+            <p>The host, or someone handed the PIN, who occasionally skips a bad pick, reorders
+              the queue, or nudges the pitch down for a rough singer.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="track" id="flow">
+      <div class="track-num">05</div>
+      <div class="track-body">
+        <h2>How it works</h2>
+        <ol class="flow">
+          <li><span class="dot">1</span><strong>Host setup.</strong>
+            <p>Double-click a launcher. First run asks which folder the karaoke files live in.
+              The server starts, and a browser window opens showing the "control center" —
+              search, queue, and admin tools — for the host's own laptop.</p></li>
+          <li><span class="dot">2</span><strong>TV display.</strong>
+            <p>A second window (mpv, the video player) opens fullscreen — drag this one onto
+              the TV. Idle, it shows a generated QR screen; the moment something's queued, it
+              switches to playing it.</p></li>
+          <li><span class="dot">3</span><strong>Guests join.</strong>
+            <p>Connect to the host's WiFi/hotspot, scan the QR code (or type the printed URL),
+              and land on a mobile-first webapp — no install required.</p></li>
+          <li><span class="dot">4</span><strong>Search &amp; queue.</strong>
+            <p>Guests search the library — fuzzy matching, typos forgiven — and tap a result to
+              add it. If nothing local matches, "Search YouTube" appears.</p></li>
+          <li><span class="dot">5</span><strong>Playback.</strong>
+            <p>Songs play in queue order automatically. A persistent "now playing" bar shows
+              title/artist/art and, if allowed, play/pause/skip.</p></li>
+          <li><span class="dot">6</span><strong>Admin.</strong>
+            <p>The correct 4-digit PIN — regenerated every server start, visible only to the
+              host — unlocks reordering, removal, key/speed control, and the settings that
+              decide what's open to everyone.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="track" id="features">
+      <div class="track-num">06</div>
+      <div class="track-body">
+        <h2>Current feature set</h2>
+        <p class="lede">Everything below is shipped and working on Windows, not aspirational.</p>
+      </div>
+    </section>
+
+    <section class="track">
+      <div class="track-num"></div>
+      <div class="track-body" style="max-width:none;">
+        <div class="feature-grid">
+          <div class="feature-card">
+            <h3>Search &amp; queue</h3>
+            <ul>
+              <li>Fuzzy search across the local library (artist/title), instant results</li>
+              <li>Tap-to-add; server-authoritative FIFO queue shared live across every phone</li>
+              <li>Drag-and-drop reordering and removal, open to everyone by default (admin can
+                restrict)</li>
+              <li>Race-safe reordering — a concurrent add/remove can't silently scramble a
+                drag-and-drop</li>
+            </ul>
+          </div>
+          <div class="feature-card">
+            <h3>Playback</h3>
+            <ul>
+              <li>Real video/audio playback on the host's TV via mpv</li>
+              <li>Auto-advance through the queue (toggle-able), manual skip, play/pause</li>
+              <li>Independent live key (pitch) and speed (tempo) adjustment</li>
+              <li>Generated idle screen — looping animation, ambient audio, join + WiFi QR —
+                whenever the queue's empty</li>
+            </ul>
+          </div>
+          <div class="feature-card">
+            <h3>Access &amp; permissions</h3>
+            <ul>
+              <li>No accounts — a random PIN each session gates admin actions</li>
+              <li>Queue controls, playback controls, and YouTube downloads each independently
+                toggle between open and admin-only</li>
+            </ul>
+          </div>
+          <div class="feature-card">
+            <h3>YouTube fallback</h3>
+            <ul>
+              <li>Search, preview, confirm/edit artist &amp; title, download straight into the
+                library</li>
+              <li>Auto-tagged via MusicBrainz, with a Yandex Music fallback for Russian/CIS
+                titles</li>
+              <li>Full kill switch, independent of the admin-only restriction</li>
+            </ul>
+          </div>
+          <div class="feature-card">
+            <h3>Guest experience polish</h3>
+            <ul>
+              <li>Installable as a home-screen app (iOS/Android), full-screen, no browser
+                chrome</li>
+              <li>Light/dark theme toggle; English, German, and Russian UI</li>
+              <li>In-app QR modal — no walking over to the TV to find the join code</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="track" id="nongoals">
+      <div class="track-num">07</div>
+      <div class="track-body">
+        <h2>What it deliberately doesn't do</h2>
+        <ul class="quiet-list">
+          <li><span class="mark">—</span>No real accounts or authentication. The PIN is a
+            courtesy gate for people already in the room, not access control against a real
+            attacker.</li>
+          <li><span class="mark">—</span>No song library management UI. The library is
+            read-only from the host's configured folder, outside the YouTube fallback.</li>
+          <li><span class="mark">—</span>No internet-facing exposure. LAN/hotspot only, by
+            design.</li>
+          <li><span class="mark">—</span>No offline mode. The app is inherently live
+            (WebSocket-driven shared state); there's nothing meaningful to cache.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="track" id="platforms">
+      <div class="track-num">08</div>
+      <div class="track-body" style="max-width:none;">
+        <h2>Platform status</h2>
+        <div class="table-wrap">
+          <table class="platforms">
+            <thead>
+              <tr><th>Platform</th><th>Status</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="platform-name">Windows</td>
+                <td><span class="pill done">Working</span></td>
+                <td class="notes">Hotspot, mpv playback, pitch-shift, full feature set.
+                  Real-hardware verification (TV, multiple phones, latency under load) still
+                  pending.</td>
+              </tr>
+              <tr>
+                <td class="platform-name">Linux</td>
+                <td><span class="pill not-started">Not started</span></td>
+                <td class="notes">Networking (<code>nmcli</code>) expected to be
+                  straightforward; needs its own mpv/rubberband and CPU-load validation.</td>
+              </tr>
+              <tr>
+                <td class="platform-name">macOS</td>
+                <td><span class="pill not-started">Not started</span></td>
+                <td class="notes">No OS API for programmatic hotspot creation — will need
+                  "join an existing network" mode or a documented manual setup step. Main
+                  source of schedule/design risk.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="track" id="stand">
+      <div class="track-num">09</div>
+      <div class="track-body" style="max-width:none;">
+        <h2>Where things stand</h2>
+        <p>Everything through "make it actually work end-to-end on Windows" is built. What's
+          left is roughly in order of what's blocking a "ready to hand to a stranger" release.</p>
+        <div class="stand-cols">
+          <div class="shipped">
+            <h3>Shipped</h3>
+            <ul>
+              <li>Song indexing and search</li>
+              <li>Shared, live-synced queue</li>
+              <li>Real mpv playback with pitch/speed control</li>
+              <li>PIN/admin flow and QR-based joining</li>
+              <li>YouTube download fallback</li>
+              <li>Installable webapp (PWA)</li>
+            </ul>
+          </div>
+          <div class="open">
+            <h3>Still open</h3>
+            <ul>
+              <li>Real-hardware, party-scale verification session</li>
+              <li>Background/tray experience — no visible console window</li>
+              <li>Final UX for media folder selection</li>
+              <li>Linux and macOS adapters, not yet started</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="track" id="questions">
+      <div class="track-num">10</div>
+      <div class="track-body">
+        <h2>Open questions worth brainstorming</h2>
+        <p class="lede">Genuinely undecided — good material for outside input.</p>
+        <ol class="questions">
+          <li><strong>Should the server run invisibly?</strong>
+            <span>Background service or tray icon instead of a console window, even a
+              minimized one — what's the simplest version worth building?</span></li>
+          <li><strong>Is a PIN-based "courtesy admin" model right?</strong>
+            <span>Or would people want something more structured — the host always admin
+              automatically, multiple admin levels, per-song veto power?</span></li>
+          <li><strong>What should happen on macOS?</strong>
+            <span>No programmatic hotspot path exists — manual Internet Sharing instructions,
+              requiring an existing home WiFi network, or something else?</span></li>
+          <li><strong>Is YouTube download the right "song missing" fallback?</strong>
+            <span>Are there other sources worth supporting — other platforms, letting a guest
+              upload their own file?</span></li>
+          <li><strong>What's missing from the guest experience?</strong>
+            <span>Song previews, favoriting/history, a "my songs" view, a singer name attached
+              to a queue entry, duet/multi-mic support?</span></li>
+          <li><strong>Is there appetite beyond a single house party?</strong>
+            <span>Bars, events, multi-room setups — and if so, what breaks first at that scale:
+              the single-process design, in-memory-only state, LAN-only networking?</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="track" id="reading">
+      <div class="track-num">11</div>
+      <div class="track-body" style="max-width:none;">
+        <h2>Further reading</h2>
+        <ul class="reading-list">
+          <li><a href="./product-spec.md">Markdown source <span class="filename">product-spec.md</span></a></li>
+          <li><a href="../README.md">Setup &amp; installation <span class="filename">README.md</span></a></li>
+          <li><a href="../plan.md">Full design log <span class="filename">plan.md</span></a></li>
+          <li><a href="../CLAUDE.md">Technical reference <span class="filename">CLAUDE.md</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+  </article>
+</div>
+
+<footer class="colophon">
+  Karaoke App — Product Spec. Generated documentation, kept alongside <code>product-spec.md</code> in <code>docs/</code>.
+</footer>
+
+</body>
+</html>
