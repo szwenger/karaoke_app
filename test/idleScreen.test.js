@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { buildIdleScreen, buildComposeArgs, escapeDrawtext } = require('../src/idleScreen');
+const { buildIdleScreen, buildComposeArgs, escapeDrawtext, BACKGROUND_VIDEO_PATH } = require('../src/idleScreen');
 
 // `runner` is injected everywhere below (same pattern as thumbnails.js's injectable
 // `extract`/songIndex.js's injectable `probe`) so none of this depends on a real ffmpeg
@@ -30,7 +30,7 @@ test('escapeDrawtext escapes backslashes and single quotes for ffmpeg drawtext',
 
 test('buildComposeArgs includes drawtext with fontfile when a font path is given', () => {
   const args = buildComposeArgs({
-    blobPaths: ['b0.png', 'b1.png', 'b2.png'],
+    backgroundVideoPath: 'bg.mp4',
     appQrPath: 'qr-app.png',
     wifiQrPath: null,
     fontPath: 'C:/Windows/Fonts/arial.ttf',
@@ -42,11 +42,12 @@ test('buildComposeArgs includes drawtext with fontfile when a font path is given
   assert.match(filterComplex, /drawtext/);
   assert.match(filterComplex, /fontfile='C\\:\/Windows\/Fonts\/arial\.ttf'/);
   assert.match(filterComplex, /Scan to join/);
+  assert.ok(args.includes('bg.mp4'));
 });
 
 test('buildComposeArgs omits drawtext entirely when drawText is false or fontPath is null', () => {
   const args = buildComposeArgs({
-    blobPaths: ['b0.png', 'b1.png', 'b2.png'],
+    backgroundVideoPath: 'bg.mp4',
     appQrPath: 'qr-app.png',
     wifiQrPath: null,
     fontPath: null,
@@ -60,7 +61,7 @@ test('buildComposeArgs omits drawtext entirely when drawText is false or fontPat
 
 test('buildComposeArgs overlays both QR codes side by side when a WiFi QR is present', () => {
   const args = buildComposeArgs({
-    blobPaths: ['b0.png', 'b1.png', 'b2.png'],
+    backgroundVideoPath: 'bg.mp4',
     appQrPath: 'qr-app.png',
     wifiQrPath: 'qr-wifi.png',
     fontPath: null,
@@ -70,10 +71,21 @@ test('buildComposeArgs overlays both QR codes side by side when a WiFi QR is pre
   });
   const filterComplex = args[args.indexOf('-filter_complex') + 1];
   const overlayCount = (filterComplex.match(/overlay=/g) || []).length;
-  // 3 blobs + 2 QR codes = 5 overlays
-  assert.equal(overlayCount, 5);
+  assert.equal(overlayCount, 2);
   assert.ok(args.includes('qr-app.png'));
   assert.ok(args.includes('qr-wifi.png'));
+});
+
+test('buildComposeArgs defaults to the committed BACKGROUND_VIDEO_PATH asset', () => {
+  const args = buildComposeArgs({
+    appQrPath: 'qr-app.png',
+    wifiQrPath: null,
+    fontPath: null,
+    ssid: null,
+    outPath: 'out.mp4',
+    drawText: false,
+  });
+  assert.ok(args.includes(BACKGROUND_VIDEO_PATH));
 });
 
 test('buildIdleScreen returns the output path when every ffmpeg call succeeds', async () => {
@@ -88,8 +100,7 @@ test('buildIdleScreen returns the output path when every ffmpeg call succeeds', 
       { runner },
     );
     assert.equal(result, outPath);
-    // 3 blobs + compose pass
-    assert.ok(runner.calls.length >= 4);
+    assert.ok(runner.calls.length >= 1);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
