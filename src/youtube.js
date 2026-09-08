@@ -111,7 +111,20 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
       { timeout: 10 * 60_000 },
-      (err) => resolve(!err),
+      (err, stdout, stderr) => {
+        // The function itself still only ever resolves a boolean (never
+        // throws — see the doc comment above), but a bare `false` gave no
+        // way to find out *why* a real download failed short of adding
+        // ad-hoc instrumentation after the fact. yt-dlp puts its actual
+        // failure reason (bot-check, age/region block, no PATH match, disk
+        // error, etc.) on stderr, so log it here — this is what shows up in
+        // the console window launch.bat opens (un-minimize it to read it).
+        if (err) {
+          console.error(`YouTube download failed for video ${videoId}:`, err.message);
+          if (stderr) console.error(stderr.trim());
+        }
+        resolve(!err);
+      },
     );
   });
 }

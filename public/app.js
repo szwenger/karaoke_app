@@ -213,8 +213,11 @@
     if (!canOfferYoutube) {
       // Clear any stale YouTube results from a previous query/state — this
       // covers the input changing, local results reappearing, and the kill
-      // switch flipping off, all in one place.
-      renderYoutubeResults([], true);
+      // switch flipping off, all in one place. Uses clearYoutubeResults(),
+      // not renderYoutubeResults([]) — the latter unhides #youtube-empty
+      // with "No YouTube results.", which is only true once a search has
+      // actually run, not just because the prompt itself isn't showing.
+      clearYoutubeResults();
     }
   }
 
@@ -237,7 +240,7 @@
     }
 
     input.addEventListener('input', () => {
-      renderYoutubeResults([]); // stale results for the previous query, not this one
+      clearYoutubeResults(); // stale results for the previous query, not this one
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 250);
     });
@@ -296,6 +299,22 @@
   // "yt-dlp isn't installed on the host" — both look identical as an empty
   // array, but silently showing "No results" for the latter is exactly what
   // made a real test pass look like "clicking did nothing."
+  // Resets the YouTube results area to nothing-shown — used whenever there's
+  // no completed search to report on (query changed, local results came
+  // back, the prompt itself is hidden, the kill switch flipped off). Distinct
+  // from renderYoutubeResults([], ...), which means "we searched and found
+  // zero results" and shows #youtube-empty's message accordingly — collapsing
+  // the two previously made "No YouTube results." flash on every keystroke.
+  function clearYoutubeResults() {
+    state.lastYoutubeResults = [];
+    const list = document.getElementById('youtube-results');
+    const empty = document.getElementById('youtube-empty');
+    list.hidden = true;
+    list.innerHTML = '';
+    empty.hidden = true;
+    empty.textContent = '';
+  }
+
   function renderYoutubeResults(results, ytDlpAvailable = true) {
     state.lastYoutubeResults = results;
     const list = document.getElementById('youtube-results');
@@ -324,7 +343,11 @@
       if (!q) return;
       button.disabled = true;
       try {
-        const { results, ytDlpAvailable } = await api('GET', `/api/youtube/search?q=${encodeURIComponent(q)}`);
+        // Always bias the YouTube query toward karaoke versions — the app's
+        // whole point is karaoke tracks, and a bare artist/title search
+        // mostly surfaces original music videos instead.
+        const ytQuery = `${q} Karaoke`;
+        const { results, ytDlpAvailable } = await api('GET', `/api/youtube/search?q=${encodeURIComponent(ytQuery)}`);
         renderYoutubeResults(results, ytDlpAvailable);
       } catch (err) {
         showToast(err.message);
@@ -510,6 +533,15 @@
           await api('DELETE', `/api/queue/${encodeURIComponent(removeId)}`);
         } catch (err) {
           showToast(err.message);
+          // A 404 here means this row is stale — the item was already
+          // dequeued server-side (most likely: it started playing) but the
+          // WS 'queue' broadcast that should have removed it never reached
+          // this client (e.g. a backgrounded phone tab silently missing a
+          // message). Refetching resyncs the UI to reality instead of
+          // leaving a dead row that will just 404 again on every retry —
+          // same refetch-and-retry pattern already used for a 409 reorder
+          // conflict in onQueueReordered() above.
+          await refreshQueue();
         }
         return;
       }
@@ -604,6 +636,14 @@
 
   // ---- WebSocket ----
 
+  // Tracks the current socket so a resume-from-background reconnect (see
+  // initVisibilityResync below) can tell its own stale socket's 'close'
+  // handler "a newer connection already replaced you, don't also schedule
+  // your own reconnect" — without this, forcing a reconnect on resume would
+  // leave a second, redundant socket connecting 2s later on every
+  // background/foreground cycle.
+  let activeWs = null;
+
   function updateConnectionDot() {
     const dot = document.getElementById('connection-dot');
     dot.classList.toggle('connected', state.connected);
@@ -614,6 +654,7 @@
   function connectWebSocket() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}`);
+    activeWs = ws;
 
     ws.addEventListener('open', () => {
       state.connected = true;
@@ -653,12 +694,35 @@
     });
 
     ws.addEventListener('close', () => {
+      if (activeWs !== ws) return; // superseded by a newer connection already, e.g. a visibility-resume reconnect
       state.connected = false;
       updateConnectionDot();
       setTimeout(connectWebSocket, 2000);
     });
 
     ws.addEventListener('error', () => ws.close());
+  }
+
+  // Mobile browsers can suspend a backgrounded tab's JS/timers (screen
+  // locked, app switched away — the normal way this app is actually used,
+  // phone in hand at a party) without ever delivering the socket's 'close'
+  // event, so a state change broadcast while backgrounded (e.g. the queue
+  // update when a song starts playing) can be silently missed even though
+  // the socket looks "connected" once the tab is foregrounded again. Force a
+  // fresh connection whenever the page becomes visible, which re-syncs
+  // everything via the normal four-message burst rather than trusting a
+  // socket that might be a zombie. Found investigating a real report: a
+  // queue item stayed visible (and un-removable, 404ing on delete) after it
+  // had already started playing — see also the 404 self-heal in
+  // initQueue()'s remove handler above, which fixes the same underlying
+  // staleness for whoever hits it before this resync kicks in.
+  function initVisibilityResync() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const stale = activeWs;
+      connectWebSocket();
+      if (stale) stale.close();
+    });
   }
 
   // ---- Admin ----
@@ -840,6 +904,91 @@
     });
   }
 
+  // ---- Install banner ("Add to Home Screen") ----
+
+  const INSTALL_DISMISSED_KEY = 'karaoke.installBannerDismissed';
+  // Tracks which message is currently showing ('ios' | 'android' | null) so
+  // updateInstallBannerText() can re-apply the right translation key on a
+  // language switch — see the i18n:applied listener in initLanguage() below.
+  let installBannerKind = null;
+
+  function isStandaloneDisplay() {
+    return window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+  }
+
+  function updateInstallBannerText() {
+    if (!installBannerKind) return;
+    const key = installBannerKind === 'ios' ? 'install.iosBannerText' : 'install.androidBannerText';
+    document.getElementById('install-banner-text').textContent = t(key);
+  }
+
+  // Neither iOS nor Android lets a page trigger its own "install"/"add to
+  // home screen" flow without a real user gesture on an in-page control —
+  // there is no way to auto-prompt this from a QR-code scan or a page load
+  // on either platform (a deliberate browser security boundary, not
+  // something this app can work around). This banner is the closest
+  // achievable substitute: plain instructions on iOS (Safari exposes no
+  // programmatic install API at all), a real native install prompt on
+  // Android (via the browser's own beforeinstallprompt event, still only
+  // fireable from a tap on this banner's button).
+  function initInstallBanner() {
+    const banner = document.getElementById('install-banner');
+    const actionButton = document.getElementById('install-banner-action');
+    const dismissButton = document.getElementById('install-banner-dismiss');
+
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(INSTALL_DISMISSED_KEY) === '1';
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+    if (dismissed || isStandaloneDisplay()) return;
+
+    function dismiss() {
+      banner.hidden = true;
+      installBannerKind = null;
+      try {
+        localStorage.setItem(INSTALL_DISMISSED_KEY, '1');
+      } catch {
+        // per-viewer convenience only
+      }
+    }
+    dismissButton.addEventListener('click', dismiss);
+
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    if (isIos) {
+      installBannerKind = 'ios';
+      updateInstallBannerText();
+      banner.hidden = false;
+      return;
+    }
+
+    // Android/Chrome only: capture the browser's own install prompt instead
+    // of showing instructions. Nothing fires this event at all on iOS
+    // Safari or desktop browsers without install support, so the banner
+    // simply never appears there — no separate "unsupported" messaging
+    // needed.
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBannerKind = 'android';
+      updateInstallBannerText();
+      actionButton.hidden = false;
+      banner.hidden = false;
+    });
+
+    actionButton.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      actionButton.disabled = true;
+      await deferredPrompt.prompt();
+      deferredPrompt = null;
+      dismiss();
+    });
+
+    window.addEventListener('appinstalled', dismiss);
+  }
+
   // ---- QR modal ----
 
   // Same data mpv's own generated idle screen shows (GET /api/admin/display-info,
@@ -892,6 +1041,7 @@
       renderNowPlaying();
       updateConnectionDot();
       updateAdminUI();
+      updateInstallBannerText();
     });
   }
 
@@ -910,6 +1060,7 @@
     initAdmin();
     initAdminSettings();
     initQrModal();
+    initInstallBanner();
     renderSearchResults([]);
     renderNowPlaying();
     updateConnectionDot();
@@ -917,5 +1068,6 @@
     updateYoutubeVisibility();
     checkAdminSession();
     connectWebSocket();
+    initVisibilityResync();
   });
 })();

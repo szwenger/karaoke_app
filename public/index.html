@@ -2,9 +2,29 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>Karaoke Queue</title>
   <link rel="stylesheet" href="/styles.css" />
+
+  <!-- PWA / "Add to Home Screen" (iOS + Android) — see plan.md's dated Interim
+       section for how this was built. display: standalone (from manifest.json)
+       plus the apple-mobile-web-app-* tags below is what gets iOS Safari to
+       launch this full-screen with no browser chrome, like a real app, once
+       added to the home screen; none of this affects the normal browser-tab
+       experience for anyone who doesn't add it. -->
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icons/favicon-32.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)" />
+  <!-- iOS Safari has never adopted the standard `display: standalone` from
+       manifest.json — this trio is the only thing that actually makes it
+       launch full-screen from the home screen icon (confirmed against
+       current iOS Safari behavior, not assumed from outdated docs; Android
+       Chrome already honors the manifest alone and ignores these). -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Karaoke" />
 </head>
 <body>
   <header class="app-header">
@@ -21,6 +41,20 @@
       <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
     </div>
   </header>
+
+  <!-- Nudges toward "Add to Home Screen"/PWA install — see public/app.js's
+       initInstallBanner() and plan.md's dated Interim section for why this
+       exists: neither iOS nor Android can be auto-prompted from a QR code or
+       page load, a real user gesture is required everywhere, so this is the
+       closest achievable thing. Two different bodies/actions depending on
+       platform (iOS: instructions only, no API to trigger the native flow;
+       Android: a real install button via the browser's own prompt) share one
+       markup block, toggled by JS. -->
+  <div id="install-banner" class="install-banner" hidden>
+    <span id="install-banner-text"></span>
+    <button type="button" id="install-banner-action" class="install-banner-action" hidden data-i18n="install.installButton">Install</button>
+    <button type="button" id="install-banner-dismiss" class="icon-button" data-i18n-aria-label="install.dismiss" aria-label="Dismiss">✕</button>
+  </div>
 
   <div id="admin-modal" class="modal-overlay" hidden>
     <div class="modal">

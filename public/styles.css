@@ -54,6 +54,12 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 1rem 1rem 0.5rem;
+  /* apple-mobile-web-app-status-bar-style is "black-translucent" (see
+     index.html), which draws the status bar over the page instead of
+     reserving space for it — env(safe-area-inset-top) is the notch/status
+     bar height in that mode (0 in a normal browser tab, or on a non-notch
+     device), so max() keeps the existing 1rem everywhere else. */
+  padding-top: max(1rem, env(safe-area-inset-top));
 }
 
 .app-header h1 {
@@ -65,6 +71,52 @@ body {
   display: flex;
   align-items: center;
   gap: 0.6rem;
+}
+
+/* Install/"Add to Home Screen" nudge — see index.html for why this exists.
+   Sits directly under the header, above everything else, so it reads as
+   part of the page chrome rather than a transient toast. */
+.install-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 1rem 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.install-banner[hidden] {
+  display: none;
+}
+
+#install-banner-text {
+  flex: 1;
+}
+
+.install-banner-action {
+  flex-shrink: 0;
+  background: #fff;
+  color: var(--accent);
+  border: none;
+  border-radius: 0.4rem;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.install-banner-action[hidden] {
+  display: none;
+}
+
+.install-banner .icon-button {
+  flex-shrink: 0;
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
 }
 
 #lang-select {
@@ -568,6 +620,9 @@ body.playback-controls-visible .playback-controls-only {
   background: var(--surface);
   border-top: 1px solid var(--surface-2);
   padding: 0.6rem 1rem;
+  /* Same env(safe-area-inset-*) reasoning as .app-header above, but for the
+     home-indicator strip at the bottom of a notched iPhone. */
+  padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
   box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.15);
 }
 
@@ -576,13 +631,15 @@ body.playback-controls-visible .playback-controls-only {
 }
 
 /* Room for the fixed bar so it doesn't cover the last queue item or the
-   toast (see .toast below). */
+   toast (see .toast below) — plus env(safe-area-inset-bottom) since the bar
+   itself grows by that much on a notched iPhone in standalone mode (see its
+   padding-bottom above). */
 body.now-playing-bar-visible {
-  padding-bottom: 5rem;
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 }
 
 body.now-playing-bar-visible .toast {
-  bottom: 4.5rem;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
 }
 
 .now-playing-thumb {

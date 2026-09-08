@@ -66,6 +66,10 @@
       'youtube.downloading': 'Downloading… this can take a minute.',
       'youtube.fieldsRequired': 'Artist and song name are both required.',
       'toast.downloadSuccess': 'Downloaded and added to queue',
+      'install.iosBannerText': 'Tap Share, then “Add to Home Screen” for the full app experience.',
+      'install.androidBannerText': 'Install this app for the full experience.',
+      'install.installButton': 'Install',
+      'install.dismiss': 'Dismiss',
     },
     de: {
       'app.title': 'Karaoke-Warteschlange',
@@ -122,6 +126,10 @@
       'youtube.downloading': 'Wird heruntergeladen… das kann eine Minute dauern.',
       'youtube.fieldsRequired': 'Künstler und Songname sind beide erforderlich.',
       'toast.downloadSuccess': 'Heruntergeladen und zur Warteschlange hinzugefügt',
+      'install.iosBannerText': 'Tippe auf „Teilen“ und dann auf „Zum Home-Bildschirm“ für die vollständige App-Erfahrung.',
+      'install.androidBannerText': 'Installiere diese App für die vollständige Erfahrung.',
+      'install.installButton': 'Installieren',
+      'install.dismiss': 'Schließen',
     },
     ru: {
       'app.title': 'Очередь Караоке',
@@ -178,6 +186,10 @@
       'youtube.downloading': 'Загрузка… это может занять минуту.',
       'youtube.fieldsRequired': 'Исполнитель и название песни обязательны.',
       'toast.downloadSuccess': 'Загружено и добавлено в очередь',
+      'install.iosBannerText': 'Нажмите «Поделиться», затем «На экран «Домой»» для полного удобства использования приложения.',
+      'install.androidBannerText': 'Установите это приложение для полного удобства использования.',
+      'install.installButton': 'Установить',
+      'install.dismiss': 'Закрыть',
     },
   };
 
