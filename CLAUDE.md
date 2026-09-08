@@ -746,14 +746,38 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   (`.cache/idle/idle.mp4`, covered by the existing `.cache/` gitignore entry — no new
   entry needed), via a single `ffmpeg` invocation, following the same `execFile`-based,
   never-throw convention as `src/thumbnails.js`/`src/songIndex.js`'s probe helpers:
-  - **Background**: 3 soft blurred colored circles drifting over a dark background —
-    deliberately matching `host.css`'s old `idle-drift` look (`--accent`/`--ok`/`--danger`
-    colors, staggered periods) rather than a generic gradient, because a first draft using
-    a flat `lavfi` gradient was explicitly rejected in favor of visual parity with what the
-    browser version already looked like. Built from a solid-color `lavfi` source shaped
-    into a circle via `geq`'s per-pixel alpha expression, softened with `gblur`, then
-    composited via `overlay` using **per-frame time expressions** for `x`/`y` (`overlay`
-    exposes `t` in seconds) so each blob drifts on its own independent, offset sine wave.
+  - **Background**: `assets/idle-background.mp4`, a real, pre-rendered 1920x1080/22s/30fps
+    video of `host.css`'s old `.idle-blob`/`idle-drift` animation (3 soft blurred circles in
+    `--accent`/`--ok`/`--danger`, `ease-in-out` drift+scale, staggered delays) — committed to
+    the repo like `public/icons/*.png`, not regenerated at boot. This replaced an earlier
+    version of this same feature that tried to approximate the same look purely inside this
+    file's own ffmpeg filtergraph (`geq` per-pixel alpha shaped into a circle, `gblur`,
+    `overlay` with per-frame sine-wave `x`/`y` expressions) — real user feedback after that
+    version shipped was that it "doesn't look as good and \[is\] kinda bloated" next to the
+    original CSS version; see `plan.md`'s dated Interim entry for the deferred discussion
+    that preceded this rewrite. `scripts/bake-idle-background.js` (a one-off dev tool, not
+    run at `npm install`/boot, same category as `scripts/generate-icons.ps1`) is what
+    produces that asset: it drives a real headless Chromium via Playwright — resolved from
+    npx's global cache rather than added as a project dependency, per this file's existing
+    "no browser-automation tooling is a project dependency" convention (see Commands above)
+    — over `scripts/idle-background-source.html` (a faithful, hand-ported copy of the old
+    `host.css` rule, at a fixed 1920x1080 canvas instead of viewport-relative units), pauses
+    every `Animation` returned by `document.getAnimations()` immediately after load, then for
+    each of the 660 output frames sets every animation's `currentTime` explicitly and takes a
+    screenshot — driving the *real* CSS timing function (still `ease-in-out`, not flattened
+    to `linear`) through Web Animations API's own interpolation frame-by-frame, rather than
+    recording wall-clock video and hoping frame timing lines up, which is also what makes the
+    result loop perfectly seamlessly (frame 660 would equal frame 0 exactly, by construction,
+    so it's never actually rendered) with no visible seam once mpv loops the composited
+    output. The frame PNGs are then encoded to the committed mp4 via one `ffmpeg -framerate
+    30 -i frame-%05d.png ...` call. Rerun this script (needs `npx -y playwright install
+    chromium` once first, if Chromium isn't already in npx's cache) only if the animation's
+    own look/timing changes — everything downstream (QR/text overlay, audio) doesn't need to
+    know or care that the background is now a decoded video input instead of a synthesized
+    `lavfi` color source; `buildComposeArgs()` just takes it as its first `-i`.
+    `IDLE_DURATION_SECONDS` (22) must stay equal to the baked asset's own duration — the
+    compose pass's output `-t` matches it 1:1 rather than looping/trimming, so the two are a
+    single source of truth split across two files by construction, not enforced by code.
   - **QR code(s)**: generated as real PNG files via `QRCode.toFile` (not `toDataURL` —
     this needs files on disk to `overlay`, not data URLs), then composited the same way.
   - **Text labels** (title, "Scan to join", "Join WiFi '&lt;ssid&gt;'"): `drawtext`,

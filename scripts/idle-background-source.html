@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!--
+  Source for scripts/bake-idle-background.js: reproduces public/host.css's old
+  .idle-blob / @keyframes idle-drift look (dark theme colors from
+  public/styles.css) as real CSS, rendered by a real browser and baked to a
+  static video once (assets/idle-background.mp4) rather than approximated via
+  hand-written ffmpeg geq/gblur filters — see CLAUDE.md's idle-screen entry
+  for why. Never served by the app itself; only opened by the bake script.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #111318; /* public/styles.css dark-theme --bg */
+  }
+
+  .idle-background {
+    position: fixed;
+    inset: 0;
+  }
+
+  .idle-blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(60px);
+    opacity: 0.55;
+    animation: idle-drift 22s ease-in-out infinite;
+  }
+
+  /* Same sizes/positions/colors/delays as the original public/host.css,
+     ported from rem (16px root) to px at this fixed 1920x1080 canvas. */
+  .idle-blob-1 {
+    width: 512px;
+    height: 512px;
+    top: -128px;
+    left: -96px;
+    background: #7c5cff; /* --accent */
+    animation-delay: 0s;
+  }
+
+  .idle-blob-2 {
+    width: 416px;
+    height: 416px;
+    bottom: -160px;
+    right: -64px;
+    background: #3ddc84; /* --ok */
+    animation-delay: -7s;
+  }
+
+  .idle-blob-3 {
+    width: 352px;
+    height: 352px;
+    bottom: 20%;
+    left: 30%;
+    background: #ff5c6c; /* --danger */
+    animation-delay: -14s;
+  }
+
+  /* Identical to public/host.css's original keyframes — kept as real
+     ease-in-out timing, not flattened to linear. Setting an Animation's
+     currentTime (see the bake script) already samples the effect through
+     its actual timing function, so scrubbing frame-by-frame reproduces the
+     same eased motion the original browser page had, with no separate
+     easing math to hand-port. */
+  @keyframes idle-drift {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    33% { transform: translate(96px, 64px) scale(1.15); }
+    66% { transform: translate(-64px, 96px) scale(0.9); }
+  }
+</style>
+</head>
+<body>
+  <div class="idle-background">
+    <div class="idle-blob idle-blob-1"></div>
+    <div class="idle-blob idle-blob-2"></div>
+    <div class="idle-blob idle-blob-3"></div>
+  </div>
+</body>
+</html>

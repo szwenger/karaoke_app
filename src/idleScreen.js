@@ -12,23 +12,23 @@ const { buildWifiQrPayload } = require('./hostInfo');
 // something's queued, using the exact same loadfile mechanism.
 const IDLE_SCREEN_DIR = path.join(__dirname, '..', '.cache', 'idle');
 const IDLE_SCREEN_PATH = path.join(IDLE_SCREEN_DIR, 'idle.mp4');
-const IDLE_DURATION_SECONDS = 20;
+// Must match scripts/bake-idle-background.js's DURATION_SECONDS — the
+// background asset's own animation loop is exactly this long, so the final
+// composited file has to be the same length to stay seamless when mpv loops
+// it (see src/playbackOrchestrator.js's loop-file=inf).
+const IDLE_DURATION_SECONDS = 22;
 const WIDTH = 1920;
 const HEIGHT = 1080;
 
-// Roughly public/host.css's --accent/--ok/--danger, as plain RGB triples
-// (geq's r=/g=/b= expressions want constants, not CSS var lookups).
-const BLOB_COLORS = [
-  { r: 124, g: 92, b: 255 }, // accent (purple/blue)
-  { r: 61, g: 220, b: 151 }, // ok (green)
-  { r: 255, g: 92, b: 124 }, // danger (red/pink)
-];
-const BLOB_SIZE = 700;
-const BLOB_BLUR_SIGMA = 40; // approximates host.css's blur(60px) at this resolution
-// Deliberately different periods per blob (echoing host.css's staggered
-// animation-delay) so the drift doesn't look mechanically synced.
-const BLOB_PERIODS_SECONDS = [20, 24, 28];
-const BG_COLOR = '0x14161c'; // dark theme background, see public/styles.css --bg
+// Real, pre-rendered video of public/host.css's old .idle-blob/idle-drift
+// animation — baked once via a headless browser (scripts/bake-idle-background.js,
+// scripts/idle-background-source.html), committed like public/icons/*.png, not
+// regenerated at boot. Replaced an earlier version of this file that
+// approximated the same look with hand-written ffmpeg geq/gblur filters; see
+// CLAUDE.md's idle-screen entry for why (real anti-aliased CSS blur/opacity/
+// easing vs. a hand-rolled approximation of it).
+const BACKGROUND_VIDEO_PATH = path.join(__dirname, '..', 'assets', 'idle-background.mp4');
+const BG_COLOR = '0x111318'; // dark theme background, see public/styles.css --bg
 
 // "Half volume of the default, background filler not an attention-catcher"
 // (explicit user request) — one named constant, not a magic number buried in
@@ -53,26 +53,6 @@ function runFfmpeg(args, { timeoutMs = 30_000 } = {}) {
   });
 }
 
-// One soft, blurred, transparent circle PNG per accent color — generated as
-// a static image (not part of the big compose command) so the compositing
-// pass only has to worry about *positioning* it, not generating it.
-function buildBlobArgs({ r, g, b }, outPath) {
-  const alphaExpr = `255*max(0,1-hypot(X-${BLOB_SIZE / 2},Y-${BLOB_SIZE / 2})/${BLOB_SIZE / 2})`;
-  const vf = `format=rgba,geq=r=${r}:g=${g}:b=${b}:a='${alphaExpr}',gblur=sigma=${BLOB_BLUR_SIGMA}`;
-  return ['-y', '-f', 'lavfi', '-i', `color=c=black:s=${BLOB_SIZE}x${BLOB_SIZE}`, '-frames:v', '1', '-vf', vf, outPath];
-}
-
-async function generateBlobs(tmpDir, { runner = runFfmpeg } = {}) {
-  const paths = [];
-  for (const color of BLOB_COLORS) {
-    const outPath = path.join(tmpDir, `blob-${paths.length}.png`);
-    const ok = await runner(buildBlobArgs(color, outPath));
-    if (!ok) return null;
-    paths.push(outPath);
-  }
-  return paths;
-}
-
 async function generateQrPngs({ url, ssid, password }, tmpDir) {
   const appQrPath = url ? path.join(tmpDir, 'qr-app.png') : null;
   if (appQrPath) await QRCode.toFile(appQrPath, url, { width: 480, margin: 1 });
@@ -83,31 +63,29 @@ async function generateQrPngs({ url, ssid, password }, tmpDir) {
   return { appQrPath, wifiQrPath };
 }
 
-// Builds the full ffmpeg argv for the compose pass: dark background + 3
-// drifting blurred blobs (mirrors public/host.css's idle-drift animation,
-// not a generic gradient — see plan.md) + QR code(s) + optional text labels
-// + a soft ambient audio bed, all muxed into one looping mp4. `fontPath`
-// null skips drawtext entirely (see platform.getSystemFontPath()).
-function buildComposeArgs({ blobPaths, appQrPath, wifiQrPath, fontPath, ssid, outPath, drawText = true }) {
-  const inputs = ['-f', 'lavfi', '-i', `color=c=${BG_COLOR}:s=${WIDTH}x${HEIGHT}:d=${IDLE_DURATION_SECONDS}:r=30`];
-  blobPaths.forEach((p) => inputs.push('-loop', '1', '-t', String(IDLE_DURATION_SECONDS), '-i', p));
+// Builds the full ffmpeg argv for the compose pass: the pre-baked
+// BACKGROUND_VIDEO_PATH (see its own comment above) + QR code(s) + optional
+// text labels + a soft ambient audio bed, all muxed into one looping mp4.
+// `fontPath` null skips drawtext entirely (see platform.getSystemFontPath()).
+function buildComposeArgs({
+  backgroundVideoPath = BACKGROUND_VIDEO_PATH,
+  appQrPath,
+  wifiQrPath,
+  fontPath,
+  ssid,
+  outPath,
+  drawText = true,
+}) {
+  // The background asset's own duration already equals IDLE_DURATION_SECONDS
+  // exactly (see scripts/bake-idle-background.js), so no -stream_loop is
+  // needed here — the compose output's own `-t` below matches it 1:1.
+  const inputs = ['-i', backgroundVideoPath];
   const qrPaths = [appQrPath, wifiQrPath].filter(Boolean);
   qrPaths.forEach((p) => inputs.push('-loop', '1', '-t', String(IDLE_DURATION_SECONDS), '-i', p));
   AMBIENT_TONES_HZ.forEach((hz) => inputs.push('-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${IDLE_DURATION_SECONDS}`));
 
-  const blobFilters = [];
   let lastLabel = '0:v';
-  blobPaths.forEach((_, i) => {
-    const period = BLOB_PERIODS_SECONDS[i % BLOB_PERIODS_SECONDS.length];
-    const phase = (i * 2 * Math.PI) / 3;
-    const x = `(main_w-overlay_w)/2 + 260*sin(2*PI*t/${period}+${phase})`;
-    const y = `(main_h-overlay_h)/2 + 200*cos(2*PI*t/${period + 3}+${phase})`;
-    const nextLabel = `bg${i}`;
-    blobFilters.push(`[${lastLabel}][${i + 1}:v]overlay=x='${x}':y='${y}':eval=frame[${nextLabel}]`);
-    lastLabel = nextLabel;
-  });
-
-  const qrInputBase = 1 + blobPaths.length; // first QR input index in ffmpeg's -i order
+  const qrInputBase = 1; // first QR input index in ffmpeg's -i order (background video is input 0)
   const qrFilters = [];
   if (appQrPath) {
     const x = wifiQrPath ? 'main_w/2+40' : '(main_w-overlay_w)/2';
@@ -161,7 +139,7 @@ function buildComposeArgs({ blobPaths, appQrPath, wifiQrPath, fontPath, ssid, ou
   const audioInputs = AMBIENT_TONES_HZ.map((_, i) => `[${audioBase + i}:a]`).join('');
   const audioFilter = `${audioInputs}amix=inputs=${AMBIENT_TONES_HZ.length}:duration=first,lowpass=f=900,tremolo=f=0.15:d=0.4,volume=${AMBIENT_VOLUME}[aout]`;
 
-  const filterComplex = [...blobFilters, ...qrFilters, ...textFilters, audioFilter].join(';');
+  const filterComplex = [...qrFilters, ...textFilters, audioFilter].join(';');
 
   return [
     '-y',
@@ -196,9 +174,6 @@ async function buildIdleScreen({ url, ssid, password }, platform, outPath = IDLE
   const outDir = path.dirname(outPath);
   await fs.mkdir(outDir, { recursive: true });
 
-  const blobPaths = await generateBlobs(outDir, { runner });
-  if (!blobPaths) return null;
-
   const { appQrPath, wifiQrPath } = await generateQrPngs({ url, ssid, password }, outDir);
   if (!appQrPath && !wifiQrPath) return null; // nothing to show at all
 
@@ -209,10 +184,10 @@ async function buildIdleScreen({ url, ssid, password }, platform, outPath = IDLE
     fontPath = null;
   }
 
-  const attempt1 = buildComposeArgs({ blobPaths, appQrPath, wifiQrPath, fontPath, ssid, outPath, drawText: true });
+  const attempt1 = buildComposeArgs({ appQrPath, wifiQrPath, fontPath, ssid, outPath, drawText: true });
   if (await runner(attempt1)) return outPath;
 
-  const attempt2 = buildComposeArgs({ blobPaths, appQrPath, wifiQrPath, fontPath: null, ssid, outPath, drawText: false });
+  const attempt2 = buildComposeArgs({ appQrPath, wifiQrPath, fontPath: null, ssid, outPath, drawText: false });
   if (await runner(attempt2)) return outPath;
 
   // Last resort: a single static frame, no audio, no blobs/text — just the
@@ -243,7 +218,7 @@ module.exports = {
   IDLE_SCREEN_PATH,
   IDLE_DURATION_SECONDS,
   AMBIENT_VOLUME,
-  buildBlobArgs,
+  BACKGROUND_VIDEO_PATH,
   buildComposeArgs,
   buildIdleScreen,
   escapeDrawtext,

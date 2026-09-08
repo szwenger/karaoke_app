@@ -889,21 +889,52 @@ found, one fixed as a direct symptom fix and one as the likely root cause:
   self-heal above fixes the actual symptom either way, for whoever hits it before the resync
   kicks in.
 
-**Deferred, per explicit request** — not implemented in this pass:
+### Interim — idle-screen background rewritten as a prebaked headless-browser video (2026-09-08)
 
-- **Re-do the idle-screen animation as a prebaked Node-generated video, closer to "the one we
-  did in the very beginning," with the QR code composited over it** — the user's read is that
-  today's `src/idleScreen.js` ffmpeg-lavfi version (see its `CLAUDE.md` entry) "doesn't look
-  as good and [is] kinda bloated" next to an earlier version they remember being nicer. That
-  earlier version isn't identified yet (which prior implementation, what made it look better,
-  whether "using Node.js" means a Node-side canvas/animation library instead of raw ffmpeg
-  filtergraphs, or just prebaking to a file once via *some* tool rather than generating filter
-  strings by hand) — needs that discussion, plus a look at whatever the earlier version
-  actually was, before design/implementation. Whatever the earlier implementation turns out to
-  be, the goal is visual parity with its actual look, not a generic/simpler stand-in — the
-  same lesson already learned once building `src/idleScreen.js` itself (see its own
-  `CLAUDE.md` entry: the blurred-circle background was deliberately matched to the old
-  `host.html`/`host.css` look after a flatter generic-gradient first draft was rejected).
+Resolves an item deferred in the previous session: the user's read was that `src/idleScreen.js`'s ffmpeg-lavfi blob background (`geq`/`gblur`/
+per-frame `overlay` sine expressions) "doesn't look as good and [is] kinda bloated" next to
+the earlier real `host.css` `.idle-blob`/`idle-drift` CSS animation (from the now-deleted
+`public/host.html`, see the "collapsing the TV-side window pair" Interim section above) they
+remembered being nicer. Asked which of three approaches to actually build it with — headless-
+browser capture of the real CSS, a hand-ported Node-canvas re-implementation of the same
+motion, or just tuning the existing ffmpeg filtergraph closer — the user picked headless-
+browser capture, on the reasoning (confirmed correct, not just assumed) that only that option
+guarantees the *actual* CSS blur/opacity/easing renders, not a hand-derived approximation of
+them — the same "match the real prior look, don't settle for a simpler stand-in" principle
+this repo already leaned on once building the *previous* version of this same feature (see
+`CLAUDE.md`'s idle-screen entry).
+
+**What changed:** `scripts/idle-background-source.html` is a faithful port of `host.css`'s
+`.idle-blob`/`@keyframes idle-drift` rule (same sizes/positions/colors/delays/easing, ported
+from viewport-relative `rem`/`%` units to fixed px at a 1920x1080 canvas since this renders
+offscreen, not in an actual browser window). `scripts/bake-idle-background.js` — a one-off dev
+tool, not run at `npm install` or app boot, same category as `scripts/generate-icons.ps1` —
+drives that page through a real headless Chromium via Playwright (resolved from npx's global
+cache, not added as a project dependency — see `CLAUDE.md`'s idle-screen entry for the
+resolution logic and why), capturing all 660 frames (22s × 30fps) by setting every
+`Animation.currentTime` explicitly via `document.getAnimations()` rather than recording
+wall-clock video, then encodes them to `assets/idle-background.mp4` with one `ffmpeg`
+call. That file is committed to the repo (like `public/icons/*.png`) and is now
+`src/idleScreen.js`'s background input in `buildComposeArgs()` — QR/text overlay and the
+ambient audio bed are unchanged, they just composite onto a decoded video input instead of a
+synthesized `lavfi` color source now. `BLOB_COLORS`/`BLOB_SIZE`/`BLOB_BLUR_SIGMA`/
+`BLOB_PERIODS_SECONDS`/`generateBlobs()`/`buildBlobArgs()` are gone entirely, along with the
+`test/idleScreen.test.js` cases that exercised them (replaced with equivalent cases against
+the new `backgroundVideoPath` param). `IDLE_DURATION_SECONDS` moved from 20 to 22 to match
+the baked asset's own animation period exactly.
+
+**Verified**, not just "ffmpeg didn't error" (the exact lesson `CLAUDE.md`'s idle-screen entry
+already warns about from building the *previous* version of this same feature): captured and
+visually inspected a raw frame from the baked `assets/idle-background.mp4` directly (real
+anti-aliased soft blur, matching `host.css`'s look far more closely than the old `geq`/`gblur`
+approximation could), then ran `buildIdleScreen()` against real `ffmpeg` end-to-end (not the
+injected fake runner the unit tests use) and inspected a frame of the actual composited
+output — background, both QR codes, and both text labels all rendered correctly together, on
+the first (drawtext-enabled) attempt, no fallback needed. Full `npm test` suite (185 tests)
+passes. **Not verified**: the loop actually running seamlessly in real mpv on a real display,
+or the ambient audio bed — same "booting the real production server was left for the user to
+do themselves" reasoning as Phase 5's own not-verified items, since this repo has no way to
+watch/listen to a live TV output from here.
 
 ### Interim — installable PWA / "Add to Home Screen" (2026-09-08)
 
