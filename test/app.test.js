@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 // public/app.js detects `typeof document === 'undefined'` and exports its
 // pure helpers via module.exports in that case (no DOM/browser needed) —
 // this is the one part of the frontend testable without a real browser.
-const { escapeHtml, formatSpeed, formatKey, songLabel } = require('../public/app.js');
+const { escapeHtml, formatSpeed, formatKey, formatIntermission, songLabel } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
   assert.equal(escapeHtml(`<script>alert("hi")</script>`), '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;');
@@ -27,6 +27,13 @@ test('formatKey signs positive values, leaves negative/zero as-is', () => {
   assert.equal(formatKey(0), '0');
   assert.equal(formatKey(3), '+3');
   assert.equal(formatKey(-3), '-3');
+});
+
+test('formatIntermission spells out the non-stop case at 0, otherwise a plain seconds label', () => {
+  assert.equal(formatIntermission(0), 'Non-stop');
+  assert.equal(formatIntermission(0, 'Durchgehend'), 'Durchgehend', 'accepts a translated label rather than hardcoding English');
+  assert.equal(formatIntermission(5), '5s');
+  assert.equal(formatIntermission(30), '30s');
 });
 
 test('songLabel combines artist and title, or falls back to title alone', () => {

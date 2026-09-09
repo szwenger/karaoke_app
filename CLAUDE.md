@@ -17,8 +17,18 @@ itself if anything here goes stale.
 
 ## Commands
 
-- `npm install` — install dependencies (`express`, `ws`, `fuse.js`, `sortablejs`; no dev
-  dependencies — tests use Node's built-in `node:test` runner). Also runs `postinstall`
+- `npm install` — install dependencies (`express`, `ws`, `fuse.js`, `sortablejs`, `qrcode`,
+  `playwright`, `pngjs`; no dev dependencies — tests use Node's built-in `node:test`
+  runner). **`playwright` downloads a real Chromium binary on first install** (its own
+  postinstall step, not something this repo's own `postinstall` script drives) — a real,
+  meaningfully large (~150-300MB) footprint change from every other dependency here, added
+  for the live idle-screen "up next" overlay (`src/idleOverlay.js`, see CLAUDE.md's
+  idle-screen entry) rather than the old ad-hoc npx-cache-only usage described further down
+  this section, which was for one-off dev-time asset baking only. `IdleOverlay.create()`
+  never throws if the download didn't happen or failed — same graceful-degradation
+  convention as every other optional external tool in this app (yt-dlp, ffmpeg,
+  rubberband) — the idle screen just shows without the live panel on top of its still-baked
+  background/QR. Also runs `postinstall`
   (`scripts/copy-vendor.js`), which copies browser-ready third-party scripts (currently
   just Sortable.js) from `node_modules` into `public/vendor/` so the frontend can
   `<script src>` them with no bundler. `public/vendor/` is gitignored (regenerated, same
@@ -95,10 +105,14 @@ itself if anything here goes stale.
 - `npm test` — run the whole test suite (`node --test`, auto-discovers `test/*.test.js`).
 - `node --test test/queue.test.js` — run a single test file the same way.
 - No linter/formatter configured yet.
-- No browser-automation tooling is a project dependency (Playwright was used ad hoc from
-  its global npx cache to verify the Phase 3 frontend, not installed here) — if you need
-  to visually verify a frontend change, check whether Playwright or similar is available
-  the same way before assuming you need to add a new dependency for it.
+- `playwright` **is** now a real project dependency (see the `npm install` entry above),
+  added for the idle-screen "up next" overlay's headless rendering (`src/idleOverlay.js`)
+  — but only as a *runtime* library the server itself drives, not as browser-automation
+  test tooling. For visually verifying a *frontend* change, the old convention still
+  applies: no browser-automation testing tool is set up for that — Playwright was used ad
+  hoc from its npx cache to verify Phase 3's frontend and later feature rounds, not wired
+  into any test file. Check whether it (or something similar) is available the same way
+  before assuming you need to add new tooling for that specific purpose.
 
 ### Test-writing gotcha specific to this codebase
 
@@ -157,6 +171,28 @@ orchestrator's constructor unconditionally calls `mpv?.on('event', ...)`, and a 
 object has no `.on` method, so construction throws immediately. `new EventEmitter()` with
 `sendCommand`/`setProperty` attached as properties (see `fakeMpv()` in
 `test/playbackOrchestrator.test.js`) is the pattern to copy.
+
+A sixth gotcha, found live on this dev machine while verifying the idle-overlay feature
+(see CLAUDE.md's idle-screen entry), not specific to that feature at all: this app is on
+Express 4, which does **not** auto-forward a rejected promise from an `async` route handler
+to an error handler (fixed in Express 5) — an awaited call that rejects inside one of these
+handlers with no surrounding `try`/`catch` means the request never gets **any** response,
+not even an error one. `POST /api/youtube/download` had exactly this gap: `fs.mkdir()`
+throwing (found via a real `MEDIA_DIR` pointing at a drive letter that wasn't currently
+mounted — an ordinary, not even unusual, state for this dev machine) meant that request hung
+forever. In a test, an `await request(...)` for that hung request never resolves, so the
+test's own `finally { closeServer(server) }` never runs either — that leaked server socket
+is exactly the kind of thing that keeps `node --test`'s whole process alive well past every
+other test finishing, indistinguishable at first glance from a real deadlock (same failure
+shape as the WS-leak gotchas above, different root cause). Node's test runner does still
+report it, as a `not ok` with `failureType: 'unhandledRejection'` — worth specifically
+grepping test output for that when a run "hangs" with no obvious cause, rather than assuming
+new code is looping. Fixed by wrapping that route's whole body in `try`/`catch` (now returns
+502 with the real error message on any unexpected failure, not just the `download failed`
+case it already had). If you add another `async` Express route handler anywhere in
+`src/server.js`, give it the same top-to-bottom `try`/`catch` shape the other routes in that
+file already use (e.g. `/api/playback/pause`) — don't assume an awaited call inside it can't
+realistically fail just because it hasn't yet on a clean dev machine.
 
 ### Frontend gotcha specific to this codebase
 
@@ -338,6 +374,55 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     that natural completion goes through, rather than two separate advance code paths.
     Toggling `autoAdvance` from off to on with a non-empty, idle queue starts playback
     immediately, not just on the next queue change.
+  - **Intermission** (`settings.intermissionSeconds`, `0`-`30`, default `0` — see Settings
+    below): a deliberate pause showing the idle screen (with its live "up next" overlay
+    already reflecting the very song about to play, since it hasn't been dequeued yet)
+    between one song ending naturally and the next auto-starting. Added by explicit
+    request, distinguishing "the app has nothing to play" (the idle screen's existing
+    behavior — empty queue, or auto-advance off) from "there IS a next song, but pause for
+    N seconds first anyway" — a genuinely different trigger, layered on top of the existing
+    idle-screen mechanism rather than a new one. Only applies on the natural
+    auto-advance-with-a-real-next-song path — an explicit skip (`next()`, or admin-pressed
+    Next *during* an active intermission) always bypasses it and advances immediately, same
+    "the admin just asked for exactly that" reasoning `next()` already used for bypassing
+    `autoAdvance` itself.
+    - **Cancellation-safe by construction**: `#startIntermission()` captures an
+      `#intermissionGeneration` counter at start; `#cancelIntermission()` (called from
+      `next()` when an intermission is active, and from the mpv `'disconnect'` handler)
+      just bumps it. Every deferred step — the scheduled advance, and each step of the fade
+      below — checks its captured generation against the current one before touching
+      anything, so a skipped/cancelled intermission can never have a stray late timer fire
+      an advance or a volume change after the fact. `#tryAdvance()`'s own success path
+      *also* unconditionally resets `volume` back to `100` regardless of fade state —
+      belt-and-suspenders, the same pattern already used there for `pause`/`loop-file`
+      (both are player-wide mpv properties that don't reset on `loadfile` either): even if
+      timing were ever slightly off, a real song can never actually start at a faded-down
+      volume.
+    - **Audio fade, only for `intermissionSeconds >= 5`** (added by explicit request — a
+      fade needs enough time to actually be heard moving, hence the floor on the setting
+      itself rather than on whether to fade): mpv's `volume` property (confirmed real and
+      exactly this simple against the installed build — default `100`, a plain
+      `set_property`/`get_property` round-trip, no filter-chain wrinkles like the
+      `pitch`/`af-command` history in Playback controls below) is forced to `0` the moment
+      the intermission starts, then ramped back to `100` over `INTERMISSION_FADE_MS` (1.5s,
+      10 linear steps — mpv has no single IPC command for "fade over N ms", so this is
+      plain repeated `set_property` calls a `stepMs` apart) via `#fadeVolume()`. A second,
+      symmetric fade-out is scheduled to begin `INTERMISSION_FADE_MS` before the
+      intermission's own end, capped at half its total duration so a short-but-still-≥5s
+      intermission (e.g. exactly 5s) can't have its fade-in and fade-out overlap or cut
+      each other off. Below the 5s floor, the idle screen still shows for the configured
+      duration — just at flat, unfaded volume, identical to how it already looked before
+      this feature existed.
+    - **Tested with Node's built-in mock timers** (`t.mock.timers`, `node:test` —
+      first use of that API in this codebase; flagged experimental as of this Node
+      version, expect a console warning when running these tests), not real multi-second
+      waits — `intermissionSeconds` goes up to 30, and this file's suite otherwise runs in
+      a few seconds total. See `tickAndFlush()` in `test/playbackOrchestrator.test.js`: a
+      single big `tick()` isn't guaranteed to cascade through `#fadeVolume()`'s own chain of
+      sequential `await new Promise(setTimeout)` calls (each step's *next* timer is only
+      registered after the previous one's promise — and the `mpv.setProperty` call after
+      it — actually resolve), so it advances in small steps with several microtask flushes
+      between each instead of trusting one large jump.
   - **Play/pause** (`setPaused(paused)` / `POST /api/playback/pause {paused}`): no-ops
     (doesn't throw, doesn't call mpv) when nothing's playing, rather than treating it as an
     error — the client-side button is already disabled in that case, so this mirrors that
@@ -507,9 +592,9 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   gate for a private LAN/hotspot with people already in the room, not a defense against a
   real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
-  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Eight flags,
-  all **default to the permissive/automatic option except `installBannerEnabled`** (see
-  below — that one's default is deliberately the opposite, by explicit request):
+  EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Ten flags,
+  all **default to the permissive/automatic/classic option except `installBannerEnabled`**
+  (see below — that one's default is deliberately the opposite, by explicit request):
   `restrictQueueControlsToAdmin`
   (`false` — open to everyone; added by explicit request after Phase 4 shipped
   reorder/remove as unconditionally admin-only, the ask was "open by default, admin
@@ -526,7 +611,16 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   by `youtubeDownloadsEnabled`), and `installBannerEnabled` (`false` — gates the
   "Add to Home Screen" nudge banner, see the frontend section's install-banner entry below;
   default OFF, unlike every other flag here, per explicit request — an admin opts *in*
-  rather than an admin opting to restrict something open by default). A single
+  rather than an admin opting to restrict something open by default), `idleOverlayTemplate`
+  (`'rich'`/`'minimal'` — which HTML/CSS template the idle screen's live "up next" panel
+  uses, see the idle-screen entry above; not a boolean, so it's a `<select>` in the admin
+  panel rather than a checkbox), and `intermissionSeconds` (`0`-`30`, integer, default `0` —
+  see the Playback orchestrator entry above for what it actually does; `0` is "Non-stop
+  Karaoke," this app's original/classic behavior with no pause between songs at all, kept
+  reachable as a single named value rather than something you'd have to reconstruct by
+  disabling several other things as more features get layered on. See this entry's own
+  "mode preset" note further down and `docs/feedback.md` section 6 for the broader
+  direction this is a first concrete instance of). A single
   `update(partial)` method (PATCH semantics — merges only the given keys, validates all of
   them before applying any, rejects unknown keys) replaced the original one-setter-per-field
   design once a second field showed up; add any future setting to `DEFAULTS`/`VALIDATORS` in
@@ -539,13 +633,30 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   /api/playback/pause` with `restrictPlaybackControlsToAdmin`, and `POST
   /api/youtube/download` with `restrictDownloadsToAdmin` — checking the relevant flag per
   request rather than gating unconditionally; `autoAdvance`/`showNowPlayingBar`/
-  `showThumbnailInNowPlayingBar`/`installBannerEnabled` have no route gating at all — the
-  orchestrator/frontend just read them directly. Changes broadcast over WebSocket as
-  `{type:'settings', restrictQueueControlsToAdmin, autoAdvance,
-  restrictPlaybackControlsToAdmin, showNowPlayingBar, showThumbnailInNowPlayingBar,
-  youtubeDownloadsEnabled, restrictDownloadsToAdmin, installBannerEnabled}`, sent as part of
-  the initial four-message burst (`queue`, `playback`, `settings`, `nowPlaying`, in that
-  order) on a new WS connection.
+  `showThumbnailInNowPlayingBar`/`installBannerEnabled`/`idleOverlayTemplate`/
+  `intermissionSeconds` have no route gating at all — the orchestrator/frontend just read
+  them directly. Changes broadcast over WebSocket as `{type:'settings', ...state}` (the
+  full current state spread in, not a hand-maintained field list — see `attachWebSocketServer`
+  in `src/server.js` — so a new setting key needs no changes there, just an update to any
+  test asserting an *exact* settings-state object, per the Test-writing gotcha section
+  above), sent as part of the initial four-message burst (`queue`, `playback`, `settings`,
+  `nowPlaying`, in that order) on a new WS connection.
+
+  **A step toward a "mode preset" system, not the whole thing.** `docs/feedback.md` section
+  6 proposes named permission presets ("Party mode"/"Controlled mode"/"DJ mode") bundling
+  several settings at once, confirmed by the project owner as a real direction: as this app
+  grows more settings, its *original, simplest* behavior must stay reachable as one clearly
+  named choice, not something a host has to reconstruct by remembering which several toggles
+  to flip. `intermissionSeconds: 0` (a.k.a. "Non-stop Karaoke") is the first concrete
+  instance of that principle, not a generalized preset system — there's no bundling
+  mechanism yet, just one setting whose default value IS the classic behavior. The existing
+  `config.local.json` `defaultSettings` override (see below) already gives boot-time
+  "choose your starting mode, editable, no code change" for individual settings; a real
+  named-preset feature (whenever section 6 above gets picked up) would most naturally sit on
+  top of that same mechanism — e.g. a preset name that expands to a `defaultSettings`-shaped
+  object — rather than replacing it. Whoever builds that: keep `intermissionSeconds: 0`
+  (and any other "off/classic" default already in `DEFAULTS`) as what "Non-stop Karaoke"
+  resolves to, don't reinvent a second definition of it.
 
   **Config-driven defaults** (added by explicit request — "expand the config to be able to
   enable/disable features already changeable in the admin settings"): `Settings`'s
@@ -757,10 +868,12 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     original CSS version; see `plan.md`'s dated Interim entry for the deferred discussion
     that preceded this rewrite. `scripts/bake-idle-background.js` (a one-off dev tool, not
     run at `npm install`/boot, same category as `scripts/generate-icons.ps1`) is what
-    produces that asset: it drives a real headless Chromium via Playwright — resolved from
-    npx's global cache rather than added as a project dependency, per this file's existing
-    "no browser-automation tooling is a project dependency" convention (see Commands above)
-    — over `scripts/idle-background-source.html` (a faithful, hand-ported copy of the old
+    produces that asset: it drives a real headless Chromium via Playwright — at the time this
+    script was written, resolved from npx's global cache rather than a project dependency
+    (see Commands above); `playwright` has since become a real dependency anyway for the
+    idle-overlay feature below, so this script could `require('playwright')` directly
+    too now, it just hasn't been changed to — over `scripts/idle-background-source.html`
+    (a faithful, hand-ported copy of the old
     `host.css` rule, at a fixed 1920x1080 canvas instead of viewport-relative units), pauses
     every `Animation` returned by `document.getAnimations()` immediately after load, then for
     each of the 660 output frames sets every animation's `currentTime` explicitly and takes a
@@ -804,6 +917,125 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     no-text fallback, which looked fine at a glance until the rendered frame was actually
     inspected — the same "verify real output, not the absence of an error" lesson as the
     key/pitch fix elsewhere in this file.
+
+  **Live "up next" overlay** (`src/idleOverlay.js`, `src/idleOverlayTemplates.js`,
+  implemented): a second layer composited on top of the baked idle background/QR/title
+  above, showing the current queue live while idle — added because the baked-video
+  pipeline can't reasonably show anything that changes mid-party (who's up next, how many
+  phones are connected) without a full multi-minute re-bake per change. Grew out of an
+  exploratory spike (real numbers/gotchas from that spike kept below, since they're the
+  reasoning for why this ended up built the way it did) and is now wired in for real:
+  - **Mechanism**: `IdleOverlay` keeps one headless Chromium browser + page alive for the
+    server's whole lifetime (`IdleOverlay.create()`, called once in `main()`). On each
+    render, it writes a self-contained HTML string (from one of the two templates below) to
+    `.cache/idle/overlay-render.html`, navigates the persistent page to it via `file://`
+    (not `page.setContent()` — needs its own origin so the page can load the sibling
+    font files below with no CORS wrinkles, same reasoning as
+    `scripts/bake-idle-background.js`'s existing `page.goto('file://...')` pattern),
+    screenshots it with `omitBackground:true` (a transparent PNG — only the actual UI pixels
+    are opaque), decodes that to raw BGRA via `pngjs` (a plain per-pixel byte swap, pure JS —
+    chosen over shelling out to `ffmpeg` after the exploratory spike measured a surprisingly
+    slow ~1.8s for a single still-image `ffmpeg` conversion), and pushes it as one
+    `overlay-add` bitmap onto mpv, scaled to the real OSD/window size via a fresh
+    `get_property osd-dimensions` call each time (not hardcoded 1920x1080 — see the
+    `overlay-add` coordinate-space gotcha below). Deliberately **not** `osd-overlay`/ASS in
+    the real implementation — the HTML/bitmap mechanism already covers everything ASS would
+    have, with real CSS (pills, layout, web fonts) ASS can't do, so there was no reason to
+    carry both mechanisms.
+  - **Graceful degradation, matching this app's convention everywhere else**:
+    `IdleOverlay.create()` never throws — it resolves `null` if Playwright isn't installed or
+    Chromium isn't downloaded, and every caller already treats a `null` idleOverlay as
+    "skip it" (same shape as a `null` mpv client elsewhere in this file). The baked
+    background/QR/title from the section above is deliberately **left completely
+    unchanged** and still the only thing guaranteed to show — this overlay is additive, not
+    a replacement, specifically so the one truly critical feature (people being able to
+    scan a QR and join) never depends on Chromium being available. The two layers are
+    positioned to not collide: the overlay's own content sits in a left-anchored panel
+    (`.panel` in `idleOverlayTemplates.js`, `top:280px; left:96px; max-width:560px`),
+    clear of the baked title (top-center) and baked QR row (bottom-center).
+  - **Real, no-network fonts**: `assets/fonts/*.ttf` (Unbounded, Manrope, Space Mono —
+    genuine static files, same `raw.githubusercontent.com/google/fonts` source as the spike
+    found, committed like `assets/idle-background.mp4`) referenced via `@font-face src:
+    url('file:///...')` in `idleOverlayTemplates.js`. Deliberately **not** a live
+    `fonts.googleapis.com` `@import` (which the spike used) — this app is designed to run
+    fully offline on a LAN hotspot (see the Core architectural rule section), and a
+    render-time Google Fonts fetch would silently degrade to a system-font fallback at a
+    real party with no internet, which is exactly the kind of failure that wouldn't be
+    caught by a dev machine that happens to have a connection.
+  - **Two templates** (`renderRichOverlayHtml`/`renderMinimalOverlayHtml`), selected live via
+    the new `idleOverlayTemplate` setting (`'rich'` default, `'minimal'` the alternative —
+    same `Settings`/`update()`/WS-broadcast shape as every other flag, a `<select>` in the
+    admin panel rather than a checkbox since it's not boolean). Both only ever show data
+    genuinely available right now:
+    - `connectedCount`: a real open-WebSocket count (`[...wss.clients].filter(c =>
+      c.readyState === c.OPEN).length`, recomputed in `attachWebSocketServer` on every
+      connection and close, fed to the orchestrator via `setConnectedCount()`) — labeled
+      "connected", not "singers", since a connection is a device, not necessarily a
+      distinct person.
+    - Song title/artist: the same `songIndex.getById()` lookup `#tryAdvance()` already does.
+    - `addedBy`: a real, already-existing `Queue` field (`add(songId, addedBy)`, see
+      `src/queue.js`) that nothing in the frontend populates yet — there's no guest-identity
+      feature (see `docs/feedback.md` 1.1). The rich template shows it when present and
+      just omits the name line otherwise, rather than inventing a placeholder for every row;
+      the minimal template never shows it at all, by design, for a consistent look
+      regardless of whether that field happens to be set on a given item. Deliberately
+      **no ETA/countdown** on either template, unlike an earlier design mockup that showed
+      one — on the actual idle screen nothing is playing yet, so "starts in Xs" isn't a real
+      number here (it would be, on a per-viewer phone screen showing queue position, which
+      is a separate, not-yet-built idea).
+  - **Debounced, not rendered per event** (`OVERLAY_REFRESH_DEBOUNCE_MS = 400` in
+    `playbackOrchestrator.js`): several rapid triggers (a burst of queue adds, a run of WS
+    reconnects from `initVisibilityResync()`) coalesce into one render via a trailing
+    `setTimeout`, since a render is a real headless-browser screenshot, not free.
+    `PlaybackOrchestrator` refreshes the overlay whenever the queue changes, settings change
+    (covers `idleOverlayTemplate` flipping live with no dedicated listener needed), the
+    connected count changes, or the idle screen is first entered — all gated on
+    `!this.#nowPlaying`, and `idleOverlay.clear()` (`overlay-remove`) is called the moment a
+    real song actually starts, best-effort like every other mpv call in that file.
+  - **Verified against the real thing, not just fakes**: `test/idleOverlay.test.js` and
+    `test/idleOverlayTemplates.test.js` cover the pure pieces (the BGRA byte-swap, both
+    templates' HTML output — empty-queue states, `addedBy` present/absent, escaping,
+    referencing the local font files and never `fonts.googleapis.com`);
+    `test/playbackOrchestrator.test.js` covers the debounce/clear/connected-count wiring
+    against a fake `IdleOverlay`. On top of that, a real end-to-end run (real mpv, a real
+    `IdleOverlay` with a real headless Chromium, the real committed fonts, the real baked
+    background) confirmed both templates actually render correctly composited over the real
+    background loop, and that switching `idleOverlayTemplate` live via `settings.update()`
+    updates the on-screen result — `IdleOverlay.create()` itself (browser launch, no page
+    render yet) took ~1.3s warm in that run, and each full render (page navigate + font
+    load + screenshot + BGRA decode + IPC push) settled well under the 900ms this session
+    waited for it, a large improvement over the original spike's ~9.3s figure — which makes
+    sense, since that figure was a *cold* run (fresh Chromium launch every time); keeping
+    one browser/page alive for the server's lifetime, as the real implementation does, was
+    exactly the mitigation the spike's own writeup called for.
+  - **A real, unrelated bug found while wiring this in**: verifying via `npm test` uncovered
+    a pre-existing hang in `POST /api/youtube/download` — see the Test-writing gotcha entry
+    near the top of this file (the sixth one) and the YouTube download fallback section
+    below for the fix; it's unrelated to the overlay feature itself, just surfaced by
+    actually running the full suite on this real dev machine.
+
+  Exploratory-spike history (the reasoning behind the design above), against the real
+  installed mpv build (v0.41.0-244):
+  - `osd-overlay` (ASS text) and `overlay-add` (raw bitmap) both work over the same
+    `MpvClient` IPC connection this file already uses elsewhere, confirmed via
+    `screenshot-to-file ... window` (not just "no IPC error"). `osd-overlay` itself resolves
+    in ~12-30ms. Two gotchas, confirmed against mpv's own `ipc.rst`/`--input-cmdlist`
+    output: it requires the *entire* JSON-IPC `"command"` field to be a single
+    named-argument object (`{"command": {"name": "osd-overlay", "id": 1, ...}}`), not the
+    `["osd-overlay", {...}]` shape every other command here uses (two other plausible
+    shapes both failed with confusingly different "invalid parameter" messages first); and
+    `overlay-add`'s `x`/`y` are actual **window pixels at current window size**, unlike
+    `osd-overlay`'s resolution-independent `res_x`/`res_y` — a naive 1920x1080-relative
+    position rendered silently off-screen against a smaller test window, no IPC error
+    either way (this is why the real implementation above always re-queries
+    `osd-dimensions` rather than hardcoding a resolution).
+  - ASS's own styling is real but limited (no flexbox/pills/rounded badges) — confirmed by
+    comparing a plain `osd-overlay` render against an HTML/CSS mockup of the same content.
+    The HTML → transparent-PNG → `overlay-add` path (what actually shipped, see above) was
+    spiked as the fix, and a cold, unoptimized run (fresh Chromium launch + font fetch each
+    time) measured ~9.3s — which is what motivated keeping one browser/page alive for the
+    server's lifetime rather than launching fresh per render, now confirmed to actually
+    bring the per-render cost down (see the real end-to-end numbers above).
 
   **WiFi QR** (`wifiQrDataUrl`/`ssid`, only present when both are configured): a WiFi-join
   QR only ever joins the network — there is no way to chain it into also opening a URL

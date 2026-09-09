@@ -124,6 +124,21 @@ When a song starts, show the singer prominently for a few seconds.
 
 This is especially valuable if the system later supports multiple singers, duets, or other performer metadata.
 
+### 2.4 Keep the intermission screen and the empty-queue idle screen visually consistent
+
+> **Item for later, flagged by the project owner:** once an intermission (a deliberate
+> pause between two songs, see `CLAUDE.md`'s Playback orchestrator entry) exists as a
+> distinct concept from "the queue is genuinely empty," make sure the two don't visually
+> drift apart over time.
+>
+> Current status: they're the same screen today, by construction, not by a separate effort
+> to keep them in sync — the intermission literally reuses the idle screen's existing
+> background/overlay mechanism (`PlaybackOrchestrator#refreshIdleScreen()` and the
+> `idleOverlayTemplates.js` templates), just triggered on a different condition. Worth
+> re-checking this note if that ever changes — e.g. if the intermission screen later gets
+> its own distinct framing (a "thanks for singing X!" moment, say) instead of just showing
+> "up next" like the empty-queue state does. (2026-09-09)
+
 ---
 
 ## 3. Improve playback controls
@@ -261,6 +276,34 @@ Failure should be explicit:
 [Retry] [Remove]
 ```
 
+#### 5.2.1 Give the download its own waiting state, with a cancel that actually works
+
+Today, pressing Download disables both buttons and just relabels the Download
+button to "downloading" until the request resolves — the Cancel button is
+greyed out for the whole operation, so there is no way to actually back out
+of a download once it has started.
+
+Instead:
+
+```text
+⏳ Downloading "Mr. Brightside"...
+
+[Cancel]
+```
+
+- The confirm modal should switch into a dedicated waiting state as soon as
+  Download is pressed — not just a relabeled, still-mostly-disabled button.
+- Cancel should stay live and pressable during the download, not just before
+  it starts.
+- Pressing Cancel should actually stop the in-flight download (kill the
+  underlying process) and leave nothing half-downloaded behind, not merely
+  hide the modal while the download keeps running in the background.
+
+This is a smaller, more self-contained version of 5.2's broader "make
+downloads asynchronous" ask — it doesn't require full background job
+tracking, just a real waiting UI and a cancel path that is wired all the way
+through to the actual download process.
+
 ### 5.3 Add duplicate detection
 
 Before downloading or queueing:
@@ -327,11 +370,29 @@ Admins control the queue and playback.
 
 Advanced granular permissions can remain available underneath the presets.
 
+> **Confirmed by the project owner, extending this idea beyond permissions specifically:**
+> as the app grows more features, its original/simplest behavior should stay reachable as
+> one clearly named mode — a "Non-stop Karaoke" mode was requested explicitly, meaning no
+> forced pause between songs at all (the app's behavior before the intermission feature
+> below existed). Rather than a guest having to reconstruct that by remembering which
+> several settings to change, it should be one recognizable choice — selectable at boot via
+> `config.local.json`, changeable live from the admin panel, same shape as the Party/
+> Controlled/DJ presets above but for the overall "how simple vs. how featureful" axis, not
+> just permissions. First concrete (partial) step taken: `intermissionSeconds: 0` is
+> literally what "Non-stop Karaoke" means today — see `CLAUDE.md`'s Settings entry for the
+> mechanism and why this is a step toward the idea, not the whole preset system yet.
+> (2026-09-09)
+
 ### 6.1 Persist admin state per device
 
 The host laptop should automatically be an admin.
 
 A trusted admin phone could enter the PIN once and remain admin until the session ends.
+
+> **Confirmed by the project owner, not just a reviewer guess:** specifically, the
+> control-center browser tab that `launch.bat` opens on the host machine itself should
+> open already in admin mode, with no PIN step — that machine running the server is
+> inherently trusted. (2026-09-09)
 
 ---
 
@@ -416,6 +477,19 @@ Include:
 - Rescan library
 - Last scan time
 - Basic indexing errors
+
+### 9.1 Rescan should prune, not just add
+
+> **Confirmed by the project owner, not just a reviewer guess:** the admin-triggered
+> rescan above needs to actually remove song-index entries whose backing file is gone,
+> not just pick up new ones. Concretely: a file downloaded via the YouTube fallback into
+> `MEDIA_DIR/karaoke_app-downloads/` (see `src/youtube.js`'s `getDownloadsDir()`) and then
+> deleted by hand from disk should disappear from search/the index on the next rescan,
+> not linger as a dead entry that 404s if someone tries to queue or play it. (2026-09-09)
+
+Today there is no rescan endpoint at all — `src/songIndex.js`'s scan only runs once, at
+boot (see `CLAUDE.md`'s Song index entry) — so this needs both the rescan trigger itself
+and the removal behavior, not just the removal behavior bolted onto an existing rescan.
 
 This provides troubleshooting without turning the product into a file manager.
 

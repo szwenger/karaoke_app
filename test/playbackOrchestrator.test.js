@@ -37,13 +37,31 @@ const SONGS = [
   { id: 'song-b', filePath: 'C:\\media\\B.mp4', title: 'Song B', artist: 'Artist B' },
 ];
 
-function setup({ autoAdvance = true, idleScreenPath = null } = {}) {
+// Mirrors IdleOverlay's public surface (render()/clear(), see
+// src/idleOverlay.js) without touching a real browser or mpv IPC call —
+// these tests only care whether/when the orchestrator asks for a render,
+// not what IdleOverlay itself does with it (that's covered separately by
+// test/idleOverlay.test.js's pure pngBufferToBgra coverage plus real-mpv
+// verification, see CLAUDE.md).
+function fakeIdleOverlay() {
+  const overlay = { renderCalls: [], clearCalls: 0 };
+  overlay.render = async (mpv, html) => {
+    overlay.renderCalls.push(html);
+    return true;
+  };
+  overlay.clear = async () => {
+    overlay.clearCalls += 1;
+  };
+  return overlay;
+}
+
+function setup({ autoAdvance = true, idleScreenPath = null, idleOverlay = null } = {}) {
   const mpv = fakeMpv();
   const queue = new Queue();
   const songIndex = new SongIndex(SONGS);
   const settings = new Settings();
   if (!autoAdvance) settings.update({ autoAdvance: false });
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath);
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay);
   return { mpv, queue, songIndex, settings, orchestrator };
 }
 
@@ -59,6 +77,7 @@ test('adding to an empty queue auto-loads it when auto-advance is on (default)',
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 0, 'the now-playing song should be dequeued, not just marked');
@@ -72,7 +91,7 @@ test('a second song added while one is playing waits in the queue, not double-lo
   queue.add('song-b');
   await new Promise((r) => setImmediate(r));
 
-  assert.equal(mpv.calls.length, 3, 'only the first song should have been loaded so far (loadfile + its pause/loop-file reset)');
+  assert.equal(mpv.calls.length, 4, 'only the first song should have been loaded so far (loadfile + its pause/loop-file/volume reset)');
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
   assert.equal(queue.snapshot().length, 1);
 });
@@ -90,9 +109,11 @@ test('natural end-of-file advances to the next queued song when auto-advance is 
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
     ['loadfile', 'C:\\media\\B.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
 });
@@ -115,6 +136,7 @@ test('with auto-advance off, next() explicitly starts the first queued song', as
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 });
@@ -130,7 +152,7 @@ test('with auto-advance off, natural end-of-file does NOT auto-load the next son
 
   assert.equal(orchestrator.getState().nowPlaying, null);
   assert.equal(queue.snapshot().length, 1, 'song-b should still be waiting, not auto-started');
-  assert.equal(mpv.calls.length, 3, 'only the manual start (loadfile + its pause/loop-file reset), no auto-load after it ended');
+  assert.equal(mpv.calls.length, 4, 'only the manual start (loadfile + its pause/loop-file/volume reset), no auto-load after it ended');
 });
 
 test('next() while something is playing stops it, which then advances regardless of auto-advance', async () => {
@@ -174,6 +196,7 @@ test('a queued songId that no longer resolves in the song index is skipped, not 
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
 });
 
@@ -286,6 +309,7 @@ test('initialize() with a non-empty queue and auto-advance on starts playing ins
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
 });
 
@@ -301,6 +325,7 @@ test('the idle screen is replaced the moment a song is queued', async () => {
     ['loadfile', 'C:\\media\\A.mp4', 'replace'],
     ['set_property', 'pause', false],
     ['set_property', 'loop-file', 'no'],
+    ['set_property', 'volume', 100],
   ]);
 });
 
@@ -395,4 +420,243 @@ test('nowPlaying carries hasThumbnail through from the resolved song record', as
   await new Promise((r) => setImmediate(r));
 
   assert.equal(orchestrator.getState().nowPlaying.hasThumbnail, true);
+});
+
+// Debounced (see OVERLAY_REFRESH_DEBOUNCE_MS in src/playbackOrchestrator.js),
+// so these wait out the real delay rather than flushing microtasks — same
+// tradeoff this file already makes elsewhere for real-timing behavior.
+const OVERLAY_SETTLE_MS = 450;
+
+test('entering the idle screen renders the overlay with the current queue', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  // autoAdvance: false so queueing songs doesn't immediately start playing
+  // them (see setup()'s default) — this test wants songs sitting in the
+  // queue while idle, not actually playing.
+  const { orchestrator, queue } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH, idleOverlay });
+  queue.add('song-a');
+  queue.add('song-b');
+
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1);
+  assert.match(idleOverlay.renderCalls[0], /Song A/);
+  assert.match(idleOverlay.renderCalls[0], /Song B/);
+});
+
+test('a burst of queue changes coalesces into one overlay render, not one per change', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  // autoAdvance: false, same reason as the test above — these queue
+  // mutations should only affect the overlay, not actually start playback.
+  const { orchestrator, queue } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH, idleOverlay });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  queue.add('song-a');
+  queue.add('song-b');
+  const removed = queue.snapshot()[0].id;
+  queue.remove(removed);
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1, 'three rapid changes should coalesce into a single debounced render');
+});
+
+test('a real song starting clears the overlay and does not render it again until idle', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator, queue } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(idleOverlay.clearCalls, 1);
+
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  assert.equal(idleOverlay.renderCalls.length, 0, 'no overlay render while a real song is playing');
+});
+
+test('setConnectedCount() refreshes the overlay while idle, and is reflected in its content', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  orchestrator.setConnectedCount(4);
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.match(idleOverlay.renderCalls.at(-1), /4 connected/);
+});
+
+test('setConnectedCount() does not render the overlay while a song is playing', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator, queue } = setup({ idleOverlay });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+
+  orchestrator.setConnectedCount(2);
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 0);
+});
+
+test('with no idleOverlay configured, none of the above throws (today\'s no-op default)', async () => {
+  const { orchestrator, queue } = setup({ idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize();
+  orchestrator.setConnectedCount(5);
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+});
+
+// ---- Intermission (settings.intermissionSeconds) ----
+//
+// Real seconds would make these tests impractically slow (up to 30s is a
+// valid setting) — Node's built-in mock timers stand in for wall-clock time
+// instead. `tickAndFlush` advances in small steps with a microtask flush
+// between each, rather than one big tick(), since #fadeVolume schedules its
+// next setTimeout only after the previous one's promise resolves — a single
+// huge tick() isn't guaranteed to cascade through all of them.
+async function tickAndFlush(t, totalMs, stepMs = 50) {
+  let remaining = totalMs;
+  while (remaining > 0) {
+    const step = Math.min(stepMs, remaining);
+    t.mock.timers.tick(step);
+    // Several flushes, not just one or two: each fade step in
+    // #fadeVolume is itself a chain of a couple of awaits (the mocked
+    // setTimeout's own promise, then an awaited mpv.setProperty call)
+    // before the loop registers its *next* setTimeout — a single tick()
+    // only fires callbacks already due, so the following step's timer
+    // needs a few real microtask turns to even get scheduled.
+    for (let flush = 0; flush < 5; flush += 1) await Promise.resolve();
+    remaining -= step;
+  }
+}
+
+function volumeCalls(mpv) {
+  return mpv.calls.filter((c) => c[0] === 'set_property' && c[1] === 'volume').map((c) => c[2]);
+}
+
+test('intermissionSeconds: 0 (default) preserves today\'s instant advance, no idle screen in between', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b', 'advanced immediately, no intermission');
+  assert.deepEqual(
+    mpv.calls.filter((c) => c[0] === 'loadfile'),
+    [['loadfile', 'C:\\media\\B.mp4', 'replace']],
+    'only the next song was loaded — no idle screen in between',
+  );
+});
+
+test('a short intermission (< 5s) shows the idle screen for the configured time, with no volume fade', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  // Queue first, settings change second — settings.update() fires its own
+  // change listener, which would otherwise call #tryAdvance() against a
+  // still-empty queue and race the idle screen's own loadfile against
+  // song-a's (see the comment on the same reentrancy class of issue in
+  // #tryAdvance() itself; this is the test-side equivalent of triggering it).
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 3 });
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying, null, 'not playing yet — sitting in the intermission');
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+  ]);
+
+  await tickAndFlush(t, 2999);
+  assert.equal(orchestrator.getState().nowPlaying, null, 'still waiting just before the 3s mark');
+  assert.deepEqual(volumeCalls(mpv), [], 'below the 5s fade threshold — no volume manipulation while waiting');
+
+  await tickAndFlush(t, 50);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+});
+
+test('an intermission of 5s or more fades the idle audio in, then out again before the next song', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 10 });
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  // Fade-in: volume forced to 0 immediately, then ramps back up to 100 over
+  // the first ~1.5s.
+  assert.equal(volumeCalls(mpv)[0], 0);
+  await tickAndFlush(t, 1600);
+  assert.equal(volumeCalls(mpv).at(-1), 100, 'fully faded in well before the midpoint');
+
+  // Fade-out kicks in ~1.5s before the 10s mark (i.e. around t=8.5s) — check
+  // just short of the full 10s (total elapsed so far: 1600ms).
+  await tickAndFlush(t, 8250); // total ~9850ms
+  assert.equal(orchestrator.getState().nowPlaying, null, 'still in the intermission just before it ends');
+  const midCalls = volumeCalls(mpv);
+  assert.ok(midCalls.length > 2, 'a fade-out ramp is underway by t=9.85s');
+
+  await tickAndFlush(t, 300); // cross the 10s mark
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  assert.equal(volumeCalls(mpv).at(-1), 100, '#tryAdvance() resets volume back to full regardless of fade state');
+});
+
+test('next() during an active intermission cancels it and advances immediately', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 20 });
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying, null);
+
+  await tickAndFlush(t, 2000); // a couple seconds into a 20s intermission
+  await orchestrator.next();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b', 'skipped the wait entirely');
+  const callsAtSkip = mpv.calls.length;
+
+  // Advancing the clock the rest of the way past the original 20s mark must
+  // not produce any further calls — the cancelled intermission's own timers
+  // (end-of-intermission, and any in-flight fade) must not still be armed.
+  await tickAndFlush(t, 20000);
+  assert.equal(mpv.calls.length, callsAtSkip, 'no leftover intermission timers fired after being skipped');
+});
+
+test('an mpv disconnect during an active intermission cancels it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 15 });
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  mpv.emit('disconnect');
+  await tickAndFlush(t, 15000);
+
+  assert.equal(orchestrator.getState().nowPlaying, null, 'the disconnect reset state; the cancelled intermission never fired an advance');
 });

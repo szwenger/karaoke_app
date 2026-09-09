@@ -1,0 +1,154 @@
+const path = require('node:path');
+
+// Fixed 1920x1080 canvas, matching the idle background video's own
+// resolution (see src/idleScreen.js's WIDTH/HEIGHT) — the overlay is
+// composited on top of it 1:1 before mpv scales the whole thing to the
+// real display.
+const WIDTH = 1920;
+const HEIGHT = 1080;
+
+// Real committed font files (see assets/fonts/), not a live Google Fonts
+// fetch — this app is designed to run on an offline LAN hotspot with no
+// internet, so pulling from fonts.googleapis.com at render time would
+// silently degrade to a system-font fallback at a real (offline) party.
+// Referenced as file:// URLs since the rendered page itself is loaded via
+// file:// too (see src/idleOverlay.js) — same-origin, no CORS wrinkles.
+const FONTS_DIR = path.join(__dirname, '..', 'assets', 'fonts');
+function fontUrl(filename) {
+  return 'file:///' + path.join(FONTS_DIR, filename).replace(/\\/g, '/');
+}
+
+const FONT_FACES = `
+  @font-face { font-family: 'Unbounded'; src: url('${fontUrl('Unbounded.ttf')}'); font-weight: 200 900; }
+  @font-face { font-family: 'Manrope'; src: url('${fontUrl('Manrope.ttf')}'); font-weight: 200 800; }
+  @font-face { font-family: 'Space Mono'; src: url('${fontUrl('SpaceMono-Regular.ttf')}'); font-weight: 400; }
+  @font-face { font-family: 'Space Mono'; src: url('${fontUrl('SpaceMono-Bold.ttf')}'); font-weight: 700; }
+`;
+
+// Same accent/ok/danger/bg tokens as public/styles.css's dark theme (see
+// scripts/idle-background-source.html, which the baked background is
+// rendered from) — kept in sync by eye, not shared code, since this is a
+// separate render pipeline from the webapp's own CSS.
+const COLORS = {
+  accent: '#7c5cff',
+  ok: '#3ddc84',
+  text: '#f4f2fa',
+  textDim: '#a9a5bd',
+  textFaint: '#6c6880',
+};
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Shared page skeleton: transparent body (composited over the real mpv
+// background video, not a page background of its own — see
+// src/idleOverlay.js's omitBackground:true screenshot), positioned in the
+// upper-left safe area so it never collides with the baked title (top
+// center, ~y=120) or the baked QR row (bottom, centered) that
+// src/idleScreen.js already puts on the background video itself — the QR
+// deliberately isn't duplicated up here, see that file's own comment.
+function page(bodyHtml, extraStyle = '') {
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  ${FONT_FACES}
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; width:${WIDTH}px; height:${HEIGHT}px; background:transparent; }
+  body{ font-family:'Manrope',sans-serif; overflow:hidden; }
+  .panel{ position:absolute; left:96px; top:280px; max-width:560px; }
+  ${extraStyle}
+</style></head><body>${bodyHtml}</body></html>`;
+}
+
+// "Rich" template: the fuller, party-vibe design — kept as originally
+// conceived (see the "Up Next Overlay" artifact this was prototyped from),
+// adapted to only claim what's actually real. `addedBy` is a real,
+// already-wired Queue field (see src/queue.js's `add(songId, addedBy)`) but
+// nothing in the frontend populates it yet (no guest-identity feature
+// exists — see docs/feedback.md 1.1), so it's almost always null in
+// practice today; this template shows it when present and just omits the
+// name line otherwise, rather than inventing a placeholder name for every
+// row. `connectedCount` is genuinely live (open WebSocket count, see
+// PlaybackOrchestrator#setConnectedCount) — labeled "connected", not
+// "singers", since a connection is a device, not necessarily a distinct
+// person.
+function renderRichOverlayHtml({ connectedCount, upcoming }) {
+  const style = `
+    .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:${COLORS.textDim}; display:flex; align-items:center; gap:10px; }
+    .pill{ position:absolute; top:54px; right:96px; display:flex; align-items:center; gap:10px; background:rgba(27,30,38,.72); border:1px solid rgba(255,255,255,.09); padding:10px 20px; border-radius:999px; font-size:18px; color:${COLORS.textDim}; }
+    .dot{ width:10px; height:10px; border-radius:50%; background:${COLORS.ok}; }
+    .eyebrow{ margin:0 0 6px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.accent}; }
+    .headline{ margin:0; font-family:'Unbounded',sans-serif; font-weight:800; font-size:64px; line-height:1.05; color:${COLORS.text}; }
+    .headline .who{ color:${COLORS.accent}; }
+    .subline{ margin:8px 0 0; font-family:'Unbounded',sans-serif; font-weight:500; font-size:28px; color:${COLORS.textDim}; }
+    .queue{ list-style:none; margin:28px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; }
+    .queue li{ display:flex; align-items:baseline; gap:16px; font-size:20px; color:${COLORS.textDim}; }
+    .queue .pos{ font-family:'Space Mono',monospace; font-size:16px; color:${COLORS.textFaint}; width:28px; flex-shrink:0; }
+    .queue .who{ font-weight:700; color:${COLORS.text}; }
+    .queue .what{ color:${COLORS.textFaint}; }
+    .empty{ font-family:'Unbounded',sans-serif; font-weight:600; font-size:34px; color:${COLORS.textDim}; }
+  `;
+
+  const pill = `<div class="pill"><span class="dot"></span>${connectedCount} connected</div>`;
+  const kicker = `<div class="kicker">🎤 Karaoke Night</div>`;
+
+  if (upcoming.length === 0) {
+    return page(
+      `<div class="panel" style="top:210px;">${kicker}<p class="empty" style="margin-top:24px;">Queue is empty — scan to add a song</p></div>${pill}`,
+      style,
+    );
+  }
+
+  const [next, ...rest] = upcoming;
+  const nextWho = next.addedBy ? `<span class="who">${escapeHtml(next.addedBy)}</span><br>` : '';
+  const restHtml = rest
+    .map(
+      (item, i) => `<li><span class="pos">${String(i + 2).padStart(2, '0')}</span>${
+        item.addedBy ? `<span class="who">${escapeHtml(item.addedBy)}</span>` : ''
+      }<span class="what">${escapeHtml(item.title)}${item.artist ? ` — ${escapeHtml(item.artist)}` : ''}</span></li>`,
+    )
+    .join('');
+
+  return page(
+    `<div class="panel">
+      ${kicker}
+      <p class="eyebrow" style="margin-top:24px;">Up next</p>
+      <h1 class="headline">${nextWho}${escapeHtml(next.title)}</h1>
+      ${next.artist ? `<p class="subline">${escapeHtml(next.artist)}</p>` : ''}
+      ${restHtml ? `<ol class="queue">${restHtml}</ol>` : ''}
+    </div>${pill}`,
+    style,
+  );
+}
+
+// "Minimal" template: only what's unambiguously real and available right
+// now, with no decorative framing — plain list, no pill/kicker/emoji, no
+// singer-name column at all even when `addedBy` happens to be set (kept
+// intentionally simple/consistent rather than looking different row to
+// row depending on whether that field happens to be populated).
+function renderMinimalOverlayHtml({ connectedCount, upcoming }) {
+  const style = `
+    .label{ font-family:'Space Mono',monospace; font-weight:700; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:${COLORS.textFaint}; }
+    .list{ list-style:none; margin:16px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+    .list li{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.text}; }
+    .list li .artist{ color:${COLORS.textFaint}; font-size:20px; }
+    .list li:first-child{ font-size:34px; font-weight:700; }
+    .count{ position:absolute; top:56px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textFaint}; }
+    .empty{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.textFaint}; }
+  `;
+
+  const count = `<div class="count">${connectedCount} connected</div>`;
+
+  if (upcoming.length === 0) {
+    return page(`<div class="panel"><p class="label">Queue</p><p class="empty" style="margin-top:12px;">Empty — scan to add a song</p></div>${count}`, style);
+  }
+
+  const items = upcoming
+    .slice(0, 5)
+    .map((item) => `<li>${escapeHtml(item.title)}${item.artist ? ` <span class="artist">— ${escapeHtml(item.artist)}</span>` : ''}</li>`)
+    .join('');
+
+  return page(`<div class="panel"><p class="label">Up next</p><ol class="list">${items}</ol></div>${count}`, style);
+}
+
+module.exports = { renderRichOverlayHtml, renderMinimalOverlayHtml, escapeHtml, WIDTH, HEIGHT };

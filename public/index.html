@@ -170,6 +170,20 @@
           <span data-i18n="settings.installBannerEnabled">Show the "Add to Home Screen" banner</span>
           <input type="checkbox" id="install-banner-enabled-checkbox" />
         </label>
+        <label class="switch-row">
+          <span data-i18n="settings.idleOverlayTemplate">Idle screen "up next" panel style</span>
+          <select id="idle-overlay-template-select">
+            <option value="rich" data-i18n="settings.idleOverlayTemplateRich">Rich</option>
+            <option value="minimal" data-i18n="settings.idleOverlayTemplateMinimal">Minimal</option>
+          </select>
+        </label>
+        <div class="control-row">
+          <label for="intermission-slider">
+            <span data-i18n="settings.intermissionSeconds">Intermission between songs</span>
+            <span id="intermission-value">0s</span>
+          </label>
+          <input id="intermission-slider" type="range" min="0" max="30" step="1" value="0" />
+        </div>
       </div>
 
       <ul id="queue-list" class="song-list sortable"></ul>

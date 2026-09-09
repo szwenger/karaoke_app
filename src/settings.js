@@ -38,6 +38,26 @@ const DEFAULTS = {
   // an admin opt-in rather than an opt-out, so this starts closed rather
   // than open like the others.
   installBannerEnabled: false,
+  // Which HTML/CSS template (src/idleOverlayTemplates.js) the live "up
+  // next" panel on the idle/in-between-songs screen uses — see
+  // src/idleOverlay.js and CLAUDE.md's idle-screen entry. 'rich' is the
+  // fuller party-vibe design (kicker, connected-count pill, big "up next"
+  // display); 'minimal' shows the same underlying data with no decorative
+  // framing. Both only ever show data the app actually has right now (see
+  // that file's own comments on the `addedBy` field) — this setting picks
+  // presentation, not which fields are real.
+  idleOverlayTemplate: 'rich',
+  // Seconds of intermission (idle screen shown, with a "Non-stop Karaoke"
+  // 0 meaning "current/classic behavior" — no pause at all) between one
+  // song ending and the next auto-starting. 0 is deliberately the default:
+  // this app's original, simplest behavior must stay reachable as a named,
+  // one-setting choice as more features get layered on top, not something
+  // you have to reconstruct by disabling several other things (see
+  // docs/feedback.md section 6 and CLAUDE.md's Settings entry for the
+  // broader "mode preset" principle this is the first concrete instance
+  // of). Only takes effect when autoAdvance is also on and the queue
+  // actually has a next song — see PlaybackOrchestrator's #startIntermission.
+  intermissionSeconds: 0,
 };
 
 const VALIDATORS = {
@@ -49,6 +69,8 @@ const VALIDATORS = {
   youtubeDownloadsEnabled: (v) => typeof v === 'boolean',
   restrictDownloadsToAdmin: (v) => typeof v === 'boolean',
   installBannerEnabled: (v) => typeof v === 'boolean',
+  idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
+  intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
 };
 
 class Settings extends EventEmitter {
@@ -89,7 +111,7 @@ class Settings extends EventEmitter {
     }
     for (const key of Object.keys(partial)) {
       if (!(key in VALIDATORS)) throw new RangeError(`unknown setting: ${key}`);
-      if (!VALIDATORS[key](partial[key])) throw new RangeError(`${key} must be a boolean`);
+      if (!VALIDATORS[key](partial[key])) throw new RangeError(`invalid value for ${key}`);
     }
     this.#state = { ...this.#state, ...partial };
     this.emit('change', this.getState());

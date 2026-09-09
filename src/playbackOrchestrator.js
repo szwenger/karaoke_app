@@ -1,4 +1,24 @@
 const { EventEmitter } = require('node:events');
+const { renderRichOverlayHtml, renderMinimalOverlayHtml } = require('./idleOverlayTemplates');
+
+// Coalesces bursts of rapid triggers (several queue adds in a row, a run of
+// WS reconnects from initVisibilityResync() — see public/app.js) into one
+// render instead of one per event; a render isn't free (headless-browser
+// screenshot + IPC push, see src/idleOverlay.js), so this avoids piling up
+// redundant ones when several changes land within the same moment.
+const OVERLAY_REFRESH_DEBOUNCE_MS = 400;
+
+// Intermission (see #startIntermission): a fade only makes sense if there's
+// enough time to actually hear it move, hence the 5s floor on the setting
+// itself — below that, the idle screen still shows for the configured
+// duration, just at flat volume, same as it always has. Fade duration is
+// capped at half the intermission's own length so a short-but-still->=5s
+// intermission (e.g. 5s exactly) can't have its fade-in and fade-out
+// overlap or cut each other off.
+const INTERMISSION_FADE_MIN_SECONDS = 5;
+const INTERMISSION_FADE_MS = 1500;
+const INTERMISSION_FADE_STEPS = 10;
+const MPV_DEFAULT_VOLUME = 100;
 
 // Drives what actually plays: pulls the next item off the Queue, loads its
 // file into mpv, and watches for mpv reporting the file has ended to
@@ -17,19 +37,30 @@ class PlaybackOrchestrator extends EventEmitter {
   #songIndex;
   #settings;
   #idleScreenPath;
+  #idleOverlay;
   #nowPlaying = null;
   #skipRequested = false;
   #paused = false;
   #idleScreenShowing = false;
   #currentEntryId = null;
+  #connectedCount = 0;
+  #overlayRefreshTimer = null;
+  #intermissionTimer = null;
+  // Bumped on every cancel/new intermission so a fade loop scheduled by a
+  // now-superseded intermission (skipped early, or mpv disconnected mid-fade)
+  // can tell it's stale and stop touching mpv's volume — without this, a
+  // late-arriving fade step from a cancelled intermission could stomp on the
+  // real song's volume after it's already started.
+  #intermissionGeneration = 0;
 
-  constructor(mpv, queue, songIndex, settings, idleScreenPath = null) {
+  constructor(mpv, queue, songIndex, settings, idleScreenPath = null, idleOverlay = null) {
     super();
     this.#mpv = mpv;
     this.#queue = queue;
     this.#songIndex = songIndex;
     this.#settings = settings;
     this.#idleScreenPath = idleScreenPath;
+    this.#idleOverlay = idleOverlay;
 
     this.#mpv?.on('event', (message) => this.#onMpvEvent(message));
     // A disconnect (see src/mpv.js/src/server.js — in practice this means
@@ -48,14 +79,65 @@ class PlaybackOrchestrator extends EventEmitter {
       this.#idleScreenShowing = false;
       this.#currentEntryId = null;
       this.#skipRequested = false;
+      this.#cancelIntermission();
+      clearTimeout(this.#overlayRefreshTimer);
       this.#emitChange();
     });
+    // Runs on every queue change regardless of autoAdvance, not just when it
+    // triggers a real #tryAdvance() — the idle screen's "up next" panel (see
+    // #scheduleOverlayRefresh) needs to track the queue even when
+    // auto-advance is off and nothing about mpv itself changes. Checking
+    // `!this.#nowPlaying` after the (possibly no-op) #tryAdvance() call
+    // works either way: if a song just started, #tryAdvance() already set
+    // #nowPlaying synchronously before its first await (see that method),
+    // so this correctly skips refreshing an overlay that's about to be
+    // cleared anyway.
     this.#queue.on('change', () => {
       if (this.#settings.getState().autoAdvance) this.#tryAdvance();
+      if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
     });
     this.#settings.on('change', (state) => {
       if (state.autoAdvance) this.#tryAdvance();
+      // Covers idleOverlayTemplate changing live (admin flips rich/minimal
+      // in the settings panel) as well as anything else that might affect
+      // the panel's content, without needing a dedicated listener per field.
+      if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
     });
+  }
+
+  // Called from src/server.js whenever a WebSocket connects/disconnects
+  // (real open-connection count, not a guess) — the only genuinely live
+  // number the idle overlay's "N connected" line has to work with; see
+  // src/idleOverlayTemplates.js for why it's labeled "connected" rather
+  // than "singers".
+  setConnectedCount(count) {
+    this.#connectedCount = count;
+    if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
+  }
+
+  #scheduleOverlayRefresh() {
+    if (!this.#idleOverlay) return;
+    clearTimeout(this.#overlayRefreshTimer);
+    this.#overlayRefreshTimer = setTimeout(() => this.#renderOverlay(), OVERLAY_REFRESH_DEBOUNCE_MS);
+  }
+
+  // Builds the overlay's data from exactly what's already available
+  // elsewhere in this app right now — the same `songIndex.getById()` lookup
+  // #tryAdvance() already does, `item.addedBy` as Queue already stores it
+  // (see src/queue.js), nothing invented. See idleOverlayTemplates.js's own
+  // comments for how each template handles a field that's usually empty.
+  async #renderOverlay() {
+    if (!this.#idleOverlay || !this.#mpv || this.#nowPlaying) return;
+    const template = this.#settings.getState().idleOverlayTemplate === 'minimal' ? renderMinimalOverlayHtml : renderRichOverlayHtml;
+    const upcoming = this.#queue
+      .snapshot()
+      .slice(0, 6)
+      .map((item) => {
+        const song = this.#songIndex.getById(item.songId);
+        return { title: song ? song.title : item.songId, artist: song ? song.artist : null, addedBy: item.addedBy || null };
+      });
+    const html = template({ connectedCount: this.#connectedCount, upcoming });
+    await this.#idleOverlay.render(this.#mpv, html);
   }
 
   // Called once from server.js whenever mpv (re)connects — establishes the
@@ -98,6 +180,15 @@ class PlaybackOrchestrator extends EventEmitter {
   // end-file event arrives — see #onMpvEvent); if nothing is, try to start
   // the next queued song directly.
   async next() {
+    // An admin pressing Next during an active intermission means "now,
+    // don't make me wait out the timer" — cancel it and advance immediately,
+    // same spirit as an explicit skip already bypassing auto-advance's own
+    // gating elsewhere in this method.
+    if (this.#intermissionTimer) {
+      this.#cancelIntermission();
+      await this.#tryAdvance();
+      return;
+    }
     if (this.#nowPlaying) {
       this.#skipRequested = true;
       await this.#mpv?.sendCommand(['stop']).catch(() => {});
@@ -125,17 +216,80 @@ class PlaybackOrchestrator extends EventEmitter {
     if (!this.#nowPlaying) return; // end-file for something we didn't start (e.g. a stray file, or the idle screen looping)
     this.#nowPlaying = null;
     this.#emitChange();
-    // Natural completion always tries to move on if auto-advance is on;
-    // an explicit skip advances regardless of that setting, since the
-    // admin just asked for exactly that. #tryAdvance() itself falls back to
-    // the idle screen when the queue's empty (see below), so exactly one of
-    // these two branches runs — calling both would race two loadfile calls
-    // against the same #idleScreenShowing flag.
-    if (wasSkip || this.#settings.getState().autoAdvance) this.#tryAdvance();
-    // Auto-advance off and a natural (non-skip) end: #tryAdvance() above
-    // didn't run, so nothing would otherwise notice mpv is now idle — show
-    // the idle screen ourselves instead of leaving a bare stopped frame.
-    else this.#refreshIdleScreen();
+    // An explicit skip always advances immediately regardless of
+    // auto-advance or the intermission setting — the admin just asked for
+    // exactly that, same reasoning as next() bypassing an active
+    // intermission timer above. Natural completion with auto-advance on and
+    // a real next song waiting is where an intermission (if configured)
+    // actually applies; #tryAdvance() itself falls back to the idle screen
+    // when the queue's empty either way, so there's no separate "empty
+    // queue" branch to handle here.
+    if (wasSkip) {
+      this.#tryAdvance();
+    } else if (this.#settings.getState().autoAdvance) {
+      const { intermissionSeconds } = this.#settings.getState();
+      if (intermissionSeconds > 0 && this.#queue.snapshot().length > 0) this.#startIntermission(intermissionSeconds);
+      else this.#tryAdvance();
+    } else {
+      // Auto-advance off: nothing would otherwise notice mpv is now idle —
+      // show the idle screen ourselves instead of leaving a bare stopped
+      // frame. The intermission setting doesn't apply here at all: it only
+      // delays an auto-advance that would otherwise already be happening,
+      // and with auto-advance off there isn't one.
+      this.#refreshIdleScreen();
+    }
+  }
+
+  // Shows the idle screen (with its "up next" overlay already reflecting
+  // the very song about to play, since it hasn't been dequeued yet — see
+  // #tryAdvance()) for `seconds`, then advances for real. Only reachable
+  // when auto-advance is on and the queue already has a next song (see
+  // #onMpvEvent above) — this is a deliberate pause between two songs that
+  // were both going to play regardless, not a substitute for the idle
+  // screen's normal empty-queue/auto-advance-off behavior.
+  async #startIntermission(seconds) {
+    const generation = ++this.#intermissionGeneration;
+    await this.#refreshIdleScreen();
+    if (generation !== this.#intermissionGeneration) return; // cancelled while the loadfile was in flight
+
+    if (seconds >= INTERMISSION_FADE_MIN_SECONDS) {
+      const fadeMs = Math.min(INTERMISSION_FADE_MS, (seconds * 1000) / 2);
+      await this.#mpv?.setProperty('volume', 0).catch(() => {});
+      this.#fadeVolume(0, MPV_DEFAULT_VOLUME, fadeMs, generation); // fire-and-forget fade in
+      setTimeout(() => {
+        if (generation === this.#intermissionGeneration) this.#fadeVolume(MPV_DEFAULT_VOLUME, 0, fadeMs, generation);
+      }, seconds * 1000 - fadeMs);
+    }
+
+    this.#intermissionTimer = setTimeout(() => this.#endIntermission(generation), seconds * 1000);
+  }
+
+  #endIntermission(generation) {
+    if (generation !== this.#intermissionGeneration) return; // superseded by a skip/cancel
+    this.#intermissionTimer = null;
+    this.#tryAdvance();
+  }
+
+  #cancelIntermission() {
+    this.#intermissionGeneration++; // invalidates any in-flight #fadeVolume loop for the old intermission
+    clearTimeout(this.#intermissionTimer);
+    this.#intermissionTimer = null;
+  }
+
+  // A plain linear fade via repeated set_property calls — mpv has no single
+  // IPC command for "fade volume over N ms". Checks `generation` before
+  // every step (not just at the start) so a skip/cancel/disconnect midway
+  // through stops it from continuing to touch mpv's volume afterward —
+  // #tryAdvance() already resets volume to MPV_DEFAULT_VOLUME unconditionally
+  // once a real song loads, so a stopped-early fade never leaves the wrong
+  // volume behind.
+  async #fadeVolume(from, to, durationMs, generation) {
+    for (let i = 1; i <= INTERMISSION_FADE_STEPS; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, durationMs / INTERMISSION_FADE_STEPS));
+      if (generation !== this.#intermissionGeneration || !this.#mpv) return;
+      const value = Math.round(from + ((to - from) * i) / INTERMISSION_FADE_STEPS);
+      await this.#mpv.setProperty('volume', value).catch(() => {});
+    }
   }
 
   // Loads the generated idle asset (src/idleScreen.js) into mpv so the TV
@@ -160,6 +314,7 @@ class PlaybackOrchestrator extends EventEmitter {
       // length, not that the load itself failed).
       await this.#mpv.setProperty('loop-file', 'inf').catch(() => {});
       this.#idleScreenShowing = true;
+      this.#scheduleOverlayRefresh();
     } catch {
       // leave #idleScreenShowing false so a later call retries
     }
@@ -190,6 +345,8 @@ class PlaybackOrchestrator extends EventEmitter {
     // before this call's own loadfile — a real bug caught by
     // test/playbackOrchestrator.test.js, not a hypothetical.
     this.#idleScreenShowing = false; // loadfile below replaces it; reload it later once idle again
+    clearTimeout(this.#overlayRefreshTimer);
+    this.#idleOverlay?.clear(this.#mpv); // best-effort, never throws — see idleOverlay.js
     this.#nowPlaying = {
       id: nextItem.id,
       songId: song.id,
@@ -217,6 +374,13 @@ class PlaybackOrchestrator extends EventEmitter {
       // #refreshIdleScreen) was still in effect for the next real song too —
       // it looped forever instead of ever emitting a natural end-file.
       await this.#mpv.setProperty('loop-file', 'no').catch(() => {});
+      // Unconditional, regardless of whether an intermission fade was ever
+      // running: mpv's `volume` is player-wide and doesn't reset on
+      // loadfile, same story as pause/loop-file above. Belt-and-suspenders
+      // with #cancelIntermission()/#fadeVolume()'s own generation check —
+      // this is what actually guarantees a real song never starts at a
+      // faded-down volume, even if timing was ever slightly off.
+      await this.#mpv.setProperty('volume', MPV_DEFAULT_VOLUME).catch(() => {});
     } catch (err) {
       this.#nowPlaying = null;
       this.#emitChange();
