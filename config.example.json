@@ -9,6 +9,8 @@
     "showThumbnailInNowPlayingBar": true,
     "youtubeDownloadsEnabled": true,
     "restrictDownloadsToAdmin": false,
-    "installBannerEnabled": false
+    "installBannerEnabled": false,
+    "idleOverlayTemplate": "rich",
+    "intermissionSeconds": 0
   }
 }

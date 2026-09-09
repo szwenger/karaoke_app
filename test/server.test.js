@@ -196,6 +196,8 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
       installBannerEnabled: false,
+      idleOverlayTemplate: 'rich',
+      intermissionSeconds: 0,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -235,6 +237,8 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
       installBannerEnabled: false,
+      idleOverlayTemplate: 'rich',
+      intermissionSeconds: 0,
     });
 
     ws.close();
@@ -487,6 +491,8 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
       installBannerEnabled: false,
+      idleOverlayTemplate: 'rich',
+      intermissionSeconds: 0,
     };
 
     // GET /api/settings is public.

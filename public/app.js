@@ -22,6 +22,16 @@
     return semitones > 0 ? `+${semitones}` : `${semitones}`;
   }
 
+  // 0 is "Non-stop Karaoke" (see src/settings.js) — spelled out rather than
+  // just "0s" so the slider's own value label makes that meaning obvious
+  // without needing to also read the row's static label text. `nonStopLabel`
+  // is passed in (translated, at the DOM call site) rather than hardcoded,
+  // so this stays a pure, i18n-free function testable under node:test like
+  // formatSpeed/formatKey above — it isn't itself English text baked in.
+  function formatIntermission(seconds, nonStopLabel = 'Non-stop') {
+    return seconds === 0 ? nonStopLabel : `${seconds}s`;
+  }
+
   function songLabel(song) {
     return song.artist ? `${song.artist} — ${song.title}` : song.title;
   }
@@ -42,7 +52,7 @@
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
-    module.exports = { escapeHtml, formatSpeed, formatKey, songLabel };
+    module.exports = { escapeHtml, formatSpeed, formatKey, formatIntermission, songLabel };
     return;
   }
 
@@ -783,6 +793,10 @@
     for (const [elementId, settingKey] of Object.entries(SETTINGS_CHECKBOXES)) {
       document.getElementById(elementId).checked = state.settings[settingKey];
     }
+    document.getElementById('idle-overlay-template-select').value = state.settings.idleOverlayTemplate;
+    const intermissionSlider = document.getElementById('intermission-slider');
+    if (document.activeElement !== intermissionSlider) intermissionSlider.value = String(state.settings.intermissionSeconds);
+    document.getElementById('intermission-value').textContent = formatIntermission(state.settings.intermissionSeconds, t('settings.intermissionNonStop'));
   }
 
   function initAdminSettings() {
@@ -802,6 +816,40 @@
         }
       });
     }
+
+    // Not a checkbox (a 'rich'/'minimal' choice, not a boolean), so it isn't
+    // in SETTINGS_CHECKBOXES above — same server-broadcast-is-truth pattern
+    // otherwise: no optimistic local state update, revert on failure.
+    const templateSelect = document.getElementById('idle-overlay-template-select');
+    templateSelect.addEventListener('change', async () => {
+      const desired = templateSelect.value;
+      const previous = state.settings.idleOverlayTemplate;
+      try {
+        await api('POST', '/api/settings', { idleOverlayTemplate: desired });
+      } catch (err) {
+        templateSelect.value = previous;
+        showToast(err.message);
+      }
+    });
+
+    // Live label while dragging (input), commit on release (change) — same
+    // two-event split as the speed/key sliders in initPlayback() above, so
+    // dragging doesn't fire a POST per pixel of movement.
+    const intermissionSlider = document.getElementById('intermission-slider');
+    intermissionSlider.addEventListener('input', () => {
+      document.getElementById('intermission-value').textContent = formatIntermission(Number(intermissionSlider.value), t('settings.intermissionNonStop'));
+    });
+    intermissionSlider.addEventListener('change', async () => {
+      const desired = Number(intermissionSlider.value);
+      const previous = state.settings.intermissionSeconds;
+      try {
+        await api('POST', '/api/settings', { intermissionSeconds: desired });
+      } catch (err) {
+        intermissionSlider.value = String(previous);
+        document.getElementById('intermission-value').textContent = formatIntermission(previous, t('settings.intermissionNonStop'));
+        showToast(err.message);
+      }
+    });
   }
 
   // Tokens don't survive a server restart (see src/auth.js) — a token in

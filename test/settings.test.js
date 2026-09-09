@@ -11,6 +11,8 @@ const DEFAULT_STATE = {
   youtubeDownloadsEnabled: true,
   restrictDownloadsToAdmin: false,
   installBannerEnabled: false,
+  idleOverlayTemplate: 'rich',
+  intermissionSeconds: 0,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

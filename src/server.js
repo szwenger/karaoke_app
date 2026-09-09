@@ -16,6 +16,7 @@ const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { loadConfig } = require('./config');
 const { buildIdleScreen } = require('./idleScreen');
+const { IdleOverlay } = require('./idleOverlay');
 const {
   checkYtDlpAvailable,
   searchYoutube,
@@ -217,6 +218,21 @@ function createApp(
   // title/artist — MusicBrainz only enriches embedded tags afterward, it
   // never overrides these (see CLAUDE.md's Song index notes on why filename
   // stays authoritative over embedded tags in this app).
+  // Wrapped in try/catch top to bottom — found via a real environment, not
+  // hypothetical: Express 4's async route handlers don't auto-forward a
+  // rejected promise to an error handler (fixed in Express 5, not what this
+  // app is on), so an unhandled rejection here (e.g. fs.mkdir failing
+  // because MEDIA_DIR points at a drive that momentarily isn't mounted —
+  // exactly the "USB drive remounting under a different letter" scenario
+  // the Song index entry in CLAUDE.md already worries about) meant the
+  // request never got any response at all, not even an error one. A test
+  // client awaiting that response then hangs forever, which — because the
+  // hang happens *inside* the awaited request, before the test's own
+  // `finally { closeServer(server) }` can run — leaks that server's open
+  // socket and keeps the entire `node --test` process alive well past every
+  // other test finishing. Confirmed by reproducing it directly: a real
+  // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
+  // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, async (req, res) => {
     const { videoId, artist, title } = req.body || {};
     if (!videoId || !artist || !title) {
@@ -226,48 +242,52 @@ function createApp(
       return res.status(503).json({ error: 'MEDIA_DIR is not configured' });
     }
 
-    const downloadsDir = getDownloadsDir(mediaDir);
-    await fs.mkdir(downloadsDir, { recursive: true });
-    const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
-    const outPath = path.join(downloadsDir, filename);
+    try {
+      const downloadsDir = getDownloadsDir(mediaDir);
+      await fs.mkdir(downloadsDir, { recursive: true });
+      const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
+      const outPath = path.join(downloadsDir, filename);
 
-    const downloaded = await downloadYoutubeVideoImpl(videoId, outPath);
-    if (!downloaded) {
-      return res.status(502).json({ error: 'download failed' });
+      const downloaded = await downloadYoutubeVideoImpl(videoId, outPath);
+      if (!downloaded) {
+        return res.status(502).json({ error: 'download failed' });
+      }
+
+      // Both best-effort — a tagging or metadata-lookup failure must not fail
+      // an otherwise-successful download (same philosophy as the pause/loop-file
+      // resets in playbackOrchestrator.js).
+      //
+      // The confirmed artist/title are always written as a tags floor, even
+      // when MusicBrainz finds nothing to enrich with (a real gap: this API
+      // skews Western/English, so an obscure or non-English artist — a real
+      // one hit this — often just isn't in it) — found via a real downloaded
+      // file coming back with **no embedded tags at all**, not even the values
+      // the admin had just confirmed in the modal, because the old code only
+      // called applyMetadataTagsImpl when lookupRecordingImpl returned
+      // non-null. MusicBrainz's own artist/title/album/date (spread on top,
+      // when found) are enrichment over that floor, same as before — still
+      // never touches the actual filename or song-index record, only the
+      // file's embedded tags.
+      //
+      // MusicBrainz is tried first; Yandex Music (src/yandexMusic.js) is a
+      // fallback consulted only when MusicBrainz genuinely finds nothing —
+      // added by explicit request for better coverage of Russian/CIS artists,
+      // which MusicBrainz's own catalog is weak on (see CLAUDE.md). Both are
+      // best-effort/never-throwing; either failing or finding nothing just
+      // means less enrichment on top of the confirmed-artist/title floor
+      // above, never a failed download.
+      let enrichmentTags = await lookupRecordingImpl(artist, title).catch(() => null);
+      if (!enrichmentTags) enrichmentTags = await lookupYandexTrackImpl(artist, title).catch(() => null);
+      const tags = { artist, title, album: null, date: null, ...enrichmentTags };
+      await applyMetadataTagsImpl(outPath, tags).catch(() => {});
+
+      const record = await buildSongRecord(mediaDir, outPath, probe);
+      songIndex.setSongs([...songIndex.getAll(), record]);
+      const queueItem = queue.add(record.id);
+      res.status(201).json({ song: record, queueItem });
+    } catch (err) {
+      res.status(502).json({ error: err.message });
     }
-
-    // Both best-effort — a tagging or metadata-lookup failure must not fail
-    // an otherwise-successful download (same philosophy as the pause/loop-file
-    // resets in playbackOrchestrator.js).
-    //
-    // The confirmed artist/title are always written as a tags floor, even
-    // when MusicBrainz finds nothing to enrich with (a real gap: this API
-    // skews Western/English, so an obscure or non-English artist — a real
-    // one hit this — often just isn't in it) — found via a real downloaded
-    // file coming back with **no embedded tags at all**, not even the values
-    // the admin had just confirmed in the modal, because the old code only
-    // called applyMetadataTagsImpl when lookupRecordingImpl returned
-    // non-null. MusicBrainz's own artist/title/album/date (spread on top,
-    // when found) are enrichment over that floor, same as before — still
-    // never touches the actual filename or song-index record, only the
-    // file's embedded tags.
-    //
-    // MusicBrainz is tried first; Yandex Music (src/yandexMusic.js) is a
-    // fallback consulted only when MusicBrainz genuinely finds nothing —
-    // added by explicit request for better coverage of Russian/CIS artists,
-    // which MusicBrainz's own catalog is weak on (see CLAUDE.md). Both are
-    // best-effort/never-throwing; either failing or finding nothing just
-    // means less enrichment on top of the confirmed-artist/title floor
-    // above, never a failed download.
-    let enrichmentTags = await lookupRecordingImpl(artist, title).catch(() => null);
-    if (!enrichmentTags) enrichmentTags = await lookupYandexTrackImpl(artist, title).catch(() => null);
-    const tags = { artist, title, album: null, date: null, ...enrichmentTags };
-    await applyMetadataTagsImpl(outPath, tags).catch(() => {});
-
-    const record = await buildSongRecord(mediaDir, outPath, probe);
-    songIndex.setSongs([...songIndex.getAll(), record]);
-    const queueItem = queue.add(record.id);
-    res.status(201).json({ song: record, queueItem });
   });
 
   app.get('/api/queue', (req, res) => {
@@ -322,11 +342,24 @@ function attachWebSocketServer(
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
   orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));
 
+  // Real open-connection count, feeding the idle overlay's "N connected"
+  // line (see PlaybackOrchestrator#setConnectedCount /
+  // src/idleOverlayTemplates.js) — the only genuinely live "how many people
+  // are here" number this app has, since there's no guest-identity system
+  // (see docs/feedback.md 1.1). Recomputed from wss.clients rather than
+  // hand-tracked with a counter, so it can't drift out of sync with reality.
+  const notifyConnectedCount = () => {
+    const count = [...wss.clients].filter((client) => client.readyState === client.OPEN).length;
+    orchestrator.setConnectedCount(count);
+  };
+
   wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
     ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
     ws.send(JSON.stringify({ type: 'settings', ...settings.getState() }));
     ws.send(JSON.stringify({ type: 'nowPlaying', ...orchestrator.getState() }));
+    notifyConnectedCount();
+    ws.on('close', notifyConnectedCount);
   });
 
   return wss;
@@ -541,7 +574,15 @@ async function main() {
     console.warn('Could not generate the idle-screen video (ffmpeg missing/failed?) — mpv will show a blank screen when nothing is queued.');
   }
 
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath);
+  // Live "up next" panel composited on top of the idle background via mpv's
+  // own overlay-add command — see src/idleOverlay.js and CLAUDE.md's
+  // idle-screen entry for the spike this grew out of. Best-effort like the
+  // idle screen itself: IdleOverlay.create() never throws, it resolves null
+  // if Playwright/Chromium isn't available, and everything downstream
+  // (PlaybackOrchestrator) already treats a null idleOverlay as "skip it".
+  const idleOverlay = await IdleOverlay.create();
+
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay);
   // Established on every (re)connect, not just once at boot, so the idle
   // screen also comes back if mpv's IPC connection ever drops and
   // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
@@ -583,6 +624,7 @@ async function main() {
     shuttingDown = true;
     console.log(`\nReceived ${signal}, shutting down...`);
     await stopMpv();
+    await idleOverlay?.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref(); // safety net if server.close() ever hangs
   }
