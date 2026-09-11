@@ -137,6 +137,67 @@ Avoid unnecessary confirmation screens.
   settings menu/account placeholder ahead of that design coming back; the structural/IA
   changes above (what moves where) can proceed independently of the final look.
 
+### 1.7 Settings sheet: cramped intermission-slider spacing, regressed by the Warm Room redesign
+
+> **High priority, from the project owner (2026-09-12):** the intermission slider now looks
+> "way too cramped underneath the slider itself."
+
+Not yet fixed. Likely culprit, from a first look at the CSS (not confirmed against a real
+render): `.settings-group .control-row` (`public/styles.css`) overrides the base
+`.control-row`'s `margin-bottom: 1.1rem` down to `0.3rem` for every control row inside the
+settings sheet (a deliberate denser layout for the settings list generally), but doesn't
+otherwise account for the range input's thumb, whose `box-shadow` visually extends past the
+track — the combination likely reads as the slider crowding whatever sits below it. Whoever
+picks this up should confirm against a real render before changing anything; the settings
+sheet holds several rows, so any fix needs to keep the rest of that list's spacing intact,
+not just the intermission row.
+
+### 1.8 Settings sheet: the drag-handle line doesn't actually support swipe-to-close
+
+> **High priority, from the project owner (2026-09-12):** on iPhone, the pill-shaped line at
+> the top of the settings sheet (and the account sheet, which shares the same markup) looks
+> exactly like a native bottom-sheet drag handle — but swiping down on it does nothing. The
+> requested fix is to make that gesture actually close the sheet.
+
+Confirmed root cause: `.settings-sheet-handle` (`public/index.html`, `public/styles.css`) is
+purely decorative — a plain styled `<div>` with no touch/pointer event handling anywhere in
+`public/app.js`. The only way to close either sheet today is the explicit close button or
+tapping the dimmed overlay outside it. Needs real `touchstart`/`touchmove`/`touchend` (or
+Pointer Events) handling on the handle (or the whole sheet header) that tracks a downward
+drag and closes past some threshold — and should probably follow the drag visually (sheet
+translates with the finger) rather than only closing on release, to match the native pattern
+it's already visually imitating.
+
+### 1.9 Settings sheet closes to the home screen after an admin PIN unlock, instead of staying open
+
+> **High priority, from the project owner (2026-09-12):** entering the admin PIN from inside
+> the settings sheet "throws you back onto the home screen" — after unlocking, the settings
+> sheet should still be open (now showing the admin-only "Party rules" section), not closed.
+
+Confirmed root cause, `initAdmin()` in `public/app.js`: the admin pill's click handler calls
+`closeSettingsSheet()` unconditionally before opening the PIN modal (`admin-modal`) on top of
+it, and `submitPin()`'s success path only closes the PIN modal — it never reopens the
+settings sheet afterward, so a successful unlock leaves both modals closed and the user back
+at the main tab view. Fix should keep the settings sheet open underneath the PIN modal (or
+reopen it right after a successful `submitPin()`) rather than closing it up front. Note the
+pill also handles the already-admin/logout path in the same click handler — that one doesn't
+open a second modal, so make sure a fix here doesn't change logout's own behavior of closing
+the sheet, only the "unlock" path's.
+
+### 1.10 Automatic admin mode for the host machine — not implemented yet
+
+> **High priority, from the project owner (2026-09-12):** asked whether the host laptop's own
+> control-center browser tab already opens pre-authenticated as admin.
+
+Confirmed: not implemented. Searched `src/` and `public/app.js` for anything that would grant
+`state.isAdmin` without a real PIN submission (a `localhost`/host-IP check, a trusted-device
+flag, etc.) — nothing exists; every session, including the one `launch.bat` opens on the host
+machine itself, goes through the same PIN modal as a guest phone. This is the same ask
+already tracked as `docs/feedback.md` section 6.1 ("Persist admin state per device") — see
+that entry for the original request (the host's own tab specifically should need no PIN
+step, since that machine running the server is inherently trusted) — re-flagged here as
+high-priority per this session's ask, not a new/different request.
+
 ---
 
 ## 2. Improve the TV experience
@@ -490,6 +551,10 @@ A trusted admin phone could enter the PIN once and remain admin until the sessio
 > open already in admin mode, with no PIN step — that machine running the server is
 > inherently trusted. (2026-09-09)
 
+> **Re-flagged high priority (2026-09-12):** confirmed still not implemented — see
+> section 1.10 above for the code-level confirmation (no `localhost`/trusted-device check
+> anywhere in `src/`/`public/app.js`; every session still goes through the PIN modal).
+
 ---
 
 ## 7. Improve host setup
@@ -537,6 +602,18 @@ A system tray application would provide a good middle ground:
 - Exit
 
 The console can remain available for diagnostics.
+
+### 7.2 Improve the host laptop's own browser experience, without regressing the phone webapp
+
+> **Item for later, from the project owner (2026-09-12):** `launch.bat` opens the same
+> mobile-first guest webapp in the host laptop's own browser as its "control center" (see
+> `CLAUDE.md`'s `launch.bat` entry) — right now that's literally the phone UI at a wide
+> desktop viewport, and it doesn't translate well there (the single-column, bottom-tab,
+> phone-width layout just stretches, rather than using the extra space). Whatever fixes
+> this needs to be additive for desktop widths only — a wider layout, more columns,
+> whatever — without changing anything about how the phone-width experience looks or
+> behaves for joining guests, since that's the one this app is actually designed around.
+> Not investigated or implemented yet.
 
 ---
 
