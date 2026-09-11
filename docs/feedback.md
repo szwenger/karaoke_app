@@ -484,6 +484,21 @@ After a YouTube download, allow users to correct:
 
 The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metadata will not always be correct.
 
+### 5.5 No spacing between the YouTube results list and the local-search panel above it
+
+> **High priority, from the project owner (2026-09-12):** after searching YouTube, the first
+> result sits flush against the local-search panel above it (the `#search-empty` block
+> holding the "Search YouTube?" prompt) — there should be a bit of space before the first
+> YouTube result.
+
+Not yet fixed. Confirmed root cause, `public/styles.css`: `#youtube-results` reuses
+`.song-list`, which sets `margin: 0` (its `gap: 0.6rem` only spaces items *within* the list,
+not before it) — nothing else adds space between `#search-empty` and `#youtube-results`
+(`public/index.html`) when both are visible at once. A `margin-top` on `#youtube-results`
+(or a gap on their shared container) should be enough; check it doesn't reopen the `[hidden]`
+-vs-own-`display` gotcha documented elsewhere in this codebase (`CLAUDE.md`'s "Frontend
+gotcha" entry) since `.song-list` is toggled via `hidden`.
+
 ---
 
 ## 6. Improve permissions without adding accounts
