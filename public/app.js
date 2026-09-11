@@ -77,6 +77,8 @@
       youtubeDownloadsEnabled: true,
       restrictDownloadsToAdmin: false,
       installBannerEnabled: false,
+      idleOverlayTemplate: 'rich',
+      intermissionSeconds: 0,
     },
     nowPlaying: null,
     paused: false,
@@ -392,6 +394,12 @@
       const q = document.getElementById('search-input').value.trim();
       if (!q) return;
       button.disabled = true;
+      // yt-dlp search shells out to a real subprocess and can take a few
+      // seconds — with no visible change, this previously looked like the
+      // button "did nothing" (a real report). Swap its own label to a
+      // loading state, same pattern as the download confirm button's
+      // "Downloading…" swap below.
+      button.textContent = t('youtube.searching');
       try {
         // Always bias the YouTube query toward karaoke versions — the app's
         // whole point is karaoke tracks, and a bare artist/title search
@@ -403,6 +411,7 @@
         showToast(err.message);
       } finally {
         button.disabled = false;
+        button.textContent = t('youtube.searchPrompt');
       }
     });
 
@@ -727,16 +736,16 @@
         state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
       } else if (msg.type === 'settings') {
-        state.settings = {
-          restrictQueueControlsToAdmin: msg.restrictQueueControlsToAdmin,
-          autoAdvance: msg.autoAdvance,
-          restrictPlaybackControlsToAdmin: msg.restrictPlaybackControlsToAdmin,
-          showNowPlayingBar: msg.showNowPlayingBar,
-          showThumbnailInNowPlayingBar: msg.showThumbnailInNowPlayingBar,
-          youtubeDownloadsEnabled: msg.youtubeDownloadsEnabled,
-          restrictDownloadsToAdmin: msg.restrictDownloadsToAdmin,
-          installBannerEnabled: msg.installBannerEnabled,
-        };
+        // The server broadcasts { type: 'settings', ...settings.getState() } — the
+        // full current state, not a hand-picked field list (see src/server.js) — so
+        // mirror that here with a spread instead of naming each key. A hand-maintained
+        // list silently drops any setting added after it was written: this used to omit
+        // idleOverlayTemplate and intermissionSeconds, so the very next broadcast after
+        // changing the intermission slider (including the echo of that same change)
+        // reset state.settings.intermissionSeconds to undefined, making the admin panel
+        // look like the change hadn't been saved even though the server had it.
+        const { type, ...settingsState } = msg;
+        state.settings = settingsState;
         renderQueue(); // queue-controls visibility depends on this
         renderNowPlaying(); // bar/thumbnail visibility depends on this too
         updateAdminSettingsPanel();

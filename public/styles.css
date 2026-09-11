@@ -791,14 +791,12 @@ main {
   margin-bottom: 1rem;
 }
 
-:root[data-theme="dark"] .search-field,
-:root[data-theme="dark"] #search-input {
+:root[data-theme="dark"] .search-field {
   box-shadow: none;
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .search-field,
-  :root:not([data-theme="light"]) #search-input {
+  :root:not([data-theme="light"]) .search-field {
     box-shadow: none;
     border: 1px solid rgba(255, 255, 255, 0.05);
   }
@@ -813,11 +811,23 @@ main {
   flex: 1;
   min-width: 0;
   border: none;
+  appearance: none;
+  -webkit-appearance: none;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 0.9rem;
   padding: 0;
+}
+
+/* type="search" gets its own native chrome (an inner box, and on Safari a
+   clear button) in some browsers regardless of appearance:none above —
+   strip it so the pill-shaped .search-field is the only visible boundary. */
+#search-input::-webkit-search-decoration,
+#search-input::-webkit-search-cancel-button,
+#search-input::-webkit-search-results-button,
+#search-input::-webkit-search-results-decoration {
+  display: none;
 }
 
 #search-input::placeholder {
@@ -1326,18 +1336,23 @@ body.now-playing-bar-visible .toast {
 }
 
 .avatar-option {
-  border: none;
+  /* A ring drawn as box-shadow (inset) would be painted behind the <img>
+     below and never actually show through it, since the image fills the
+     whole box — a real border reserves its own space outside the image's
+     box (box-sizing: border-box) so the selected ring is never covered. */
+  border: 3px solid transparent;
+  box-sizing: border-box;
   padding: 0;
   border-radius: 50%;
   overflow: hidden;
   aspect-ratio: 1;
   background: var(--surface-2);
   cursor: pointer;
-  box-shadow: inset 0 0 0 2px transparent;
+  transition: border-color 0.15s ease;
 }
 
 .avatar-option.selected {
-  box-shadow: inset 0 0 0 3px var(--accent);
+  border-color: var(--accent);
 }
 
 .avatar-option img {
