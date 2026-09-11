@@ -3,6 +3,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const QRCode = require('qrcode');
 const { buildWifiQrPayload } = require('./hostInfo');
+const { renderQrCardBuffer } = require('./qrCard');
 
 // Generated once per boot (see src/server.js) and loaded into mpv itself
 // whenever nothing's playing (see src/playbackOrchestrator.js's
@@ -37,14 +38,59 @@ const BG_COLOR = '0x111318'; // dark theme background, see public/styles.css --b
 const AMBIENT_VOLUME = 0.5;
 const AMBIENT_TONES_HZ = [130.81, 164.81, 196.0]; // C3, E3, G3
 
-// execFile (unlike exec) never spawns a shell, so this only has to satisfy
-// ffmpeg's own filtergraph quoting rules, not a shell's — each drawtext value
-// below is wrapped in text='...', so a literal backslash needs doubling and a
-// literal single quote needs the standard "close it, insert an escaped quote,
-// reopen it" trick ('\'') rather than a plain backslash-escape (which ffmpeg's
-// parser doesn't treat specially inside single quotes).
-function escapeDrawtext(text) {
-  return String(text).replace(/\\/g, '\\\\').replace(/'/g, "'\\''");
+// A reserved right-hand column for the QR code(s), kept clear of the live
+// "up next" overlay panel (see idleOverlayTemplates.js, which anchors its
+// panel to the left at x<=780) by a wide margin — found necessary after a
+// real composited screenshot showed the panel's headline text literally
+// overlapping the old bottom-center QR row's caption text (see CLAUDE.md's
+// idle-screen entry for the before/after). Two independently-authored
+// coordinate systems (this file's ffmpeg filtergraph, the overlay's CSS)
+// can't negotiate space with each other at runtime, so both now derive their
+// numbers from the one function below instead of two sets of hand-tuned
+// pixel offsets "kept in sync by eye."
+const QR_COLUMN_X = 1280;
+const QR_COLUMN_WIDTH = 560;
+const QR_SIZE_SINGLE = 420; // only one of app/WiFi QR present — the common case
+const QR_SIZE_DUAL = 360; // both present — stacked vertically, slightly smaller to fit comfortably
+const QR_GAP_DUAL = 40; // gap between the two cards, not the raw QR content
+// A soft, flat rounded card behind each QR (see src/qrCard.js) — replaced a
+// bare QR PNG blitted straight onto the video, which read as "generic," per
+// explicit feedback. Off-white to match the overlay panel's own `--text`
+// tone (idleOverlayTemplates.js's COLORS.text) so the two independently
+// rendered layers still read as one consistent design language.
+const QR_CARD_PADDING = 28;
+const QR_CARD_RADIUS = 32;
+const QR_CARD_COLOR = [244, 242, 250];
+// The QR's own modules: a dark near-black rather than pure #000 (a small,
+// zero-risk tonal tweak — still very high contrast against the white card,
+// so scan reliability is unaffected) so it doesn't look like a plain
+// off-the-shelf generator output next to the rest of this app's palette.
+const QR_DARK_COLOR = '#20222b';
+const QR_LIGHT_COLOR = '#ffffff'; // kept pure white — the card behind it, not the QR itself, carries the tint
+
+// Single source of truth for where each QR code (and its card) actually
+// goes, in this module's fixed 1920x1080 compose canvas — consumed here (to
+// place the real QR/card images in the ffmpeg filtergraph) and by
+// idleOverlayTemplates.js (to place this file's caption labels above each
+// card, now rendered in the overlay instead of baked via drawtext — see
+// that file's own comment on why). Returns `{ size, padding, app?: {x,y},
+// wifi?: {x,y} }` — `app`/`wifi` give the QR's own (not the card's) top-left
+// position; the card sits `padding` px further out on every side.
+function computeQrLayout({ hasAppQr, hasWifiQr }) {
+  const cardSize = (size) => size + QR_CARD_PADDING * 2;
+  const centerX = (size) => QR_COLUMN_X + Math.round((QR_COLUMN_WIDTH - cardSize(size)) / 2) + QR_CARD_PADDING;
+  if (hasAppQr && hasWifiQr) {
+    const size = QR_SIZE_DUAL;
+    const totalCardHeight = cardSize(size) * 2 + QR_GAP_DUAL;
+    const top = Math.round((HEIGHT - totalCardHeight) / 2) + QR_CARD_PADDING;
+    const x = centerX(size);
+    return { size, padding: QR_CARD_PADDING, app: { x, y: top }, wifi: { x, y: top + cardSize(size) + QR_GAP_DUAL } };
+  }
+  const size = QR_SIZE_SINGLE;
+  const x = centerX(size);
+  const y = Math.round((HEIGHT - cardSize(size)) / 2) + QR_CARD_PADDING;
+  if (hasWifiQr) return { size, padding: QR_CARD_PADDING, wifi: { x, y } };
+  return { size, padding: QR_CARD_PADDING, app: { x, y } };
 }
 
 function runFfmpeg(args, { timeoutMs = 30_000 } = {}) {
@@ -53,93 +99,84 @@ function runFfmpeg(args, { timeoutMs = 30_000 } = {}) {
   });
 }
 
-async function generateQrPngs({ url, ssid, password }, tmpDir) {
+// QR PNGs are generated at their final on-screen pixel size (via `size`,
+// itself from computeQrLayout above) rather than a fixed size ffmpeg then
+// has to scale — scaling a 1-bit-per-module QR bitmap with a generic image
+// filter is exactly the kind of thing that quietly softens fine detail, and
+// there's no reason to pay that cost when qrcode can just render the right
+// size in the first place. Each QR also gets its own card PNG (see
+// src/qrCard.js), sized `size + 2*padding`, generated via plain pixel math —
+// no headless browser involved, so this stays exactly as dependency-free as
+// the QR generation itself.
+async function generateQrPngs({ url, ssid, password, size, padding }, tmpDir) {
+  const cardBuffer = renderQrCardBuffer({ size: size + padding * 2, radius: QR_CARD_RADIUS, color: QR_CARD_COLOR });
+
   const appQrPath = url ? path.join(tmpDir, 'qr-app.png') : null;
-  if (appQrPath) await QRCode.toFile(appQrPath, url, { width: 480, margin: 1 });
+  const appCardPath = appQrPath ? path.join(tmpDir, 'qr-app-card.png') : null;
+  if (appQrPath) {
+    await QRCode.toFile(appQrPath, url, { width: size, margin: 1, color: { dark: QR_DARK_COLOR, light: QR_LIGHT_COLOR } });
+    await fs.writeFile(appCardPath, cardBuffer);
+  }
 
   const wifiQrPath = ssid && password ? path.join(tmpDir, 'qr-wifi.png') : null;
-  if (wifiQrPath) await QRCode.toFile(wifiQrPath, buildWifiQrPayload(ssid, password), { width: 480, margin: 1 });
+  const wifiCardPath = wifiQrPath ? path.join(tmpDir, 'qr-wifi-card.png') : null;
+  if (wifiQrPath) {
+    await QRCode.toFile(wifiQrPath, buildWifiQrPayload(ssid, password), { width: size, margin: 1, color: { dark: QR_DARK_COLOR, light: QR_LIGHT_COLOR } });
+    await fs.writeFile(wifiCardPath, cardBuffer);
+  }
 
-  return { appQrPath, wifiQrPath };
+  return { appQrPath, appCardPath, wifiQrPath, wifiCardPath };
 }
 
 // Builds the full ffmpeg argv for the compose pass: the pre-baked
-// BACKGROUND_VIDEO_PATH (see its own comment above) + QR code(s) + optional
-// text labels + a soft ambient audio bed, all muxed into one looping mp4.
-// `fontPath` null skips drawtext entirely (see platform.getSystemFontPath()).
-function buildComposeArgs({
-  backgroundVideoPath = BACKGROUND_VIDEO_PATH,
-  appQrPath,
-  wifiQrPath,
-  fontPath,
-  ssid,
-  outPath,
-  drawText = true,
-}) {
+// BACKGROUND_VIDEO_PATH (see its own comment above) + QR code(s) + a soft
+// ambient audio bed, muxed into one looping mp4. No text/drawtext here at
+// all anymore — see this file's top comment and CLAUDE.md's idle-screen
+// entry: title/caption text moved to the live HTML overlay
+// (idleOverlayTemplates.js) so there's exactly one renderer, and one font
+// family, responsible for every piece of text on screen, instead of two
+// independently-tuned ones that could (and did) end up mismatched and
+// overlapping.
+function buildComposeArgs({ backgroundVideoPath = BACKGROUND_VIDEO_PATH, appQrPath, appCardPath, wifiQrPath, wifiCardPath, outPath }) {
   // The background asset's own duration already equals IDLE_DURATION_SECONDS
   // exactly (see scripts/bake-idle-background.js), so no -stream_loop is
   // needed here — the compose output's own `-t` below matches it 1:1.
   const inputs = ['-i', backgroundVideoPath];
-  const qrPaths = [appQrPath, wifiQrPath].filter(Boolean);
-  qrPaths.forEach((p) => inputs.push('-loop', '1', '-t', String(IDLE_DURATION_SECONDS), '-i', p));
+  // Each QR's card is composited immediately before (i.e. underneath) that
+  // QR itself — order here just has to match the overlay filter chain below,
+  // which always draws a card then its QR on top of it.
+  const imagePaths = [appCardPath, appQrPath, wifiCardPath, wifiQrPath].filter(Boolean);
+  imagePaths.forEach((p) => inputs.push('-i', p));
   AMBIENT_TONES_HZ.forEach((hz) => inputs.push('-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${IDLE_DURATION_SECONDS}`));
 
+  const layout = computeQrLayout({ hasAppQr: !!appQrPath, hasWifiQr: !!wifiQrPath });
   let lastLabel = '0:v';
-  const qrInputBase = 1; // first QR input index in ffmpeg's -i order (background video is input 0)
-  const qrFilters = [];
+  const imageInputBase = 1; // first card/QR input index in ffmpeg's -i order (background video is input 0)
+  const filters = [];
+  let idx = 0;
+  const addOverlay = (x, y) => {
+    const outLabel = `v${idx}`;
+    filters.push(`[${lastLabel}][${imageInputBase + idx}:v]overlay=x=${x}:y=${y}[${outLabel}]`);
+    lastLabel = outLabel;
+    idx += 1;
+  };
   if (appQrPath) {
-    const x = wifiQrPath ? 'main_w/2+40' : '(main_w-overlay_w)/2';
-    qrFilters.push(`[${lastLabel}][${qrInputBase}:v]overlay=x='${x}':y='main_h-560'[qr0]`);
-    lastLabel = 'qr0';
+    const { x, y } = layout.app;
+    addOverlay(x - layout.padding, y - layout.padding); // card, offset out from the QR by its own padding
+    addOverlay(x, y); // QR itself, centered on the card
   }
   if (wifiQrPath) {
-    const x = 'main_w/2-overlay_w-40';
-    qrFilters.push(`[${lastLabel}][${qrInputBase + 1}:v]overlay=x='${x}':y='main_h-560'[qr1]`);
-    lastLabel = 'qr1';
+    const { x, y } = layout.wifi;
+    addOverlay(x - layout.padding, y - layout.padding);
+    addOverlay(x, y);
   }
+  filters.push(`[${lastLabel}]null[vout]`); // always end on a stable [vout] label, 0/1/2 QRs alike
 
-  const textFilters = [];
-  if (drawText && fontPath) {
-    // Plain text, no emoji: ffmpeg's drawtext renders through a single
-    // monochrome system font (no color-emoji fallback), so the mic emoji
-    // that looks fine in host.css's title would likely render as a tofu box
-    // here instead.
-    const labels = [`text='${escapeDrawtext('Karaoke Queue')}':fontsize=72:fontcolor=white:x=(w-text_w)/2:y=120`];
-    // Labels sit just above the QR row (which starts at main_h-560, see the
-    // overlay y below), not below/across it — verified against an actual
-    // rendered frame, an earlier version placed these mid-QR and unreadable.
-    // Each QR box is 480 wide with a 40px gap either side of center; centering
-    // math below is in terms of that box's actual midpoint, not a guessed one.
-    if (wifiQrPath) {
-      labels.push(
-        `text='${escapeDrawtext('Scan to join')}':fontsize=32:fontcolor=white:x=main_w/2+280-text_w/2:y=main_h-620`,
-      );
-      labels.push(
-        `text='${escapeDrawtext(`Join WiFi "${ssid}"`)}':fontsize=32:fontcolor=white:x=main_w/2-280-text_w/2:y=main_h-620`,
-      );
-    } else if (appQrPath) {
-      labels.push(`text='${escapeDrawtext('Scan to join')}':fontsize=32:fontcolor=white:x=(w-text_w)/2:y=main_h-620`);
-    }
-    labels.forEach((label, i) => {
-      const nextLabel = i === labels.length - 1 ? 'vout' : `txt${i}`;
-      // Confirmed by actually running ffmpeg (not assumed from docs): a
-      // Windows path's drive-letter colon breaks the filtergraph parser
-      // even when the whole fontfile value is single-quoted — quoting alone
-      // isn't enough, the colon inside the quotes still needs its own
-      // backslash escape on top of that.
-      const escapedFontPath = fontPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-      textFilters.push(`[${lastLabel}]drawtext=fontfile='${escapedFontPath}':${label}[${nextLabel}]`);
-      lastLabel = nextLabel;
-    });
-  } else {
-    textFilters.push(`[${lastLabel}]null[vout]`);
-  }
-
-  const audioBase = qrInputBase + qrPaths.length;
+  const audioBase = imageInputBase + imagePaths.length;
   const audioInputs = AMBIENT_TONES_HZ.map((_, i) => `[${audioBase + i}:a]`).join('');
   const audioFilter = `${audioInputs}amix=inputs=${AMBIENT_TONES_HZ.length}:duration=first,lowpass=f=900,tremolo=f=0.15:d=0.4,volume=${AMBIENT_VOLUME}[aout]`;
 
-  const filterComplex = [...qrFilters, ...textFilters, audioFilter].join(';');
+  const filterComplex = [...filters, audioFilter].join(';');
 
   return [
     '-y',
@@ -166,33 +203,30 @@ function buildComposeArgs({
 
 // Never throws — resolves the built asset's path on success, or null on any
 // failure (ffmpeg missing, a bad filter graph, etc.), same convention as
-// src/thumbnails.js/src/songIndex.js. Falls back progressively: no text
-// labels, then a single static frame with no audio, before giving up
-// entirely (mpv is left on its existing blank --idle=yes screen, today's
-// status quo — never crashes the server over a cosmetic feature).
-async function buildIdleScreen({ url, ssid, password }, platform, outPath = IDLE_SCREEN_PATH, { runner = runFfmpeg } = {}) {
+// src/thumbnails.js/src/songIndex.js. Falls back to a single static frame
+// with no audio if the full video compose fails, before giving up entirely
+// (mpv is left on its existing blank --idle=yes screen, today's status quo —
+// never crashes the server over a cosmetic feature).
+async function buildIdleScreen({ url, ssid, password }, outPath = IDLE_SCREEN_PATH, { runner = runFfmpeg } = {}) {
   const outDir = path.dirname(outPath);
   await fs.mkdir(outDir, { recursive: true });
 
-  const { appQrPath, wifiQrPath } = await generateQrPngs({ url, ssid, password }, outDir);
-  if (!appQrPath && !wifiQrPath) return null; // nothing to show at all
+  const hasAppQr = !!url;
+  const hasWifiQr = !!(ssid && password);
+  if (!hasAppQr && !hasWifiQr) return null; // nothing to show at all
 
-  let fontPath = null;
-  try {
-    fontPath = platform.getSystemFontPath();
-  } catch {
-    fontPath = null;
-  }
+  const layout = computeQrLayout({ hasAppQr, hasWifiQr });
+  const { appQrPath, appCardPath, wifiQrPath, wifiCardPath } = await generateQrPngs(
+    { url, ssid, password, size: layout.size, padding: layout.padding },
+    outDir,
+  );
 
-  const attempt1 = buildComposeArgs({ appQrPath, wifiQrPath, fontPath, ssid, outPath, drawText: true });
-  if (await runner(attempt1)) return outPath;
+  const attempt = buildComposeArgs({ appQrPath, appCardPath, wifiQrPath, wifiCardPath, outPath });
+  if (await runner(attempt)) return outPath;
 
-  const attempt2 = buildComposeArgs({ appQrPath, wifiQrPath, fontPath: null, ssid, outPath, drawText: false });
-  if (await runner(attempt2)) return outPath;
-
-  // Last resort: a single static frame, no audio, no blobs/text — just the
-  // QR code(s) on the dark background, so scanning still works even if
-  // every fancier attempt failed.
+  // Last resort: a single static frame, no audio, no blobs — just the QR
+  // code(s) on the dark background, so scanning still works even if the
+  // fancier video compose failed for some reason.
   const staticArgs = [
     '-y',
     '-f',
@@ -219,7 +253,11 @@ module.exports = {
   IDLE_DURATION_SECONDS,
   AMBIENT_VOLUME,
   BACKGROUND_VIDEO_PATH,
+  WIDTH,
+  HEIGHT,
+  QR_COLUMN_X,
+  QR_COLUMN_WIDTH,
+  computeQrLayout,
   buildComposeArgs,
   buildIdleScreen,
-  escapeDrawtext,
 };

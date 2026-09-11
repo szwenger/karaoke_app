@@ -1028,6 +1028,31 @@ Built the closest real substitute instead:
   \[forget] the icon") once it was clear the existing favicon link already matched — reverted
   that script addition before running it, so no `favicon.ico` exists and none was committed.
 
+### Interim — app-shell redesign requested: settings menu, account placeholder, Claude Design handoff (2026-09-11)
+
+Requested by the project owner: make the guest webapp feel more "app-like," starting with
+moving the inline admin-settings block (`.admin-settings` in the Queue tab) into a real
+settings menu opened from a top-right header button, and adding a placeholder "Account"
+affordance at the header's far-right edge (an avatar picker for a display name/avatar, no
+real account system behind it yet — see `docs/feedback.md` section 1.6 for the full write-up
+and how this connects to the existing "give guests a session identity" idea in 1.1). Recorded
+as `docs/feedback.md` 1.6 rather than acted on immediately, since it's paired with a broader
+"more organic" visual redesign the project owner is exploring separately via Claude Design —
+implementing the new chrome ahead of that design would mean redoing it once real mockups come
+back.
+
+To unblock that exploration, produced a design-handoff prompt describing every UI element
+`public/index.html`/`styles.css`/`app.js` currently render (header chrome, tab bar, search/
+queue lists and their per-item controls, the persistent now-playing bar, every modal, the
+install banner, empty/toast states) plus the current design tokens (light/dark CSS custom
+properties, spacing/radius/type scale, `system-ui` font stack, inline-SVG icon set) and known
+constraints (mobile-first single page with no bundler, i18n via `data-i18n` attributes across
+three locales, several elements with conditional visibility driven by admin/settings state
+that a new design must preserve, not just restyle). Delivered directly in that session's
+response, not saved as a repo file — it's a one-time handoff for the project owner to paste
+into a separate Claude Design conversation, not documentation this repo needs to keep in
+sync. The resulting design is expected to come back for a follow-up implementation pass.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

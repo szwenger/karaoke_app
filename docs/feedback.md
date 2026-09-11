@@ -75,6 +75,62 @@ with a short undo action.
 
 Avoid unnecessary confirmation screens.
 
+### 1.5 Chrome for iOS shows a generic icon on "Add to Home Screen," unlike Safari
+
+> **Confirmed by the project owner, not just a reviewer guess:** saving the app via Safari on
+> iPhone gives the real app icon; saving via Chrome on the same phone gives a generic "K"
+> letter-avatar icon instead. (2026-09-10)
+>
+> Root cause (researched, not confirmed on a real device — see `CLAUDE.md`'s Installable PWA
+> entry for the full writeup): Chrome for iOS has its own separate "Add to Home Screen"
+> feature, distinct from Safari's, and its icon path most likely requires a secure context
+> (HTTPS or `localhost`) the same way Chrome's installable-web-app criteria does everywhere
+> else — this app is deliberately plain HTTP on a LAN hotspot with no TLS, which Safari's
+> older, simpler bookmark-icon behavior doesn't require but Chrome's manifest-driven one does.
+> There's no icon file that fixes this from Chrome's side without adding HTTPS, which trades
+> away this app's easy no-cert-warnings LAN setup — not a trade worth making by default.
+>
+> Two real mitigations shipped anyway: explicit larger favicon sizes in `index.html` (in case
+> a non-installable bookmark/shortcut icon path picks from regular favicons rather than
+> `apple-touch-icon`/manifest, and was only ever offered a bare 32px one), and the install
+> banner now tells a detected non-Safari iOS browser (Chrome/Firefox/Edge — all WebKit
+> wrappers) to open the page in Safari specifically for the correct icon, rather than showing
+> generic install instructions. If HTTPS-on-LAN is ever revisited for another reason, confirm
+> whether that alone finally closes this gap.
+
+### 1.6 Redesign the app shell: settings menu, account placeholder, and an organic visual language
+
+> Requested by the project owner (2026-09-11): make the guest webapp feel more like a native
+> app, starting with its top-level chrome, ahead of a full visual redesign.
+
+- **Move admin settings out of the page body.** They currently live inline in the Queue tab
+  as the `.admin-settings` block (`public/index.html`/`styles.css`) — nine checkboxes/a
+  `<select>`/a slider, shown only via `.admin-only` once `state.isAdmin` is true. Move all of
+  it into a dedicated settings menu/panel instead of leaving it embedded in a content tab.
+- **Settings entry point goes in the header, top-right.** The header (`.app-header
+  .header-right`) currently holds, left to right: language `<select>`, theme toggle
+  (`#theme-toggle`), QR/join button (`#qr-toggle`), Admin unlock button (`#admin-toggle`),
+  connection-status dot (`#connection-dot`). A settings button (opening the moved admin
+  panel above) replaces/joins this cluster at the top-right.
+- **Add a placeholder "Account" affordance at the very right edge of the header** — the
+  rightmost element, past everything else. For now this is just a UI surface: an avatar
+  picker where a display name and avatar can be set, with no backing account system (this
+  app has no accounts beyond the existing 4-digit admin PIN, and that stays out of scope —
+  see CLAUDE.md's "Explicitly out of scope"). Persist locally per-viewer for now, same as the
+  theme/language pickers (`localStorage`, see CLAUDE.md's i18n entry). It doesn't need to be
+  wired into anything yet, but a natural future consumer is guest queue attribution (see 1.1
+  above, "Give guests a session identity") — this placeholder should be built so that hookup
+  is easy later, not necessarily built now. `assets/avatars/` already holds eight candidate
+  flat-vector avatar icons plus `avatar_style_guide.md` (a prompt template for generating more
+  in the same style) from an earlier session, committed for exactly this kind of feature but
+  not wired into anything — reuse those as the avatar picker's choices rather than sourcing a
+  new set, unless the Claude Design output below calls for a different style.
+- **Paired with a broader "more organic" visual redesign**, explored separately (outside this
+  codebase, via Claude Design) before implementation — see `plan.md`'s dated Interim section
+  for the design-handoff prompt this produced. Don't improvise new visual styling for the
+  settings menu/account placeholder ahead of that design coming back; the structural/IA
+  changes above (what moves where) can proceed independently of the final look.
+
 ---
 
 ## 2. Improve the TV experience
@@ -138,6 +194,40 @@ This is especially valuable if the system later supports multiple singers, duets
 > re-checking this note if that ever changes — e.g. if the intermission screen later gets
 > its own distinct framing (a "thanks for singing X!" moment, say) instead of just showing
 > "up next" like the empty-queue state does. (2026-09-09)
+>
+> **Update (2026-09-10):** asked to review the shared screen's actual visual quality (not
+> the consistency question above — this was already true) — a real composited screenshot
+> found the overlay's song title genuinely overlapping the baked "Join WiFi" caption text,
+> in a mismatched font, and the overlay's own text rendering visibly softer than the baked
+> text next to it. All three fixed together: text unified into one renderer (the overlay)
+> in one font family, the QR block and the "up next" panel given clearly separated screen
+> regions via a single shared layout function instead of two hand-tuned pixel guesses, and
+> the overlay now renders at 2x supersampling before compositing. See `CLAUDE.md`'s
+> idle-screen entry ("Unified text rendering" / "Supersampled rendering") for the full
+> before/after and mechanism. The consistency question this section was originally about
+> remains true and unaffected by this pass.
+>
+> **Second update, same day (2026-09-10):** further real feedback — "resizing the player
+> misalignes the texts and the qr codes" and "the qr codes still look really generic, make
+> them more modern but still minimalistic." Both fixed: the overlay now re-renders whenever
+> mpv's real window/OSD size changes (previously the pushed overlay bitmap was a one-shot
+> value that never rescaled the way the background video does, confirmed by reproducing a
+> live resize against real mpv), and each QR now sits on a soft rounded off-white card with
+> its own modules recolored to a near-black tone instead of a bare stark-white square. See
+> `CLAUDE.md`'s idle-screen entry ("Resize-safe overlay" / "Modern, minimalist QR
+> presentation") for the mechanism and verification.
+
+### 2.4.1 Bigger QR code on the intermission screen specifically
+
+> **Item for later, from the project owner:** once the intermission screen (see 2.4 above)
+> can carry its own distinct framing rather than being pixel-identical to the empty-queue
+> idle screen, consider making its QR code larger/more prominent than the current shared
+> size — the idea being that during an intermission there's a captive, already-engaged
+> audience with a concrete reason to look at the screen (a song just ended), unlike the
+> ambient empty-queue state. Not implemented — recorded during the 2026-09-10 visual-quality
+> pass above, which touched QR sizing/positioning (see `computeQrLayout()` in
+> `src/idleScreen.js`) but deliberately kept a single shared layout for both screens rather
+> than introducing a size that varies by trigger. (2026-09-10)
 
 ---
 

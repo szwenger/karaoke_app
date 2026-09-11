@@ -16,6 +16,20 @@ const OVERLAY_BGRA_PATH = path.join(CACHE_DIR, 'overlay.bgra');
 // to it, so there's nothing to reconcile on reconnect beyond re-pushing.
 const OVERLAY_ID = 1;
 
+// Chromium can't use subpixel/ClearType-style text anti-aliasing against a
+// transparent background (it needs to know the final opaque pixel color to
+// do that) — it falls back to grayscale-only AA, which measurably softens
+// text edges compared to ffmpeg's drawtext rendering straight onto opaque
+// pixels. Confirmed side by side against a real composited screenshot (see
+// CLAUDE.md's idle-screen entry) — a real user report of the overlay
+// looking "washed out" next to the baked title turned out to be exactly
+// this, not a compositing bug. Rendering at this many times the CSS pixel
+// density (Playwright's `deviceScaleFactor`) and box-filtering back down in
+// pngBufferToBgra gives Chromium enough samples per glyph edge to close
+// most of that gap — the same principle as supersampled anti-aliasing
+// anywhere else.
+const SUPERSAMPLE = 2;
+
 // Real headless-Chromium render of a full HTML/CSS page → transparent PNG →
 // raw BGRA → pushed onto mpv as a single overlay-add bitmap, confirmed
 // against a real mpv instance in an exploratory spike before this file
@@ -68,7 +82,7 @@ class IdleOverlay {
       return null;
     }
     try {
-      const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
+      const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: SUPERSAMPLE });
       return new IdleOverlay(browser, page);
     } catch (err) {
       await browser.close().catch(() => {});
@@ -93,7 +107,7 @@ class IdleOverlay {
       // scripts/bake-idle-background.js already uses for the same reason.
       await this.#page.goto('file:///' + RENDER_HTML_PATH.replace(/\\/g, '/'));
       const pngBuffer = await this.#page.screenshot({ omitBackground: true });
-      await fs.writeFile(OVERLAY_BGRA_PATH, pngBufferToBgra(pngBuffer));
+      await fs.writeFile(OVERLAY_BGRA_PATH, pngBufferToBgra(pngBuffer, SUPERSAMPLE));
 
       // overlay-add's x/y are actual WINDOW pixels at current window size —
       // unlike osd-overlay's res_x/res_y, there's no resolution-independent
@@ -132,17 +146,53 @@ class IdleOverlay {
 // exploratory spike first did) after that measured a surprisingly slow
 // ~1.8s for a single still-image conversion; this is pure-JS and pays no
 // process-spawn cost.
-function pngBufferToBgra(buffer) {
+//
+// `factor` (see SUPERSAMPLE above) box-downsamples an NxN block of source
+// pixels into one output pixel instead of a straight 1:1 copy. Averaging is
+// done in premultiplied-alpha space (each channel scaled by that pixel's own
+// alpha before summing, divided back out by the summed alpha at the end) —
+// summing straight (non-premultiplied) RGB would let a fully-transparent
+// neighbor pixel's meaningless RGB bytes bleed color into a glyph's
+// anti-aliased edge, which a straight average of "real edge color" + "don't
+// care, alpha 0" pixels would visibly do. At factor 1 this reduces to the
+// original plain byte-swap (n=1, dividing by a pixel's own alpha and then
+// multiplying by it again is a no-op), so existing 1:1 callers/tests are
+// unaffected.
+function pngBufferToBgra(buffer, factor = 1) {
   const png = PNG.sync.read(buffer);
-  const { data } = png;
-  const out = Buffer.alloc(data.length);
-  for (let i = 0; i < data.length; i += 4) {
-    out[i] = data[i + 2]; // B
-    out[i + 1] = data[i + 1]; // G
-    out[i + 2] = data[i]; // R
-    out[i + 3] = data[i + 3]; // A
+  const { width: srcWidth, data } = png;
+  const dstWidth = Math.round(png.width / factor);
+  const dstHeight = Math.round(png.height / factor);
+  const out = Buffer.alloc(dstWidth * dstHeight * 4);
+  const sampleCount = factor * factor;
+
+  for (let dy = 0; dy < dstHeight; dy += 1) {
+    for (let dx = 0; dx < dstWidth; dx += 1) {
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let aSum = 0;
+      for (let fy = 0; fy < factor; fy += 1) {
+        for (let fx = 0; fx < factor; fx += 1) {
+          const si = ((dy * factor + fy) * srcWidth + (dx * factor + fx)) * 4;
+          const a = data[si + 3];
+          rSum += data[si] * a;
+          gSum += data[si + 1] * a;
+          bSum += data[si + 2] * a;
+          aSum += a;
+        }
+      }
+      const outAlpha = Math.round(aSum / sampleCount);
+      const di = (dy * dstWidth + dx) * 4;
+      out[di + 3] = outAlpha;
+      if (aSum > 0) {
+        out[di] = Math.round(bSum / aSum); // B
+        out[di + 1] = Math.round(gSum / aSum); // G
+        out[di + 2] = Math.round(rSum / aSum); // R
+      }
+    }
   }
   return out;
 }
 
-module.exports = { IdleOverlay, pngBufferToBgra, OVERLAY_ID };
+module.exports = { IdleOverlay, pngBufferToBgra, OVERLAY_ID, SUPERSAMPLE };

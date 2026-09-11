@@ -892,31 +892,30 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     compose pass's output `-t` matches it 1:1 rather than looping/trimming, so the two are a
     single source of truth split across two files by construction, not enforced by code.
   - **QR code(s)**: generated as real PNG files via `QRCode.toFile` (not `toDataURL` —
-    this needs files on disk to `overlay`, not data URLs), then composited the same way.
-  - **Text labels** (title, "Scan to join", "Join WiFi '&lt;ssid&gt;'"): `drawtext`,
-    needing an explicit `fontfile=` since Windows ffmpeg builds generally have no
-    fontconfig — resolved via the platform adapter's `getSystemFontPath()` (see the Core
-    architectural rule section), skipped entirely (not a hard failure) if it returns
-    `null`. **A Windows drive-letter colon in that fontfile path breaks ffmpeg's
-    filtergraph parser even when the whole value is single-quoted** — quoting alone isn't
-    enough, confirmed by actually running it and reading the parser error, not assumed;
-    fixed by additionally backslash-escaping the colon itself
-    (`fontfile='C\:/Windows/Fonts/segoeui.ttf'`).
+    this needs files on disk to `overlay`, not data URLs), sized to their exact final
+    on-screen pixel size up front (see `computeQrLayout()` below — no scaling filter in the
+    ffmpeg graph, since scaling a QR bitmap after the fact is exactly the kind of thing that
+    quietly softens the fine per-module detail a scanner relies on), then composited via a
+    plain `overlay=x=<n>:y=<n>` at literal pixel coordinates (this compose pass's own output
+    canvas is a fixed 1920x1080, so there was never a need for `main_w`/`main_h`-relative
+    expressions here — mpv scales the whole finished video to the real display later).
+  - **No text/drawtext at all anymore** — removed entirely, along with the platform
+    adapter's `getSystemFontPath()` call this used to make (that adapter method itself is
+    unchanged/still implemented per-OS, just unused by this file now; see below for where
+    the text went instead). This used to draw the title and "Scan to join"/"Join WiFi"
+    captions via ffmpeg `drawtext`, needing an explicit Windows-drive-letter-colon escape
+    (`fontfile='C\:/Windows/Fonts/segoeui.ttf'`, confirmed by actually running it and reading
+    the parser error) and a resulting fallback ladder (retry without `drawtext`, then a
+    static frame) for when that font path came back `null`. All of that is gone: see the
+    "Unified text rendering" entry under the live overlay below for why and where the text
+    actually lives now. The one remaining fallback is a single static-frame image (still QR
+    only, no text, no audio) if the real video compose itself fails for any reason.
   - **Ambient audio** (added mid-planning, by explicit request — "soothing sounds... half
     volume... background filler, not attention catcher"): 3 detuned `sine` lavfi tones
     mixed (`amix`), `lowpass` + a slow `tremolo` for gentle movement, then `volume=0.5`
     (one named constant, `AMBIENT_VOLUME`, not a scattered magic number) — muxed into the
     same output file so it loops in lockstep with the video once mpv loops the whole thing,
     no separate audio-loop bookkeeping needed.
-  - **Fallback ladder** on any ffmpeg failure: retry once without `drawtext`, then once
-    more as a static single-frame image with no audio; resolves `null` (mpv just keeps
-    showing its existing blank `--idle=yes` screen, today's status quo) if even that fails
-    — never crashes the server over this. An early verification run's "it didn't error"
-    result was itself misleading this way: the first (drawtext-enabled) attempt had
-    actually failed on the fontfile-colon bug above, silently falling through to the
-    no-text fallback, which looked fine at a glance until the rendered frame was actually
-    inspected — the same "verify real output, not the absence of an error" lesson as the
-    key/pitch fix elsewhere in this file.
 
   **Live "up next" overlay** (`src/idleOverlay.js`, `src/idleOverlayTemplates.js`,
   implemented): a second layer composited on top of the baked idle background/QR/title
@@ -946,13 +945,122 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     `IdleOverlay.create()` never throws — it resolves `null` if Playwright isn't installed or
     Chromium isn't downloaded, and every caller already treats a `null` idleOverlay as
     "skip it" (same shape as a `null` mpv client elsewhere in this file). The baked
-    background/QR/title from the section above is deliberately **left completely
-    unchanged** and still the only thing guaranteed to show — this overlay is additive, not
-    a replacement, specifically so the one truly critical feature (people being able to
-    scan a QR and join) never depends on Chromium being available. The two layers are
-    positioned to not collide: the overlay's own content sits in a left-anchored panel
-    (`.panel` in `idleOverlayTemplates.js`, `top:280px; left:96px; max-width:560px`),
-    clear of the baked title (top-center) and baked QR row (bottom-center).
+    background/QR from the section above is deliberately **left completely unchanged** and
+    still the only thing guaranteed to show — this overlay is additive, not a replacement,
+    specifically so the one truly critical feature (people being able to scan a QR and join)
+    never depends on Chromium being available. In this degraded mode the QR code(s) show
+    with no caption text at all (see "Unified text rendering" below) — a real, accepted
+    trade-off: an unlabeled QR code is still scannable, and every other Chromium-dependent
+    piece of this feature already disappears the same way.
+  - **Unified text rendering, and a real visual bug it fixed** (found by explicit request to
+    review the idle screen's look, not by an automated check): a real composited screenshot
+    — captured by spawning actual mpv, loading the real baked idle video, pushing a real
+    overlay render, and using mpv's own `screenshot-to-file ... window` (the same technique
+    as the exploratory spike, not a mockup) — showed the overlay's "up next" song title
+    **literally overlapping** the baked video's "Join WiFi" caption text, and in a visibly
+    different, mismatched font (the baked text used `platform.getSystemFontPath()`, a plain
+    system UI font; the overlay used the committed `Unbounded`/`Manrope` webfonts). Root
+    cause: two independently-authored renderers (this file's ffmpeg filtergraph, and
+    `idleOverlayTemplates.js`'s CSS) were each guessing at pixel positions with no way to
+    know what the other was doing, and a real multi-line "Simon / Take On Me" headline grew
+    tall enough to reach into the space the baked captions assumed was theirs. Fixed by
+    moving ALL text — the title and the "Scan to join"/"Join WiFi" captions — into the
+    overlay exclusively; `idleScreen.js` now composites background + QR code(s) only (see
+    above). This gives one renderer, in one font family, responsibility for every visible
+    piece of text, and lets the two coordinate systems agree on space through a single
+    shared function instead of two hand-tuned pixel guesses: `computeQrLayout({hasAppQr,
+    hasWifiQr})` in `idleScreen.js` (exported, along with `WIDTH`/`HEIGHT`/`QR_COLUMN_X`/
+    `QR_COLUMN_WIDTH`) returns where each QR actually goes, and both this file's ffmpeg
+    `overlay=x=:y=` filter *and* `idleOverlayTemplates.js`'s `renderQrCaptions()` call the
+    same function rather than duplicating the numbers. The layout itself reserves an entire
+    right-hand column (`x>=1280`) for the QR block, clear of the panel's left/upper region
+    (`x<=780`) by 500px — deliberately generous headroom rather than a tight budget, so a
+    future longer title/artist/queue-list combination can't reopen the same collision. The
+    separate giant centered "Karaoke Queue" title is gone entirely, not just re-styled — it
+    was redundant with the panel's own "🎤 Karaoke Night" kicker line, and removing it
+    reduced visual clutter as well as fixing the font mismatch. `PlaybackOrchestrator` now
+    takes a `qrInfo` constructor param (`{hasAppQr, hasWifiQr, ssid}`, defaulting to "one app
+    QR, no WiFi QR" for every existing caller that predates this) so `#renderOverlay()` can
+    pass it through to whichever template is active; `src/server.js` computes it from the
+    same `hostInfo.url`/`config.wifiSsid`/`config.wifiPassword` that `buildIdleScreen()`
+    already uses, so the two describe the same real configuration by construction, not by
+    convention.
+  - **Supersampled rendering, fixing a real "washed out" text complaint** (same review pass
+    as above): comparing a zoomed crop of the overlay's own text against the baked title's
+    ffmpeg-drawn text (before the drawtext removal above) showed the overlay's edges were
+    measurably softer/blurrier. Root cause: Chromium can't use subpixel/ClearType-style text
+    anti-aliasing against a transparent background (`omitBackground:true` — needed so the
+    screenshot composites correctly over mpv's video) since that technique needs to know the
+    final opaque pixel color; it falls back to plain grayscale-coverage AA, which is
+    inherently softer. Fixed by rendering at `SUPERSAMPLE = 2`x the CSS pixel density
+    (Playwright's `deviceScaleFactor`) and box-filtering the resulting screenshot back down
+    to the real `WIDTH`x`HEIGHT` in `pngBufferToBgra(buffer, factor)` before pushing it to
+    mpv — more samples per glyph edge closes most of the gap, the same principle as
+    supersampled anti-aliasing anywhere else. The downsample averages in **premultiplied**
+    alpha space (each channel scaled by its own pixel's alpha before summing, divided back
+    out by the summed alpha) rather than a naive straight-RGB average — a fully-transparent
+    neighbor pixel's meaningless RGB bytes would otherwise visibly bleed color into a real
+    glyph edge's partially-covered pixels; `test/idleOverlay.test.js` has a dedicated test
+    constructing exactly that scenario (opaque white pixel + three transparent "garbage
+    color" neighbors) and asserting the result stays pure white. At `factor=1` (the default,
+    what every pre-existing 1:1 caller/test still gets) this reduces to the original plain
+    byte-swap with no behavior change.
+  - **Resize-safe overlay, fixing a real live-resize misalignment bug** (found by explicit
+    request to look at the idle screen's quality — "resizing the player misaligns the texts
+    and QR codes"; reproduced deliberately, not just taken on faith: spawned real mpv at a
+    small window size, pushed a real overlay, then live-resized the window via
+    `set_property window-scale <n>` and compared before/after screenshots). Root cause:
+    `overlay-add`'s `dw`/`dh` (see the Mechanism bullet above) is a one-shot value baked in at
+    push time — mpv does **not** continuously rescale a pushed overlay bitmap the way it
+    rescales its own video layer on a window resize, so a resized window left the overlay's
+    text/QR captions at their old scale/position while the correctly-rescaling background
+    moved underneath them. Fixed generically, not just for the boot-time size: `initialize()`
+    now sends `observe_property <id> osd-dimensions` once mpv is connected (only when an
+    `idleOverlay` actually exists — no point watching anything otherwise), and
+    `#onMpvEvent()` treats a `property-change` event named `osd-dimensions` as another
+    idle-only overlay-refresh trigger (`#scheduleOverlayRefresh()`, the same debounce every
+    other trigger already goes through) — `idleOverlay.render()` already re-queries
+    `osd-dimensions` fresh on every call (see the Mechanism bullet), so no change was needed
+    there at all, just a reason to call it again. Verified fixed the same way the bug was
+    found: real mpv, real resize, before/after screenshots — the second one now stays
+    correctly aligned with the rescaled background.
+  - **Modern, minimalist QR presentation, replacing a bare QR PNG blitted onto the video**
+    (found by explicit feedback — "the qr codes still look really generic, make them more
+    modern but still minimalistic"): each QR now sits on a soft, flat, rounded-corner card
+    (`src/qrCard.js`'s `renderQrCardBuffer()` — off-white, matching the overlay panel's own
+    `--text` tone, so the two independently-rendered layers still read as one design
+    language) instead of a stark white square with hard corners. Deliberately **no drop
+    shadow** — flat/borderless framing reads as more minimalist than a skeuomorphic shadow
+    would, which also matters here for a second reason: shadows would need real alpha-blend
+    math baked into a *static* video frame with no actual light source behind it, versus a
+    plain rounded rect's much simpler one-shape anti-aliased edge. `renderQrCardBuffer()` is
+    pure JS pixel math via `pngjs` (a rounded-box signed-distance function — the well-known
+    Inigo Quilez formula — evaluated per pixel, `test/qrCard.test.js` covers both the SDF
+    itself and the rendered corner/edge/center alpha values) — **deliberately not a headless-
+    browser render**, even though one is already available for the "up next" overlay: the
+    actual QR/background compositing must keep working with zero Chromium dependency (see the
+    Graceful degradation bullet above), and this is simple enough geometry that it doesn't
+    need one. The QR's own modules were also recolored from pure `#000` to a near-black
+    `#20222b` (`QR_DARK_COLOR`) via `qrcode`'s own `color.dark` option — still extremely high
+    contrast against the pure-white (`color.light`, kept as `#ffffff` — the tint lives in the
+    card, not the QR itself, so scan reliability is never a question) card background, just
+    tonally consistent with the rest of this app's palette instead of a generic default. The
+    QR's own square corners are deliberately left untouched (only the card behind it is
+    rounded) — rounding a QR's own outer frame risks clipping real modules near the corners
+    on a real scanner, not just decorative quiet-zone whitespace, which isn't a risk worth
+    taking for a cosmetic change on this app's single most functionally critical element.
+    `computeQrLayout()` (see the Unified text rendering bullet's `computeQrLayout` — now
+    returns a `padding` field too) reserves comfortable, uncramped card sizes (420px single-QR,
+    360px dual-QR, both well clear of the 560px-wide reserved column) rather than nearly
+    filling the available space the way the original bare-QR sizes did.
+    `renderQrCaptions()`'s own caption text is positioned above each *card* now, not just the
+    raw QR — and needed its own real fix along the way: `.qr-caption`'s `<p>` tag had no
+    `margin:0` override (unlike `.eyebrow`/`.subline` elsewhere in the same file, which already
+    do), so the browser's default paragraph margin pushed the rendered caption down into the
+    card below it — caught by an actual composited screenshot showing "Scan to join" visibly
+    overlapping QR modules, not by code review; every other real-content `<p>` in this file
+    already resets its own margin explicitly for exactly this reason, this one had just been
+    missed.
   - **Real, no-network fonts**: `assets/fonts/*.ttf` (Unbounded, Manrope, Space Mono —
     genuine static files, same `raw.githubusercontent.com/google/fonts` source as the spike
     found, committed like `assets/idle-background.mp4`) referenced via `@font-face src:
@@ -1191,6 +1299,39 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   static files (`/manifest.json`, `/icons/*.png`) actually serve correctly against a real,
   briefly-started production server, but the actual "Add to Home Screen" → standalone-launch
   behavior needs confirming on a real device.
+
+  **Chrome-for-iOS shows a generic letter-avatar icon instead of the real one, unlike Safari**
+  (found by explicit real-device report, not assumed): Safari's own "Add to Home Screen"
+  already picks up `apple-touch-icon.png` correctly, but Chrome for iOS has its own, separate
+  "Add to Home Screen" implementation (a different feature from Safari's, despite both running
+  on the same underlying WebKit engine Apple requires every iOS browser to use) that doesn't
+  reliably read either `apple-touch-icon` or `manifest.json`'s `icons` the same way. The most
+  likely root cause (researched, not confirmed on a real device — this app has no way to test
+  against real Chrome-for-iOS in this environment): Chrome's standard installable-web-app
+  criteria, which its manifest-icon path relies on across every platform, requires a secure
+  context (https, or literally `localhost`) — this app is deliberately plain HTTP on a LAN
+  hotspot with no TLS (see "Explicitly out of scope" below), so it can never satisfy that,
+  while Safari's older, simpler bookmark-icon behavior has no such requirement. There is no
+  icon file this app can ship that fixes that gap from Chrome's side — serving over HTTPS
+  would mean either a self-signed cert every guest's phone would have to manually trust (bad
+  UX for a drop-in party guest) or genuine internet-facing exposure, both explicitly out of
+  scope for this app. Two real changes made anyway, since a partial improvement is still worth
+  having: (1) `index.html` now declares explicit-sized regular favicons (`sizes="192x192"`/
+  `"512x512"`, reusing the same PNGs `manifest.json` already references, plus a legacy
+  `rel="shortcut icon"`) alongside the original bare 32px one — on the chance a non-installable
+  bookmark/shortcut icon path (Chrome's or any other browser's) picks its icon from regular
+  favicons rather than `apple-touch-icon`/manifest and was simply never offered anything larger
+  than 32px to work with; genuinely zero risk to Safari's already-correct result, since it
+  doesn't touch `apple-touch-icon` at all. (2) `initInstallBanner()`
+  (`public/app.js`) now detects an iOS browser that is NOT Safari (checking for each other iOS
+  browser's own added user-agent token — `CriOS`/`FxiOS`/`EdgiOS`/`OPiOS` — since every iOS
+  browser's UA also contains "Safari" itself, Apple requiring the shared WebKit engine) and
+  shows a different banner message (`install.iosNonSafariBannerText`, all three locales)
+  telling that visitor to open the page in Safari first for the correct icon, rather than the
+  generic install instructions. This is a real, targeted mitigation for the one thing actually
+  within this app's control — which browser a guest uses — not a fix for Chrome's own
+  behavior. Whoever next has access to a real Chrome-for-iOS device: confirm whether the
+  favicon-size change alone made any difference before assuming HTTPS is strictly required.
 
   **`#install-banner`** (`app.js`'s `initInstallBanner()`): nudges toward installing, since no
   browser on any platform lets a page auto-trigger its own install flow (from a QR scan or

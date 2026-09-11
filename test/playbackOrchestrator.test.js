@@ -510,6 +510,53 @@ test('with no idleOverlay configured, none of the above throws (today\'s no-op d
   await new Promise((r) => setImmediate(r));
 });
 
+// Regression coverage for a real bug found live: overlay-add's dw/dh (see
+// idleOverlay.js) is a one-shot value baked in at push time — resizing a
+// real mpv window left the overlay's text/QR captions at their old
+// scale/position while the correctly-rescaling background moved underneath
+// them. Observing osd-dimensions and re-rendering on change fixes this.
+test('initialize() observes osd-dimensions only when an idle overlay is configured', async () => {
+  const withOverlay = setup({ idleScreenPath: IDLE_PATH, idleOverlay: fakeIdleOverlay() });
+  await withOverlay.orchestrator.initialize();
+  assert.ok(
+    withOverlay.mpv.calls.some((c) => c[0] === 'observe_property' && c[2] === 'osd-dimensions'),
+    'should observe osd-dimensions when an overlay exists to keep in sync',
+  );
+
+  const withoutOverlay = setup({ idleScreenPath: IDLE_PATH });
+  await withoutOverlay.orchestrator.initialize();
+  assert.ok(
+    !withoutOverlay.mpv.calls.some((c) => c[0] === 'observe_property'),
+    'no point observing anything when there is no overlay to re-render',
+  );
+});
+
+test('an osd-dimensions property-change re-renders the overlay while idle', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { mpv, orchestrator } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  mpv.emit('event', { event: 'property-change', name: 'osd-dimensions', data: { w: 2560, h: 1440 } });
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1);
+});
+
+test('an osd-dimensions property-change does not re-render while a real song is playing', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+
+  mpv.emit('event', { event: 'property-change', name: 'osd-dimensions', data: { w: 2560, h: 1440 } });
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 0);
+});
+
 // ---- Intermission (settings.intermissionSeconds) ----
 //
 // Real seconds would make these tests impractically slow (up to 30s is a

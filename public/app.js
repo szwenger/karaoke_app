@@ -971,6 +971,25 @@
   let installBannerEligible = false;
   let installBannerDismissed = false;
   let installBannerEl = null;
+  // Every iOS browser is a WebKit/Safari wrapper under the hood (Apple
+  // requires it) and all of them still carry "Safari" in their user-agent
+  // string, so this can't be "does the UA say Safari" — it has to look for
+  // each other browser's own added token instead (Chrome's CriOS, Firefox's
+  // FxiOS, Edge's EdgiOS, Opera's OPiOS). Why this matters: real testing
+  // found Safari's "Add to Home Screen" picks up this app's apple-touch-icon
+  // correctly, but Chrome-for-iOS's own version of that feature shows a
+  // generic letter-avatar icon instead — most likely because Chrome relies
+  // on the standard web-manifest icon path used everywhere else, and that
+  // path (per the same installability rules Chrome enforces on desktop/
+  // Android) requires a secure context (https, or localhost) to be honored
+  // at all, while Safari's older, simpler bookmark-icon behavior reads
+  // apple-touch-icon regardless — and this app is deliberately plain HTTP on
+  // a LAN hotspot with no TLS (see CLAUDE.md's "explicitly out of scope"
+  // list), so it never satisfies that requirement. There's no icon file this
+  // app can ship that fixes that from Chrome's side; the one thing actually
+  // in this app's control is telling an iOS-but-not-Safari visitor where to
+  // get the correct result instead.
+  let installBannerIosNonSafari = false;
 
   function isStandaloneDisplay() {
     return window.navigator.standalone === true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
@@ -978,7 +997,12 @@
 
   function updateInstallBannerText() {
     if (!installBannerKind) return;
-    const key = installBannerKind === 'ios' ? 'install.iosBannerText' : 'install.androidBannerText';
+    const key =
+      installBannerKind === 'ios'
+        ? installBannerIosNonSafari
+          ? 'install.iosNonSafariBannerText'
+          : 'install.iosBannerText'
+        : 'install.androidBannerText';
     document.getElementById('install-banner-text').textContent = t(key);
   }
 
@@ -1029,6 +1053,7 @@
 
     const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
     if (isIos) {
+      installBannerIosNonSafari = /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent);
       installBannerKind = 'ios';
       updateInstallBannerText();
       installBannerEligible = true;
