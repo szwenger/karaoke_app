@@ -1,11 +1,5 @@
 const path = require('node:path');
-
-// Fixed 1920x1080 canvas, matching the idle background video's own
-// resolution (see src/idleScreen.js's WIDTH/HEIGHT) — the overlay is
-// composited on top of it 1:1 before mpv scales the whole thing to the
-// real display.
-const WIDTH = 1920;
-const HEIGHT = 1080;
+const { WIDTH, HEIGHT, computeQrLayout } = require('./idleScreen');
 
 // Real committed font files (see assets/fonts/), not a live Google Fonts
 // fetch — this app is designed to run on an offline LAN hotspot with no
@@ -41,13 +35,37 @@ function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// The QR code image(s) themselves stay baked into the background video (see
+// src/idleScreen.js) — that's the one guaranteed-critical path, unaffected
+// by whether Chromium/Playwright is even available. This just draws the
+// matching caption label(s) directly above them, using computeQrLayout()
+// (the same function idleScreen.js's ffmpeg filtergraph uses to actually
+// place the QR images) so the two can never drift apart the way a
+// hand-copied pixel offset in each file eventually would. `qr` defaults to
+// "one app QR, centered" — the common case, and what every existing caller
+// that doesn't know about WiFi/dual-QR configuration already gets for free.
+function renderQrCaptions(qr = {}) {
+  const { hasAppQr = true, hasWifiQr = false, ssid = null } = qr;
+  const layout = computeQrLayout({ hasAppQr, hasWifiQr });
+  const caption = (pos, text) => {
+    const centerX = pos.x + layout.size / 2;
+    const cardTop = pos.y - layout.padding; // sit above the rounded card (src/qrCard.js), not just the raw QR
+    return `<p class="qr-caption" style="left:${centerX}px; top:${cardTop - 46}px;">${text}</p>`;
+  };
+  const parts = [];
+  if (layout.app) parts.push(caption(layout.app, 'Scan to join'));
+  if (layout.wifi) parts.push(caption(layout.wifi, ssid ? `Join WiFi &ldquo;${escapeHtml(ssid)}&rdquo;` : 'Join WiFi'));
+  return parts.join('');
+}
+
 // Shared page skeleton: transparent body (composited over the real mpv
 // background video, not a page background of its own — see
-// src/idleOverlay.js's omitBackground:true screenshot), positioned in the
-// upper-left safe area so it never collides with the baked title (top
-// center, ~y=120) or the baked QR row (bottom, centered) that
-// src/idleScreen.js already puts on the background video itself — the QR
-// deliberately isn't duplicated up here, see that file's own comment.
+// src/idleOverlay.js's omitBackground:true screenshot). The panel occupies a
+// generous left/upper region (x:96-780, y:140 down) that's now kept entirely
+// clear of the QR column on the right (x>=1280, see src/idleScreen.js) — a
+// real composited screenshot once showed the panel's own headline text
+// overlapping the (then bottom-center) QR captions, which is what forced
+// this reorganization; see CLAUDE.md's idle-screen entry for the before/after.
 function page(bodyHtml, extraStyle = '') {
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -55,7 +73,8 @@ function page(bodyHtml, extraStyle = '') {
   *{ box-sizing:border-box; }
   html,body{ margin:0; width:${WIDTH}px; height:${HEIGHT}px; background:transparent; }
   body{ font-family:'Manrope',sans-serif; overflow:hidden; }
-  .panel{ position:absolute; left:96px; top:280px; max-width:560px; }
+  .panel{ position:absolute; left:96px; top:140px; max-width:700px; }
+  .qr-caption{ position:absolute; margin:0; transform:translateX(-50%); font-family:'Manrope',sans-serif; font-weight:600; font-size:26px; color:${COLORS.text}; text-align:center; white-space:nowrap; }
   ${extraStyle}
 </style></head><body>${bodyHtml}</body></html>`;
 }
@@ -71,11 +90,15 @@ function page(bodyHtml, extraStyle = '') {
 // row. `connectedCount` is genuinely live (open WebSocket count, see
 // PlaybackOrchestrator#setConnectedCount) — labeled "connected", not
 // "singers", since a connection is a device, not necessarily a distinct
-// person.
-function renderRichOverlayHtml({ connectedCount, upcoming }) {
+// person. The kicker ("🎤 Karaoke Night") is this screen's only title/brand
+// text now — a separate big centered "Karaoke Queue" title used to be baked
+// into the video via ffmpeg drawtext, in a different (system) font than
+// this panel; it was dropped entirely rather than re-styled to match, since
+// it was redundant with this kicker anyway (see CLAUDE.md).
+function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
   const style = `
     .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:${COLORS.textDim}; display:flex; align-items:center; gap:10px; }
-    .pill{ position:absolute; top:54px; right:96px; display:flex; align-items:center; gap:10px; background:rgba(27,30,38,.72); border:1px solid rgba(255,255,255,.09); padding:10px 20px; border-radius:999px; font-size:18px; color:${COLORS.textDim}; }
+    .pill{ position:absolute; top:40px; right:96px; display:flex; align-items:center; gap:10px; background:rgba(27,30,38,.72); border:1px solid rgba(255,255,255,.09); padding:10px 20px; border-radius:999px; font-size:18px; color:${COLORS.textDim}; }
     .dot{ width:10px; height:10px; border-radius:50%; background:${COLORS.ok}; }
     .eyebrow{ margin:0 0 6px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.accent}; }
     .headline{ margin:0; font-family:'Unbounded',sans-serif; font-weight:800; font-size:64px; line-height:1.05; color:${COLORS.text}; }
@@ -91,10 +114,11 @@ function renderRichOverlayHtml({ connectedCount, upcoming }) {
 
   const pill = `<div class="pill"><span class="dot"></span>${connectedCount} connected</div>`;
   const kicker = `<div class="kicker">🎤 Karaoke Night</div>`;
+  const qrCaptions = renderQrCaptions(qr);
 
   if (upcoming.length === 0) {
     return page(
-      `<div class="panel" style="top:210px;">${kicker}<p class="empty" style="margin-top:24px;">Queue is empty — scan to add a song</p></div>${pill}`,
+      `<div class="panel">${kicker}<p class="empty" style="margin-top:24px;">Queue is empty — scan to add a song</p></div>${pill}${qrCaptions}`,
       style,
     );
   }
@@ -116,7 +140,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming }) {
       <h1 class="headline">${nextWho}${escapeHtml(next.title)}</h1>
       ${next.artist ? `<p class="subline">${escapeHtml(next.artist)}</p>` : ''}
       ${restHtml ? `<ol class="queue">${restHtml}</ol>` : ''}
-    </div>${pill}`,
+    </div>${pill}${qrCaptions}`,
     style,
   );
 }
@@ -126,21 +150,25 @@ function renderRichOverlayHtml({ connectedCount, upcoming }) {
 // singer-name column at all even when `addedBy` happens to be set (kept
 // intentionally simple/consistent rather than looking different row to
 // row depending on whether that field happens to be populated).
-function renderMinimalOverlayHtml({ connectedCount, upcoming }) {
+function renderMinimalOverlayHtml({ connectedCount, upcoming, qr }) {
   const style = `
     .label{ font-family:'Space Mono',monospace; font-weight:700; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:${COLORS.textFaint}; }
     .list{ list-style:none; margin:16px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
     .list li{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.text}; }
     .list li .artist{ color:${COLORS.textFaint}; font-size:20px; }
     .list li:first-child{ font-size:34px; font-weight:700; }
-    .count{ position:absolute; top:56px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textFaint}; }
+    .count{ position:absolute; top:40px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textFaint}; }
     .empty{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.textFaint}; }
   `;
 
   const count = `<div class="count">${connectedCount} connected</div>`;
+  const qrCaptions = renderQrCaptions(qr);
 
   if (upcoming.length === 0) {
-    return page(`<div class="panel"><p class="label">Queue</p><p class="empty" style="margin-top:12px;">Empty — scan to add a song</p></div>${count}`, style);
+    return page(
+      `<div class="panel"><p class="label">Queue</p><p class="empty" style="margin-top:12px;">Empty — scan to add a song</p></div>${count}${qrCaptions}`,
+      style,
+    );
   }
 
   const items = upcoming
@@ -148,7 +176,7 @@ function renderMinimalOverlayHtml({ connectedCount, upcoming }) {
     .map((item) => `<li>${escapeHtml(item.title)}${item.artist ? ` <span class="artist">— ${escapeHtml(item.artist)}</span>` : ''}</li>`)
     .join('');
 
-  return page(`<div class="panel"><p class="label">Up next</p><ol class="list">${items}</ol></div>${count}`, style);
+  return page(`<div class="panel"><p class="label">Up next</p><ol class="list">${items}</ol></div>${count}${qrCaptions}`, style);
 }
 
-module.exports = { renderRichOverlayHtml, renderMinimalOverlayHtml, escapeHtml, WIDTH, HEIGHT };
+module.exports = { renderRichOverlayHtml, renderMinimalOverlayHtml, renderQrCaptions, escapeHtml, WIDTH, HEIGHT };

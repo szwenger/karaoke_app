@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { renderRichOverlayHtml, renderMinimalOverlayHtml, escapeHtml } = require('../src/idleOverlayTemplates');
+const { renderRichOverlayHtml, renderMinimalOverlayHtml, renderQrCaptions, escapeHtml } = require('../src/idleOverlayTemplates');
 
 test('escapeHtml escapes the standard set of characters', () => {
   assert.equal(escapeHtml(`<b>"Rock & Roll" 'n' stuff</b>`), '&lt;b&gt;&quot;Rock &amp; Roll&quot; &#39;n&#39; stuff&lt;/b&gt;');
@@ -75,5 +75,49 @@ test('both templates reference the local committed font files, not a network fon
     assert.match(html, /file:\/\/\/.*Unbounded\.ttf/);
     assert.match(html, /file:\/\/\/.*Manrope\.ttf/);
     assert.doesNotMatch(html, /fonts\.googleapis\.com/);
+  }
+});
+
+// The old separate "Karaoke Queue" title (baked via ffmpeg drawtext, a
+// different font than everything else) is gone entirely — the kicker below
+// is this screen's only title text now, in the same Manrope/Unbounded
+// family as the rest of the panel. See CLAUDE.md's idle-screen entry.
+test('neither template renders the old separate baked title text', () => {
+  for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
+    const html = render({ connectedCount: 0, upcoming: [] });
+    assert.doesNotMatch(html, /Karaoke Queue/);
+  }
+});
+
+test('renderQrCaptions defaults to a single "Scan to join" label when no qr info is given', () => {
+  const html = renderQrCaptions();
+  assert.match(html, /Scan to join/);
+  assert.doesNotMatch(html, /Join WiFi/);
+});
+
+test('renderQrCaptions adds a WiFi caption naming the ssid when a WiFi QR is configured', () => {
+  const html = renderQrCaptions({ hasAppQr: true, hasWifiQr: true, ssid: 'PartyHotspot' });
+  assert.match(html, /Scan to join/);
+  assert.match(html, /Join WiFi/);
+  assert.match(html, /PartyHotspot/);
+});
+
+test('renderQrCaptions escapes the ssid', () => {
+  const html = renderQrCaptions({ hasAppQr: false, hasWifiQr: true, ssid: '<script>evil</script>' });
+  assert.doesNotMatch(html, /<script>evil<\/script>/);
+  assert.match(html, /&lt;script&gt;/);
+});
+
+test('both templates include QR captions positioned in the reserved right-hand column, clear of the panel', () => {
+  for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
+    const html = render({ connectedCount: 0, upcoming: [], qr: { hasAppQr: true, hasWifiQr: true, ssid: 'PartyHotspot' } });
+    assert.match(html, /qr-caption/);
+    assert.match(html, /Join WiFi/);
+    // The panel itself sits left of x=780 (max-width:700 from left:96) — the
+    // QR column starts at x=1280 (see src/idleScreen.js's QR_COLUMN_X) — so
+    // every qr-caption's left offset must clear that gap.
+    for (const leftPx of [...html.matchAll(/qr-caption" style="left:(\d+)px/g)].map((m) => Number(m[1]))) {
+      assert.ok(leftPx > 780, `qr-caption at x=${leftPx} is not clear of the panel`);
+    }
   }
 });

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { buildIdleScreen, buildComposeArgs, escapeDrawtext, BACKGROUND_VIDEO_PATH } = require('../src/idleScreen');
+const { buildIdleScreen, buildComposeArgs, computeQrLayout, BACKGROUND_VIDEO_PATH, QR_COLUMN_X, QR_COLUMN_WIDTH } = require('../src/idleScreen');
 
 // `runner` is injected everywhere below (same pattern as thumbnails.js's injectable
 // `extract`/songIndex.js's injectable `probe`) so none of this depends on a real ffmpeg
@@ -19,86 +19,72 @@ function fakeRunnerAlwaysOk() {
   return runner;
 }
 
-const fakePlatform = { getSystemFontPath: () => 'C:\\Windows\\Fonts\\arial.ttf' };
-const noFontPlatform = { getSystemFontPath: () => null };
-
-test('escapeDrawtext escapes backslashes and single quotes for ffmpeg drawtext', () => {
-  assert.equal(escapeDrawtext('back\\slash'), 'back\\\\slash');
-  assert.equal(escapeDrawtext("it's"), "it'\\''s");
-  assert.equal(escapeDrawtext('PlainText'), 'PlainText');
+test('computeQrLayout centers a single QR (plus its card padding) within the reserved right-hand column', () => {
+  const layout = computeQrLayout({ hasAppQr: true, hasWifiQr: false });
+  assert.ok(layout.app);
+  assert.equal(layout.wifi, undefined);
+  const cardLeft = layout.app.x - layout.padding;
+  const cardRight = layout.app.x + layout.size + layout.padding;
+  assert.ok(cardLeft >= QR_COLUMN_X && cardRight <= QR_COLUMN_X + QR_COLUMN_WIDTH);
 });
 
-test('buildComposeArgs includes drawtext with fontfile when a font path is given', () => {
+test('computeQrLayout stacks both QR cards vertically, non-overlapping, when both are present', () => {
+  const layout = computeQrLayout({ hasAppQr: true, hasWifiQr: true });
+  assert.ok(layout.app);
+  assert.ok(layout.wifi);
+  const appCardBottom = layout.app.y + layout.size + layout.padding;
+  const wifiCardTop = layout.wifi.y - layout.padding;
+  assert.ok(appCardBottom <= wifiCardTop, 'the app QR card must not overlap the WiFi QR card below it');
+});
+
+test('buildComposeArgs overlays a card then the QR on top of it, at the computed layout position', () => {
   const args = buildComposeArgs({
     backgroundVideoPath: 'bg.mp4',
     appQrPath: 'qr-app.png',
+    appCardPath: 'qr-app-card.png',
     wifiQrPath: null,
-    fontPath: 'C:/Windows/Fonts/arial.ttf',
-    ssid: null,
+    wifiCardPath: null,
     outPath: 'out.mp4',
-    drawText: true,
   });
   const filterComplex = args[args.indexOf('-filter_complex') + 1];
-  assert.match(filterComplex, /drawtext/);
-  assert.match(filterComplex, /fontfile='C\\:\/Windows\/Fonts\/arial\.ttf'/);
-  assert.match(filterComplex, /Scan to join/);
+  const layout = computeQrLayout({ hasAppQr: true, hasWifiQr: false });
+  assert.match(filterComplex, new RegExp(`overlay=x=${layout.app.x - layout.padding}:y=${layout.app.y - layout.padding}`));
+  assert.match(filterComplex, new RegExp(`overlay=x=${layout.app.x}:y=${layout.app.y}`));
   assert.ok(args.includes('bg.mp4'));
-});
-
-test('buildComposeArgs omits drawtext entirely when drawText is false or fontPath is null', () => {
-  const args = buildComposeArgs({
-    backgroundVideoPath: 'bg.mp4',
-    appQrPath: 'qr-app.png',
-    wifiQrPath: null,
-    fontPath: null,
-    ssid: null,
-    outPath: 'out.mp4',
-    drawText: true,
-  });
-  const filterComplex = args[args.indexOf('-filter_complex') + 1];
+  assert.ok(args.includes('qr-app.png'));
+  assert.ok(args.includes('qr-app-card.png'));
   assert.doesNotMatch(filterComplex, /drawtext/);
 });
 
-test('buildComposeArgs overlays both QR codes side by side when a WiFi QR is present', () => {
+test('buildComposeArgs overlays both QR codes and both cards when a WiFi QR is present', () => {
   const args = buildComposeArgs({
     backgroundVideoPath: 'bg.mp4',
     appQrPath: 'qr-app.png',
+    appCardPath: 'qr-app-card.png',
     wifiQrPath: 'qr-wifi.png',
-    fontPath: null,
-    ssid: 'MyHotspot',
+    wifiCardPath: 'qr-wifi-card.png',
     outPath: 'out.mp4',
-    drawText: false,
   });
   const filterComplex = args[args.indexOf('-filter_complex') + 1];
   const overlayCount = (filterComplex.match(/overlay=/g) || []).length;
-  assert.equal(overlayCount, 2);
+  assert.equal(overlayCount, 4); // 2 cards + 2 QRs
   assert.ok(args.includes('qr-app.png'));
+  assert.ok(args.includes('qr-app-card.png'));
   assert.ok(args.includes('qr-wifi.png'));
+  assert.ok(args.includes('qr-wifi-card.png'));
 });
 
 test('buildComposeArgs defaults to the committed BACKGROUND_VIDEO_PATH asset', () => {
-  const args = buildComposeArgs({
-    appQrPath: 'qr-app.png',
-    wifiQrPath: null,
-    fontPath: null,
-    ssid: null,
-    outPath: 'out.mp4',
-    drawText: false,
-  });
+  const args = buildComposeArgs({ appQrPath: 'qr-app.png', appCardPath: 'qr-app-card.png', wifiQrPath: null, wifiCardPath: null, outPath: 'out.mp4' });
   assert.ok(args.includes(BACKGROUND_VIDEO_PATH));
 });
 
-test('buildIdleScreen returns the output path when every ffmpeg call succeeds', async () => {
+test('buildIdleScreen returns the output path when the ffmpeg call succeeds', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-idle-'));
   try {
     const outPath = path.join(dir, 'idle.mp4');
     const runner = fakeRunnerAlwaysOk();
-    const result = await buildIdleScreen(
-      { url: 'http://192.168.1.5:3000', ssid: 'MyHotspot', password: 'hunter2' },
-      fakePlatform,
-      outPath,
-      { runner },
-    );
+    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000', ssid: 'MyHotspot', password: 'hunter2' }, outPath, { runner });
     assert.equal(result, outPath);
     assert.ok(runner.calls.length >= 1);
   } finally {
@@ -106,43 +92,18 @@ test('buildIdleScreen returns the output path when every ffmpeg call succeeds', 
   }
 });
 
-test('buildIdleScreen falls back to a no-drawtext attempt if the first compose pass fails', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-idle-'));
-  try {
-    const outPath = path.join(dir, 'idle.mp4');
-    let composeAttempts = 0;
-    const runner = async (args) => {
-      // Only the two real video+audio compose attempts pass -c:a — the final
-      // static-image fallback (and blob/QR generation) don't, so this is the
-      // one reliable way to tell them apart.
-      const isCompose = args.includes('-filter_complex') && args.includes('-c:a');
-      if (isCompose) {
-        composeAttempts += 1;
-        return composeAttempts > 1; // fail the first compose attempt, succeed the retry
-      }
-      return true; // blob/qr generation always succeeds
-    };
-    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000' }, fakePlatform, outPath, { runner });
-    assert.equal(result, outPath);
-    assert.equal(composeAttempts, 2, 'should retry once without drawtext after the first attempt fails');
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('buildIdleScreen falls back to a static single-frame image if every video attempt fails', async () => {
+test('buildIdleScreen falls back to a static single-frame image if the video compose fails', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-idle-'));
   try {
     const outPath = path.join(dir, 'idle.mp4');
     const runner = async (args) => {
-      // Only the two real video+audio compose attempts pass -c:a — the final
-      // static-image fallback (and blob/QR generation) don't, so this is the
-      // one reliable way to tell them apart.
+      // The real video+audio compose pass passes -c:a; the QR/card-generation
+      // step and the final static-image fallback don't — this is the one
+      // reliable way to tell them apart.
       const isCompose = args.includes('-filter_complex') && args.includes('-c:a');
-      if (isCompose) return false; // both video compose attempts fail
-      return true; // blob/qr generation and the final static-image fallback succeed
+      return !isCompose; // fail the video compose, succeed everything else
     };
-    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000' }, fakePlatform, outPath, { runner });
+    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000' }, outPath, { runner });
     assert.equal(result, outPath.replace(/\.mp4$/, '.png'));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -154,7 +115,7 @@ test('buildIdleScreen resolves null without throwing when nothing succeeds', asy
   try {
     const outPath = path.join(dir, 'idle.mp4');
     const runner = async () => false;
-    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000' }, fakePlatform, outPath, { runner });
+    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000' }, outPath, { runner });
     assert.equal(result, null);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -166,7 +127,7 @@ test('buildIdleScreen resolves null when there is nothing to show at all (no URL
   try {
     const outPath = path.join(dir, 'idle.mp4');
     const runner = fakeRunnerAlwaysOk();
-    const result = await buildIdleScreen({ url: null }, noFontPlatform, outPath, { runner });
+    const result = await buildIdleScreen({ url: null }, outPath, { runner });
     assert.equal(result, null);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

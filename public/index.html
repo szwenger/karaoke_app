@@ -13,7 +13,23 @@
        added to the home screen; none of this affects the normal browser-tab
        experience for anyone who doesn't add it. -->
   <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" href="/icons/favicon-32.png" type="image/png" />
+  <!-- Multiple explicit favicon sizes, not just the original 32px one — added
+       specifically because Chrome for iOS's own "Add to Home Screen" (a
+       separate feature from Safari's, with its own icon-selection logic that
+       doesn't reliably read either apple-touch-icon or manifest.json icons
+       the same way Safari does) was observed showing a generic letter-avatar
+       icon instead of this app's real icon, while Safari's own "Add to Home
+       Screen" already picks up apple-touch-icon below correctly. A bare
+       32x32 favicon is a very plausible reason a shortcut-icon picker looking
+       for something larger falls back to generating its own placeholder —
+       these give it real, larger, already-existing PNGs (the same
+       icon-192/icon-512 files manifest.json's own `icons` array already
+       reuses) to find instead, at zero risk to Safari's already-correct
+       apple-touch-icon-driven result below, which this doesn't touch. -->
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png" />
+  <link rel="icon" href="/icons/icon-512.png" sizes="512x512" type="image/png" />
+  <link rel="shortcut icon" href="/icons/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)" />

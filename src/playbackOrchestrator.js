@@ -20,6 +20,11 @@ const INTERMISSION_FADE_MS = 1500;
 const INTERMISSION_FADE_STEPS = 10;
 const MPV_DEFAULT_VOLUME = 100;
 
+// mpv scopes observe_property ids per IPC connection, and this class only
+// ever observes this one property, so a fixed id is fine (same reasoning as
+// idleOverlay.js's fixed OVERLAY_ID).
+const OSD_DIMENSIONS_OBSERVE_ID = 1;
+
 // Drives what actually plays: pulls the next item off the Queue, loads its
 // file into mpv, and watches for mpv reporting the file has ended to
 // advance again. Neither Queue nor SongIndex know this exists (see
@@ -38,6 +43,7 @@ class PlaybackOrchestrator extends EventEmitter {
   #settings;
   #idleScreenPath;
   #idleOverlay;
+  #qrInfo;
   #nowPlaying = null;
   #skipRequested = false;
   #paused = false;
@@ -53,7 +59,14 @@ class PlaybackOrchestrator extends EventEmitter {
   // real song's volume after it's already started.
   #intermissionGeneration = 0;
 
-  constructor(mpv, queue, songIndex, settings, idleScreenPath = null, idleOverlay = null) {
+  // `qrInfo` mirrors what src/idleScreen.js actually baked into the video's
+  // QR row (see computeQrLayout there) — the overlay's caption labels need
+  // to know whether a WiFi QR exists (and its ssid) to render the right
+  // layout, since the QR images themselves stay baked in the video and
+  // aren't visible to this class at all. Defaults to "one app QR, no WiFi
+  // QR" — true for every caller (tests included) that predates this field
+  // and doesn't pass it.
+  constructor(mpv, queue, songIndex, settings, idleScreenPath = null, idleOverlay = null, qrInfo = { hasAppQr: true, hasWifiQr: false, ssid: null }) {
     super();
     this.#mpv = mpv;
     this.#queue = queue;
@@ -61,6 +74,7 @@ class PlaybackOrchestrator extends EventEmitter {
     this.#settings = settings;
     this.#idleScreenPath = idleScreenPath;
     this.#idleOverlay = idleOverlay;
+    this.#qrInfo = qrInfo;
 
     this.#mpv?.on('event', (message) => this.#onMpvEvent(message));
     // A disconnect (see src/mpv.js/src/server.js — in practice this means
@@ -136,7 +150,7 @@ class PlaybackOrchestrator extends EventEmitter {
         const song = this.#songIndex.getById(item.songId);
         return { title: song ? song.title : item.songId, artist: song ? song.artist : null, addedBy: item.addedBy || null };
       });
-    const html = template({ connectedCount: this.#connectedCount, upcoming });
+    const html = template({ connectedCount: this.#connectedCount, upcoming, qr: this.#qrInfo });
     await this.#idleOverlay.render(this.#mpv, html);
   }
 
@@ -147,6 +161,18 @@ class PlaybackOrchestrator extends EventEmitter {
   // screen (see src/idleScreen.js — this is what replaced the separate
   // public/host.html browser window).
   async initialize() {
+    // overlay-add's dw/dh (see idleOverlay.js) is a one-shot value baked in
+    // at push time — mpv does NOT continuously rescale a pushed overlay
+    // bitmap the way it rescales its own video layer on a window resize.
+    // Confirmed live: resizing a real mpv window mid-overlay left the
+    // "up next" text/QR captions at their old scale/position while the
+    // background correctly rescaled underneath them (see CLAUDE.md's
+    // idle-screen entry for the before/after). Observing osd-dimensions and
+    // re-rendering on change (see #onMpvEvent's property-change handling)
+    // fixes this generically for any resize, not just the boot-time size.
+    if (this.#idleOverlay) {
+      await this.#mpv?.sendCommand(['observe_property', OSD_DIMENSIONS_OBSERVE_ID, 'osd-dimensions']).catch(() => {});
+    }
     if (this.#settings.getState().autoAdvance) await this.#tryAdvance();
     else await this.#refreshIdleScreen();
   }
@@ -198,6 +224,14 @@ class PlaybackOrchestrator extends EventEmitter {
   }
 
   #onMpvEvent(message) {
+    if (message.event === 'property-change' && message.name === 'osd-dimensions') {
+      // The window/OSD size actually changed — re-render so the overlay's
+      // next overlay-add push picks up fresh dimensions (idleOverlay.js
+      // already re-queries osd-dimensions on every render). No-ops via the
+      // usual debounce if a song is currently playing (nothing to redraw).
+      if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
+      return;
+    }
     if (message.event !== 'end-file') return;
     const wasSkip = this.#skipRequested;
     this.#skipRequested = false;

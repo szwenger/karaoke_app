@@ -566,10 +566,11 @@ async function main() {
   // Failure here is non-fatal, same graceful-degradation pattern as
   // everything else in this bootstrap sequence: mpv just shows a blank
   // --idle=yes screen instead, same as before this feature existed.
-  const idleScreenPath = await buildIdleScreen(
-    { url: hostInfo.url, ssid: config.wifiSsid, password: config.wifiPassword },
-    platform,
-  );
+  const idleScreenPath = await buildIdleScreen({
+    url: hostInfo.url,
+    ssid: config.wifiSsid,
+    password: config.wifiPassword,
+  });
   if (!idleScreenPath) {
     console.warn('Could not generate the idle-screen video (ffmpeg missing/failed?) — mpv will show a blank screen when nothing is queued.');
   }
@@ -582,7 +583,15 @@ async function main() {
   // (PlaybackOrchestrator) already treats a null idleOverlay as "skip it".
   const idleOverlay = await IdleOverlay.create();
 
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay);
+  // Tells the overlay's caption labels (see idleOverlayTemplates.js's
+  // renderQrCaptions) whether the actual baked QR row (see idleScreen.js)
+  // has one or two codes, and the WiFi ssid to name if so — the QR images
+  // themselves stay baked in the video, invisible to PlaybackOrchestrator,
+  // so it needs this passed in rather than inferring it.
+  const hasWifiQr = !!(config.wifiSsid && config.wifiPassword);
+  const qrInfo = { hasAppQr: !!hostInfo.url, hasWifiQr, ssid: hasWifiQr ? config.wifiSsid : null };
+
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo);
   // Established on every (re)connect, not just once at boot, so the idle
   // screen also comes back if mpv's IPC connection ever drops and
   // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
