@@ -38,7 +38,15 @@ const PORT = process.env.PORT || 3000;
 function enrichQueueSnapshot(snapshot, songIndex) {
   return snapshot.map((item) => {
     const song = songIndex.getById(item.songId);
-    return { ...item, title: song ? song.title : item.songId, artist: song ? song.artist : null };
+    // hasThumbnail lets the frontend decide whether to bother requesting
+    // GET /api/songs/:id/thumbnail for this row at all, same convention as
+    // nowPlaying's own hasThumbnail field (see PlaybackOrchestrator).
+    return {
+      ...item,
+      title: song ? song.title : item.songId,
+      artist: song ? song.artist : null,
+      hasThumbnail: Boolean(song?.hasThumbnail),
+    };
   });
 }
 
@@ -95,6 +103,13 @@ function createApp(
   }
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
+  // Serves assets/fonts/*.ttf (self-hosted Manrope/Unbounded/Space Mono,
+  // already committed for the TV-side idle overlay — see src/idleOverlayTemplates.js)
+  // and assets/avatars/*.jfif (candidate avatar picker images, see
+  // docs/feedback.md 1.6) to the guest webapp itself, which needs them over
+  // real HTTP rather than the file:// URLs the headless-Chromium overlay
+  // renderer uses. Same LAN-only exposure as every other static file here.
+  app.use('/assets', express.static(path.join(__dirname, '..', 'assets')));
 
   // Public: the control-center page's own in-app QR modal fetches this (the
   // TV/host side no longer does — mpv shows its own generated idle screen

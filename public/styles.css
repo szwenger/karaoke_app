@@ -1,13 +1,29 @@
+/* "Warm Room" — organic redesign (1a), from a Claude Design canvas handoff.
+   See docs/feedback.md 1.6 and plan.md's dated Interim section for the
+   request this answers. Same token names as before so nothing downstream
+   needed renaming; --accent-2 is new (the slider/warm-highlight color). */
+
+@font-face { font-family: 'Unbounded'; src: url('/assets/fonts/Unbounded.ttf'); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: 'Manrope'; src: url('/assets/fonts/Manrope.ttf'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Space Mono'; src: url('/assets/fonts/SpaceMono-Regular.ttf'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Space Mono'; src: url('/assets/fonts/SpaceMono-Bold.ttf'); font-weight: 700; font-display: swap; }
+
 :root {
   color-scheme: light dark;
-  --bg: #f5f6f8;
-  --surface: #ffffff;
-  --surface-2: #eceef2;
-  --text: #14161a;
-  --text-dim: #5b616b;
-  --accent: #7c5cff;
-  --danger: #d1293e;
-  --ok: #1f9d55;
+  --bg: #f4f0e9;
+  --surface: #fffdf9;
+  --surface-2: #ebe5da;
+  --text: #221f1a;
+  --text-dim: #6f6759;
+  --accent: #6b4fd0;
+  --accent-2: #d98a2b;
+  --danger: #c2413c;
+  --ok: #3f7d52;
+  --radius-row: 20px;
+  --radius-sheet: 28px;
+  --shadow-row: 0 1px 2px rgba(60, 48, 30, 0.05), 0 12px 24px -16px rgba(60, 48, 30, 0.4);
+  --shadow-sheet: 0 2px 6px rgba(60, 48, 30, 0.08), 0 30px 60px -20px rgba(60, 48, 30, 0.45);
+  --shadow-card: 0 2px 4px rgba(60, 48, 30, 0.06), 0 24px 50px -24px rgba(60, 48, 30, 0.3);
   font-size: 16px;
 }
 
@@ -15,26 +31,59 @@
    app.js initTheme) — at that point [data-theme] below always wins. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #111318;
-    --surface: #1b1e26;
-    --surface-2: #262a35;
-    --text: #f1f2f4;
-    --text-dim: #9aa0ac;
-    --accent: #7c5cff;
-    --danger: #ff5c6c;
-    --ok: #3ddc84;
+    --bg: #16140f;
+    --surface: #201d17;
+    --surface-2: #2d2922;
+    --text: #f3efe6;
+    --text-dim: #a49a88;
+    --accent: #a894ff;
+    --accent-2: #e8a94f;
+    --danger: #ef7b6f;
+    --ok: #6fc08a;
+    --shadow-row: none;
+    --shadow-sheet: none;
+    --shadow-card: none;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #111318;
-  --surface: #1b1e26;
-  --surface-2: #262a35;
-  --text: #f1f2f4;
-  --text-dim: #9aa0ac;
-  --accent: #7c5cff;
-  --danger: #ff5c6c;
-  --ok: #3ddc84;
+  --bg: #16140f;
+  --surface: #201d17;
+  --surface-2: #2d2922;
+  --text: #f3efe6;
+  --text-dim: #a49a88;
+  --accent: #a894ff;
+  --accent-2: #e8a94f;
+  --danger: #ef7b6f;
+  --ok: #6fc08a;
+  --shadow-row: none;
+  --shadow-sheet: none;
+  --shadow-card: none;
+}
+
+/* Dark mode trades shadows for a 1px hairline (see the spec sheet's "Shape &
+   depth" note) — applied wherever a row/sheet/card shadow is used. */
+:root[data-theme="dark"] .song-item,
+:root[data-theme="dark"] .now-playing-item,
+:root[data-theme="dark"] .playback-controls,
+:root[data-theme="dark"] .modal,
+:root[data-theme="dark"] .settings-sheet,
+:root[data-theme="dark"] .settings-group,
+:root[data-theme="dark"] .empty-state,
+:root[data-theme="dark"] .now-playing-bar {
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .song-item,
+  :root:not([data-theme="light"]) .now-playing-item,
+  :root:not([data-theme="light"]) .playback-controls,
+  :root:not([data-theme="light"]) .modal,
+  :root:not([data-theme="light"]) .settings-sheet,
+  :root:not([data-theme="light"]) .settings-group,
+  :root:not([data-theme="light"]) .empty-state,
+  :root:not([data-theme="light"]) .now-playing-bar {
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
 }
 
 * {
@@ -45,37 +94,61 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   padding-bottom: 2rem;
+}
+
+code, .mono {
+  font-family: "Space Mono", ui-monospace, Menlo, monospace;
 }
 
 .app-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1rem 0.5rem;
-  /* apple-mobile-web-app-status-bar-style is "black-translucent" (see
-     index.html), which draws the status bar over the page instead of
-     reserving space for it — env(safe-area-inset-top) is the notch/status
-     bar height in that mode (0 in a normal browser tab, or on a non-notch
-     device), so max() keeps the existing 1rem everywhere else. */
+  padding: 1rem 1rem 0.75rem;
   padding-top: max(1rem, env(safe-area-inset-top));
 }
 
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.app-mark {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 0.7rem;
+  background: var(--accent);
+  color: #fff;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 14px -6px rgba(107, 79, 208, 0.7);
+}
+
 .app-header h1 {
-  font-size: 1.25rem;
+  font-family: Unbounded, sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
   margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-right {
   display: flex;
   align-items: center;
   gap: 0.6rem;
+  flex-shrink: 0;
 }
 
-/* Install/"Add to Home Screen" nudge — see index.html for why this exists.
-   Sits directly under the header, above everything else, so it reads as
-   part of the page chrome rather than a transient toast. */
+/* Install/"Add to Home Screen" nudge — see index.html for why this exists. */
 .install-banner {
   display: flex;
   align-items: center;
@@ -84,8 +157,9 @@ body {
   padding: 0.6rem 0.8rem;
   background: var(--accent);
   color: #fff;
-  border-radius: 0.5rem;
+  border-radius: 999px;
   font-size: 0.85rem;
+  box-shadow: 0 8px 18px -10px rgba(107, 79, 208, 0.6);
 }
 
 .install-banner[hidden] {
@@ -101,10 +175,10 @@ body {
   background: #fff;
   color: var(--accent);
   border: none;
-  border-radius: 0.4rem;
-  padding: 0.4rem 0.7rem;
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
   font-size: 0.85rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -117,47 +191,59 @@ body {
   background: transparent;
   border-color: rgba(255, 255, 255, 0.4);
   color: #fff;
-}
-
-#lang-select {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--surface-2);
-  border-radius: 0.4rem;
-  padding: 0.3rem 0.4rem;
-  font-size: 0.85rem;
+  box-shadow: none;
 }
 
 .icon-button {
   background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--surface-2);
-  border-radius: 0.4rem;
-  width: 2rem;
-  height: 2rem;
+  color: var(--text-dim);
+  border: none;
+  border-radius: 0.75rem;
+  width: 2.125rem;
+  height: 2.125rem;
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 1px 2px rgba(60, 48, 30, 0.06), 0 6px 14px -8px rgba(60, 48, 30, 0.3);
+  flex-shrink: 0;
 }
 
-.admin-toggle {
-  background: var(--surface);
-  color: var(--text-dim);
-  border: 1px solid var(--surface-2);
-  border-radius: 0.4rem;
-  padding: 0.35rem 0.6rem;
-  font-size: 0.8rem;
+/* The header's settings entry point — replaces the old inline admin-settings
+   block in the Queue tab (see docs/feedback.md 1.6). Opens #settings-modal,
+   which now also holds language/appearance/scan-to-join, previously
+   separate header buttons. */
+#settings-toggle svg {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+/* Placeholder account avatar, pinned as the rightmost header element per
+   explicit request — opens a simple name/avatar picker (#account-modal),
+   with no real account system behind it yet. Defaults to an illustrated
+   silhouette (see index.html's inline SVG) until a real avatar is chosen
+   from assets/avatars/ via the picker. */
+#account-toggle {
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 50%;
+  padding: 0;
+  overflow: hidden;
+  background: #9dc0bc;
+  box-shadow: 0 1px 2px rgba(60, 48, 30, 0.1), 0 6px 14px -8px rgba(60, 48, 30, 0.35);
+  border: none;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
-.admin-toggle.is-admin {
-  background: var(--ok);
-  color: #0a1f13;
-  border-color: var(--ok);
-  font-weight: 600;
+#account-toggle img,
+#account-toggle svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 
 /* Hidden from guests; shown once state.isAdmin is true (see app.js
@@ -170,10 +256,6 @@ body.is-admin .admin-only {
   display: revert;
 }
 
-/* Drag handle / remove button on a queue item: visible to everyone unless
-   an admin has restricted them (see src/settings.js, app.js
-   queueControlsVisible()) — a *different* condition from .admin-only above,
-   which is always isAdmin regardless of that setting. */
 .queue-controls-only {
   display: none;
 }
@@ -182,11 +264,182 @@ body.queue-controls-visible .queue-controls-only {
   display: revert;
 }
 
-.admin-settings {
+/* ---- Settings sheet (replaces the old inline .admin-settings block) ---- */
+
+.settings-sheet {
   background: var(--surface);
-  border-radius: 0.75rem;
-  padding: 0.85rem 1rem;
-  margin-bottom: 1rem;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  padding: 0.875rem 1.125rem 1.375rem;
+  box-shadow: var(--shadow-sheet);
+  width: 100%;
+  max-width: 26rem;
+  max-height: min(85vh, 44rem);
+  overflow-y: auto;
+  text-align: left;
+}
+
+.settings-sheet-handle {
+  width: 2.375rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  margin: 0 auto 1rem;
+}
+
+.settings-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.1rem;
+  gap: 0.5rem;
+}
+
+.settings-sheet-head h2 {
+  font-family: Unbounded, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  margin: 0;
+}
+
+.settings-sheet-close {
+  margin-left: auto;
+}
+
+.admin-pill {
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.625rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  border: none;
+  border-radius: 999px;
+  padding: 0.4rem 0.6rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-pill.is-admin {
+  color: var(--ok);
+  background: rgba(63, 125, 82, 0.14);
+}
+
+.settings-eyebrow {
+  margin: 0 0 0.5rem;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.settings-group {
+  background: var(--bg);
+  border-radius: var(--radius-row);
+  padding: 0.25rem 0.9rem;
+  margin-bottom: 1.1rem;
+}
+
+.settings-group:last-of-type {
+  margin-bottom: 0;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid rgba(60, 48, 30, 0.07);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .settings-row {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .settings-row {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.settings-group > .settings-row:last-child,
+.settings-group > .switch-row:last-child {
+  border-bottom: none;
+}
+
+.settings-row-value {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-family: inherit;
+}
+
+.settings-row-value.accent {
+  color: var(--accent);
+}
+
+/* #lang-select is a real, functional <select> (no JS change needed) styled
+   to sit flush inside its row like plain text with a trailing chevron. */
+.lang-value-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.85rem;
+  text-align: right;
+  padding-right: 1.1rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236f6759' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M7 10 L12 15 L17 10'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right center;
+  background-size: 0.75rem;
+  cursor: pointer;
+}
+
+.segmented {
+  display: flex;
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 0.2rem;
+}
+
+.segmented button {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.7rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.segmented button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 5px rgba(60, 48, 30, 0.14);
+}
+
+.settings-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+  text-align: center;
 }
 
 .switch-row {
@@ -194,20 +447,82 @@ body.queue-controls-visible .queue-controls-only {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid rgba(60, 48, 30, 0.07);
   cursor: pointer;
 }
 
+:root[data-theme="dark"] .switch-row {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .switch-row {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.settings-group > .switch-row {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* Custom pill switch built from the native checkbox itself — no extra
+   markup, so no JS changes were needed for the seven existing toggles. */
 .switch-row input[type="checkbox"] {
-  width: 1.1rem;
-  height: 1.1rem;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 2.75rem;
+  height: 1.625rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 3px rgba(60, 48, 30, 0.14);
+  position: relative;
   flex-shrink: 0;
+  cursor: pointer;
+  margin: 0;
+  transition: background-color 0.15s;
+}
+
+.switch-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 2px 4px rgba(60, 48, 30, 0.2);
+  transition: transform 0.15s;
+}
+
+.switch-row input[type="checkbox"]:checked {
+  background: var(--accent);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.switch-row input[type="checkbox"]:checked::after {
+  transform: translateX(1.125rem);
+  background: #fff;
+}
+
+.settings-select {
+  background: var(--surface);
+  color: var(--text);
+  border: none;
+  border-radius: 0.6rem;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.85rem;
 }
 
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(30, 24, 14, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -215,15 +530,21 @@ body.queue-controls-visible .queue-controls-only {
   z-index: 10;
 }
 
-/* Same [hidden]-vs-own-display gotcha as .badge (see CLAUDE.md) — this
-   element sets its own `display`, so it needs an explicit override too. */
 .modal-overlay[hidden] {
   display: none;
 }
 
+/* Bottom-sheet-positioned overlays (settings, account) anchor their content
+   to the bottom edge instead of centering it. */
+.modal-overlay.sheet-overlay {
+  align-items: flex-end;
+  padding: 0;
+}
+
 .modal {
   background: var(--surface);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-sheet);
+  box-shadow: var(--shadow-sheet);
   padding: 1.5rem;
   width: 100%;
   max-width: 20rem;
@@ -231,20 +552,85 @@ body.queue-controls-visible .queue-controls-only {
 }
 
 .modal h2 {
-  margin: 0 0 1rem;
-  font-size: 1.1rem;
+  font-family: Unbounded, sans-serif;
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+  font-size: 1.05rem;
+}
+
+.modal-subtitle {
+  margin: 0 0 1.1rem;
+  font-size: 0.8rem;
+  color: var(--text-dim);
 }
 
 .modal input {
   width: 100%;
   padding: 0.75rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--surface-2);
+  border-radius: 0.75rem;
+  border: none;
   background: var(--bg);
   color: var(--text);
   font-size: 1.5rem;
   text-align: center;
   letter-spacing: 0.5rem;
+  box-shadow: inset 0 2px 4px rgba(60, 48, 30, 0.09);
+}
+
+/* ---- PIN entry: four visual boxes driven by one real, hidden input ---- */
+
+.pin-boxes {
+  position: relative;
+  display: flex;
+  gap: 0.55rem;
+  justify-content: center;
+  margin-bottom: 0.5rem;
+}
+
+.pin-box {
+  width: 3.25rem;
+  height: 3.875rem;
+  border-radius: 1.125rem;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 1.625rem;
+  box-shadow: inset 0 2px 4px rgba(60, 48, 30, 0.09);
+}
+
+.pin-box.active {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--accent), 0 8px 18px -10px rgba(107, 79, 208, 0.7);
+}
+
+.pin-box.active::after {
+  content: "";
+  width: 2px;
+  height: 1.625rem;
+  background: var(--accent);
+  border-radius: 2px;
+  animation: pin-caret 1s step-end infinite;
+}
+
+@keyframes pin-caret {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+.pin-real-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  padding: 0 !important;
+  margin: 0;
+  letter-spacing: normal !important;
+  cursor: pointer;
 }
 
 .modal-error {
@@ -256,34 +642,36 @@ body.queue-controls-visible .queue-controls-only {
 .modal-actions {
   display: flex;
   gap: 0.5rem;
-  margin-top: 1rem;
+  margin-top: 1.25rem;
 }
 
 .modal-button {
   flex: 1;
-  padding: 0.65rem;
+  padding: 0.7rem;
   border: none;
-  border-radius: 0.5rem;
-  font-size: 0.95rem;
-  font-weight: 600;
+  border-radius: 999px;
+  font-size: 0.9rem;
+  font-weight: 700;
   cursor: pointer;
 }
 
 .modal-button.primary {
   background: var(--accent);
   color: white;
+  box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
 }
 
 .modal-button.secondary {
   background: var(--surface-2);
   color: var(--text);
+  box-shadow: none;
 }
 
 #qr-image {
   width: min(60vw, 220px);
   height: min(60vw, 220px);
   background: white;
-  border-radius: 0.75rem;
+  border-radius: 1.125rem;
   padding: 0.75rem;
   box-sizing: border-box;
   margin: 0 auto;
@@ -303,17 +691,18 @@ body.queue-controls-visible .queue-controls-only {
 
 .qr-pin {
   display: inline-block;
+  font-family: "Space Mono", monospace;
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: 0.3rem;
   background: var(--surface-2);
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
   padding: 0.25rem 0.75rem;
 }
 
 .connection-dot {
-  width: 0.65rem;
-  height: 0.65rem;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: 50%;
   background: var(--text-dim);
   flex-shrink: 0;
@@ -321,10 +710,12 @@ body.queue-controls-visible .queue-controls-only {
 
 .connection-dot.connected {
   background: var(--ok);
+  box-shadow: 0 0 0 4px rgba(63, 125, 82, 0.16);
 }
 
 .connection-dot.disconnected {
   background: var(--danger);
+  box-shadow: 0 0 0 4px rgba(194, 65, 60, 0.16);
 }
 
 .tab-bar {
@@ -338,32 +729,41 @@ body.queue-controls-visible .queue-controls-only {
   flex: 1;
   padding: 0.75rem;
   border: none;
-  border-radius: 0.5rem;
-  background: var(--surface);
+  border-radius: 999px;
+  background: var(--surface-2);
   color: var(--text-dim);
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: 0.9rem;
+  font-weight: 700;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
 }
 
 .tab-button.active {
   background: var(--accent);
   color: white;
+  box-shadow: 0 8px 18px -10px rgba(107, 79, 208, 0.9);
 }
 
 .badge {
   display: inline-block;
   min-width: 1.25rem;
-  padding: 0 0.35rem;
+  padding: 0.15rem 0.4rem;
   border-radius: 999px;
-  background: rgba(127, 127, 127, 0.3);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
+  background: rgba(0, 0, 0, 0.16);
+  color: inherit;
+  font-family: "Space Mono", monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
-/* .badge's own `display` above out-cascades the browser's default
-   [hidden]{display:none} (author CSS always beats UA CSS), so `.hidden` in
-   JS silently had no visual effect on this element without this override. */
+.tab-button.active .badge {
+  background: rgba(255, 255, 255, 0.22);
+}
+
 .badge[hidden] {
   display: none;
 }
@@ -380,15 +780,52 @@ main {
   display: block;
 }
 
-#search-input {
-  width: 100%;
-  padding: 0.85rem 1rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--surface-2);
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem;
+  border-radius: 999px;
   background: var(--surface);
-  color: var(--text);
-  font-size: 1rem;
+  box-shadow: inset 0 0 0 1px rgba(60, 48, 30, 0.06), 0 1px 2px rgba(60, 48, 30, 0.05), 0 10px 22px -14px rgba(60, 48, 30, 0.35);
   margin-bottom: 1rem;
+}
+
+:root[data-theme="dark"] .search-field,
+:root[data-theme="dark"] #search-input {
+  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .search-field,
+  :root:not([data-theme="light"]) #search-input {
+    box-shadow: none;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}
+
+.search-field svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+#search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 0;
+}
+
+#search-input::placeholder {
+  color: var(--text-dim);
+}
+
+#search-input:focus {
+  outline: none;
 }
 
 .song-list {
@@ -397,47 +834,40 @@ main {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.6rem;
 }
 
-/* Same [hidden]-vs-own-display gotcha as .badge/.modal-overlay (see
-   CLAUDE.md) — .song-list sets its own `display`, so toggling `hidden` on
-   #youtube-results (see app.js) needs this explicit override too. */
 .song-list[hidden] {
   display: none;
 }
 
-/* Lives inside #search-empty (see app.js) — only appears once a query has
-   been typed and local search found nothing, so it reads as "here's what to
-   do next," not a permanent fixture. Solid accent fill (not the outline
-   style buttons elsewhere use) so it visually reads as the answer to "No
-   songs found," per explicit request to "highlight it to emphasize
-   actionability." No explicit `display` here — it's a plain <button>, so the
-   browser's default [hidden]{display:none} UA rule already applies with
-   nothing to override (see CLAUDE.md's [hidden]-vs-own-display gotcha). */
+.list-eyebrow {
+  margin: 0 0 0.6rem 0.2rem;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
 .youtube-search-prompt {
   margin-top: 0.75rem;
-  padding: 0.6rem 1.25rem;
+  padding: 0.65rem 1.35rem;
   border: none;
   border-radius: 999px;
   background: var(--accent);
   color: white;
-  font-size: 0.9rem;
-  font-weight: 600;
+  font-size: 0.85rem;
+  font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
 }
 
 .youtube-search-prompt:active {
   opacity: 0.85;
 }
 
-/* YouTube downloads: visible to everyone unless an admin has restricted them
-   (restrictDownloadsToAdmin) — same [display:none]/display:revert pattern as
-   .queue-controls-only/.playback-controls-only. Search/preview themselves
-   aren't gated by this at all (only youtubeDownloadsEnabled, a full kill
-   switch handled in JS, not CSS, since it also hides the search button
-   itself) — this class only wraps the confirm modal's actual Download
-   button. */
 .downloads-only {
   display: none;
 }
@@ -446,13 +876,18 @@ body.downloads-visible .downloads-only {
   display: revert;
 }
 
-.song-thumb {
-  width: 3rem;
-  height: 3rem;
+.song-thumb,
+.song-thumb-placeholder {
+  width: 2.875rem;
+  height: 2.875rem;
+  border-radius: 0.95rem;
   object-fit: cover;
-  border-radius: 0.5rem;
   flex-shrink: 0;
   background: var(--surface-2);
+}
+
+.song-thumb-placeholder {
+  background-image: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--bg) 6px 12px);
 }
 
 .confirm-thumb {
@@ -461,7 +896,7 @@ body.downloads-visible .downloads-only {
   max-width: 16rem;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 0.5rem;
+  border-radius: 0.95rem;
   margin: 0 auto 1rem;
   background: var(--surface-2);
 }
@@ -474,30 +909,64 @@ body.downloads-visible .downloads-only {
   margin: 0.75rem 0 0.25rem;
 }
 
-/* The base .modal input styling (large centered font, wide letter-spacing)
-   is tailored to the 4-digit PIN input — free-text Artist/Songname fields
-   in the download-confirm modal need normal text styling instead. */
-.modal input.text-input {
+/* Free-text field style, used both inside a centered .modal (YouTube
+   confirm) and inside a bottom .settings-sheet (account name) — independent
+   of .modal input's large centered PIN-pad look above. */
+.text-input {
+  display: block;
+  width: 100%;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: none;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 1rem;
   text-align: left;
   letter-spacing: normal;
-  font-size: 1rem;
+  box-shadow: inset 0 2px 4px rgba(60, 48, 30, 0.09);
+}
+
+.settings-eyebrow-spaced {
+  margin-top: 1rem;
+}
+
+.settings-group .control-row {
+  padding-top: 0.9rem;
+  margin-bottom: 0.3rem;
 }
 
 .song-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.7rem;
   background: var(--surface);
-  border-radius: 0.75rem;
-  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-row);
+  padding: 0.65rem 0.75rem;
+  box-shadow: var(--shadow-row);
 }
 
 .song-item .drag-handle {
   cursor: grab;
   color: var(--text-dim);
-  font-size: 1.25rem;
   padding: 0 0.25rem;
   touch-action: none;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+
+.song-item .drag-handle span {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.song-item .drag-handle i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  display: block;
 }
 
 .song-info {
@@ -506,7 +975,8 @@ body.downloads-visible .downloads-only {
 }
 
 .song-title {
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 0.9rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -514,7 +984,8 @@ body.downloads-visible .downloads-only {
 
 .song-artist {
   color: var(--text-dim);
-  font-size: 0.85rem;
+  font-weight: 500;
+  font-size: 0.8rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -524,43 +995,71 @@ body.downloads-visible .downloads-only {
   flex-shrink: 0;
   border: none;
   border-radius: 999px;
-  width: 2.25rem;
-  height: 2.25rem;
-  font-size: 1.1rem;
-  font-weight: 700;
+  width: 2.375rem;
+  height: 2.375rem;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background-color 0.2s, color 0.2s;
+}
+
+.song-action svg {
+  width: 1.1rem;
+  height: 1.1rem;
 }
 
 .song-action.add {
   background: var(--accent);
   color: white;
+  box-shadow: 0 8px 16px -8px rgba(107, 79, 208, 0.85);
 }
 
-/* Transient confirmation after a successful add (see app.js flashAdded) —
-   on top of the toast, which is easy to miss. */
 .song-action.add.added {
   background: var(--ok);
+  box-shadow: 0 8px 16px -8px rgba(63, 125, 82, 0.8);
 }
 
 .song-action.remove {
   background: var(--surface-2);
   color: var(--danger);
+  box-shadow: none;
 }
 
-/* Highlighted stand-in for the bottom now-playing bar when that's hidden
-   via settings.showNowPlayingBar (see renderNowPlayingQueueRow in app.js) —
-   same row shape as .song-item, tinted so it reads as "currently playing"
-   rather than just another queued item. */
 .now-playing-item {
-  background: var(--surface-2);
-  border: 1px solid var(--accent);
+  position: relative;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent);
+  padding-left: 1rem;
 }
 
-.now-playing-item-badge {
-  flex-shrink: 0;
+.now-playing-item::before {
+  content: "";
+  position: absolute;
+  left: 0.35rem;
+  top: 0.6rem;
+  bottom: 0.6rem;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.now-playing-item-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
   color: var(--accent);
-  display: inline-flex;
+  margin-bottom: 0.15rem;
+}
+
+.now-playing-item-label svg {
+  width: 0.7rem;
+  height: 0.7rem;
 }
 
 .now-playing-item-controls {
@@ -569,27 +1068,39 @@ body.downloads-visible .downloads-only {
   flex-shrink: 0;
 }
 
+.now-playing-item-controls .icon-button {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: none;
+}
+
+.now-playing-item-controls .icon-button[data-queue-skip] {
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(60, 48, 30, 0.12);
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   color: var(--text-dim);
   text-align: center;
-  padding: 2rem 1rem;
+  padding: 1.6rem 1.1rem;
+  border-radius: 1.5rem;
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  gap: 0.85rem;
 }
 
-/* .empty-state now sets its own `display` (flex, to lay out the "No songs
-   found" text above the Search YouTube? prompt button) — same
-   [hidden]-vs-own-display gotcha as .song-list above; #search-empty and
-   #youtube-empty are both toggled via .hidden in app.js. */
 .empty-state[hidden] {
   display: none;
 }
 
-/* Play/pause/skip buttons in the now-playing bar: visible to everyone
-   unless an admin has restricted them (restrictPlaybackControlsToAdmin) —
-   same [display:none]/display:revert pattern as .queue-controls-only, a
-   distinct condition from .admin-only. */
+.empty-state p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
 .playback-controls-only {
   display: none;
 }
@@ -603,11 +1114,6 @@ body.playback-controls-visible .playback-controls-only {
   cursor: not-allowed;
 }
 
-/* Persistent Spotify-style bottom bar (public/app.js renderNowPlaying) —
-   fixed, visible on every tab, not just the Queue tab. Sets its own
-   `display`, so — same gotcha as .modal-overlay/.badge documented in
-   CLAUDE.md — needs an explicit [hidden] override below rather than relying
-   on the browser's default UA rule. */
 .now-playing-bar {
   position: fixed;
   left: 0;
@@ -618,22 +1124,15 @@ body.playback-controls-visible .playback-controls-only {
   align-items: center;
   gap: 0.85rem;
   background: var(--surface);
-  border-top: 1px solid var(--surface-2);
   padding: 0.6rem 1rem;
-  /* Same env(safe-area-inset-*) reasoning as .app-header above, but for the
-     home-indicator strip at the bottom of a notched iPhone. */
   padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 -14px 30px -18px rgba(60, 48, 30, 0.45);
 }
 
 .now-playing-bar[hidden] {
   display: none;
 }
 
-/* Room for the fixed bar so it doesn't cover the last queue item or the
-   toast (see .toast below) — plus env(safe-area-inset-bottom) since the bar
-   itself grows by that much on a notched iPhone in standalone mode (see its
-   padding-bottom above). */
 body.now-playing-bar-visible {
   padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 }
@@ -645,7 +1144,7 @@ body.now-playing-bar-visible .toast {
 .now-playing-thumb {
   width: 2.75rem;
   height: 2.75rem;
-  border-radius: 0.5rem;
+  border-radius: 0.9rem;
   object-fit: cover;
   flex-shrink: 0;
   background: var(--surface-2);
@@ -662,14 +1161,18 @@ body.now-playing-bar-visible .toast {
 
 .now-playing-bar .now-playing-label {
   display: block;
-  color: var(--text-dim);
-  font-size: 0.75rem;
-  margin-bottom: 0.1rem;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 0.15rem;
 }
 
 .now-playing-bar-title {
-  font-weight: 600;
-  font-size: 0.95rem;
+  font-weight: 700;
+  font-size: 0.9rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -677,7 +1180,8 @@ body.now-playing-bar-visible .toast {
 
 .now-playing-bar-artist {
   color: var(--text-dim);
-  font-size: 0.8rem;
+  font-weight: 500;
+  font-size: 0.78rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -689,18 +1193,31 @@ body.now-playing-bar-visible .toast {
   flex-shrink: 0;
 }
 
+.now-playing-bar-controls #playpause-button {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.now-playing-bar-controls #skip-button {
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(60, 48, 30, 0.12);
+}
+
 .playback-controls {
   background: var(--surface);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-row);
   padding: 1rem;
   margin-bottom: 1rem;
+  box-shadow: var(--shadow-row);
 }
 
 .control-row {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  margin-bottom: 0.75rem;
+  gap: 0.5rem;
+  margin-bottom: 1.1rem;
 }
 
 .control-row:last-of-type {
@@ -710,12 +1227,68 @@ body.now-playing-bar-visible .toast {
 .control-row label {
   display: flex;
   justify-content: space-between;
-  font-size: 0.9rem;
+  align-items: baseline;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
   color: var(--text-dim);
 }
 
+.control-row label span:last-child {
+  font-size: 0.8rem;
+  color: var(--text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* Custom filled track: --fill-start/--fill-end (0-100, set from JS on
+   input/render) paint the colored portion; --fill-color picks accent vs.
+   accent-2 per slider (see app.js setRangeFill). Cross-browser range
+   styling needs the vendor-prefixed rules duplicated, not merged. */
 .control-row input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
+  height: 0.75rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    transparent var(--fill-start, 0%),
+    var(--fill-color, var(--accent)) var(--fill-start, 0%),
+    var(--fill-color, var(--accent)) var(--fill-end, 0%),
+    transparent var(--fill-end, 0%),
+    transparent 100%
+  ), var(--surface-2);
+  cursor: pointer;
+  margin: 0;
+}
+
+.control-row input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.control-row input[type="range"]::-moz-range-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.control-row input[type="range"]::-moz-range-track {
+  height: 0.75rem;
+  border-radius: 999px;
+  background: transparent;
 }
 
 .playback-status {
@@ -735,9 +1308,41 @@ body.now-playing-bar-visible .toast {
   transform: translateX(-50%);
   background: var(--surface-2);
   color: var(--text);
-  padding: 0.65rem 1rem;
-  border-radius: 0.5rem;
-  font-size: 0.9rem;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  padding: 0.65rem 1.1rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(60, 48, 30, 0.3);
   max-width: 90vw;
+}
+
+/* ---- Account picker (placeholder — no backing account system yet) ---- */
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.6rem;
+  margin: 0.9rem 0 0.3rem;
+}
+
+.avatar-option {
+  border: none;
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--surface-2);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px transparent;
+}
+
+.avatar-option.selected {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+.avatar-option img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }

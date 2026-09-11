@@ -40,13 +40,22 @@
   // free) instead of emoji glyphs for the transport controls — emoji glyph
   // rendering/sizing is inconsistent across platforms and looked
   // specifically bad on iPhone (reported by real testing, not assumed).
+  // Shapes match the Warm Room design handoff (docs/feedback.md 1.6): play/
+  // pause stay solid (they sit on a solid accent circle), skip/add/remove
+  // are outlined 1.7-2.2px round-cap strokes, matching every other icon in
+  // that redesign.
   const ICONS = {
-    play: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5.5 L18.5 12 L8 18.5 Z"/></svg>',
     pause:
-      '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
-    skip: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5v14l8.5-7z M16 5h2v14h-2z"/></svg>',
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1.6"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.6"/></svg>',
+    skip: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5 L16 12 L6 19 Z"/><line x1="18" y1="5" x2="18" y2="19"/></svg>',
     playing:
-      '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+      '<svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M8 5 L19 12 L8 19 Z"/></svg>',
+    add: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>',
+    added:
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 L10 17.5 L19 7"/></svg>',
+    remove:
+      '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>',
   };
 
   // ---- Browser-only code below; skipped entirely under node:test ----
@@ -150,6 +159,24 @@
     return data;
   }
 
+  // Paints the colored portion of a <input type="range"> via the
+  // --fill-start/--fill-end/--fill-color custom properties styles.css reads
+  // (native range inputs have no built-in way to color "up to the thumb").
+  // `centered: true` (the Key slider) fills from the midpoint outward in
+  // either direction instead of from the left edge, matching a value that
+  // can be negative or positive.
+  function setRangeFill(input, { centered = false, color } = {}) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    const percent = ((value - min) / (max - min)) * 100;
+    const start = centered ? Math.min(50, percent) : 0;
+    const end = centered ? Math.max(50, percent) : percent;
+    input.style.setProperty('--fill-start', `${start}%`);
+    input.style.setProperty('--fill-end', `${end}%`);
+    if (color) input.style.setProperty('--fill-color', `var(${color})`);
+  }
+
   function showToast(message) {
     const toast = document.getElementById('toast');
     toast.textContent = message;
@@ -191,6 +218,17 @@
   // rather than being a static data-i18n string. Same for the "Search
   // YouTube?" prompt nested inside it (see index.html) — it only makes sense
   // once local search has actually come up empty for a real query.
+  // Real artwork when a song has it (same GET /api/songs/:id/thumbnail
+  // endpoint the now-playing bar already uses), a plain diagonal-stripe swatch
+  // otherwise — most files in this library have no embedded cover art at all
+  // (see CLAUDE.md's Song index entry), so this avoids a guaranteed-404
+  // image request for the common case.
+  function songThumbHtml(song) {
+    return song.hasThumbnail
+      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" />`
+      : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
+  }
+
   function renderSearchResults(songs) {
     state.lastSongs = songs;
     const list = document.getElementById('search-results');
@@ -201,11 +239,12 @@
       .map(
         (song) => `
       <li class="song-item" data-id="${escapeHtml(song.id)}">
+        ${songThumbHtml(song)}
         <div class="song-info">
           <div class="song-title">${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
         </div>
-        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">+</button>
+        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`,
       )
       .join('');
@@ -280,12 +319,12 @@
   function flashAdded(btn) {
     if (btn.dataset.flashing) return; // already mid-animation, don't stack timers
     btn.dataset.flashing = '1';
-    const original = btn.textContent;
-    btn.textContent = '✓';
+    const original = btn.innerHTML;
+    btn.innerHTML = ICONS.added;
     btn.classList.add('added');
     btn.disabled = true;
     setTimeout(() => {
-      btn.textContent = original;
+      btn.innerHTML = original;
       btn.classList.remove('added');
       btn.disabled = false;
       delete btn.dataset.flashing;
@@ -337,7 +376,7 @@
       .map(
         (r) => `
       <li class="song-item" data-video-id="${escapeHtml(r.videoId)}">
-        ${r.thumbnailUrl ? `<img class="song-thumb" src="${escapeHtml(r.thumbnailUrl)}" alt="" />` : ''}
+        ${r.thumbnailUrl ? `<img class="song-thumb" src="${escapeHtml(r.thumbnailUrl)}" alt="" />` : '<div class="song-thumb-placeholder" aria-hidden="true"></div>'}
         <div class="song-info">
           <div class="song-title">${escapeHtml(r.title)}</div>
           <div class="song-artist">${escapeHtml(r.channel || '')}</div>
@@ -437,8 +476,9 @@
   function renderNowPlayingQueueRow(song) {
     return `
       <li class="song-item now-playing-item">
-        <span class="now-playing-item-badge" aria-hidden="true">${ICONS.playing}</span>
+        ${songThumbHtml({ id: song.songId, hasThumbnail: song.hasThumbnail })}
         <div class="song-info">
+          <span class="now-playing-item-label">${ICONS.playing}${escapeHtml(t('nowPlaying.label'))}</span>
           <div class="song-title">${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
         </div>
@@ -457,16 +497,18 @@
     const showNowPlayingRow = Boolean(state.nowPlaying) && !state.settings.showNowPlayingBar;
     const nowPlayingRowHtml = showNowPlayingRow ? renderNowPlayingQueueRow(state.nowPlaying) : '';
 
+    const dragHandleDots = '<span><i></i><i></i></span>'.repeat(3);
     list.innerHTML = nowPlayingRowHtml + state.queue
       .map(
         (item) => `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
-        <span class="drag-handle queue-controls-only" aria-hidden="true">☰</span>
+        <span class="drag-handle queue-controls-only" aria-hidden="true">${dragHandleDots}</span>
+        ${songThumbHtml({ id: item.songId, hasThumbnail: item.hasThumbnail })}
         <div class="song-info">
           <div class="song-title">${escapeHtml(item.title)}</div>
           <div class="song-artist">${escapeHtml(item.artist || '')}</div>
         </div>
-        <button type="button" class="song-action remove queue-controls-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">×</button>
+        <button type="button" class="song-action remove queue-controls-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">${ICONS.remove}</button>
       </li>`,
       )
       .join('');
@@ -611,6 +653,8 @@
     if (document.activeElement !== keySlider) keySlider.value = String(state.playback.keySemitones);
     document.getElementById('speed-value').textContent = formatSpeed(state.playback.speed);
     document.getElementById('key-value').textContent = formatKey(state.playback.keySemitones);
+    setRangeFill(speedSlider, { color: '--accent' });
+    setRangeFill(keySlider, { centered: true, color: '--accent-2' });
   }
 
   function initPlayback() {
@@ -620,9 +664,11 @@
 
     speedSlider.addEventListener('input', () => {
       document.getElementById('speed-value').textContent = formatSpeed(Number(speedSlider.value));
+      setRangeFill(speedSlider, { color: '--accent' });
     });
     keySlider.addEventListener('input', () => {
       document.getElementById('key-value').textContent = formatKey(Number(keySlider.value));
+      setRangeFill(keySlider, { centered: true, color: '--accent-2' });
     });
 
     speedSlider.addEventListener('change', async () => {
@@ -761,9 +807,9 @@
 
   function updateAdminUI() {
     document.body.classList.toggle('is-admin', state.isAdmin);
-    const toggle = document.getElementById('admin-toggle');
-    toggle.textContent = t(state.isAdmin ? 'admin.logout' : 'admin.unlock');
-    toggle.classList.toggle('is-admin', state.isAdmin);
+    const pill = document.getElementById('settings-admin-pill');
+    pill.textContent = t(state.isAdmin ? 'admin.logout' : 'admin.unlock');
+    pill.classList.toggle('is-admin', state.isAdmin);
     document.getElementById('speed-slider').disabled = !state.isAdmin;
     document.getElementById('key-slider').disabled = !state.isAdmin;
     // Login/logout changes queueControlsVisible()'s and playbackControlsVisible()'s
@@ -797,6 +843,7 @@
     const intermissionSlider = document.getElementById('intermission-slider');
     if (document.activeElement !== intermissionSlider) intermissionSlider.value = String(state.settings.intermissionSeconds);
     document.getElementById('intermission-value').textContent = formatIntermission(state.settings.intermissionSeconds, t('settings.intermissionNonStop'));
+    setRangeFill(intermissionSlider, { color: '--accent-2' });
   }
 
   function initAdminSettings() {
@@ -838,6 +885,7 @@
     const intermissionSlider = document.getElementById('intermission-slider');
     intermissionSlider.addEventListener('input', () => {
       document.getElementById('intermission-value').textContent = formatIntermission(Number(intermissionSlider.value), t('settings.intermissionNonStop'));
+      setRangeFill(intermissionSlider, { color: '--accent-2' });
     });
     intermissionSlider.addEventListener('change', async () => {
       const desired = Number(intermissionSlider.value);
@@ -870,8 +918,21 @@
     updateAdminUI();
   }
 
+  // Reflects the input's current value into the four decorative boxes (see
+  // index.html's #pin-boxes) — the real, focusable <input> stays invisible
+  // on top of them so typing/paste/backspace/mobile-numeric-keyboard all
+  // keep working exactly as a plain input would; this only changes how it
+  // looks. `active` marks the next box to be filled, for the blinking caret.
+  function updatePinBoxesDisplay(pinInput) {
+    const value = pinInput.value;
+    document.querySelectorAll('#pin-boxes .pin-box').forEach((box, i) => {
+      box.textContent = value[i] || '';
+      box.classList.toggle('active', i === value.length && value.length < 4);
+    });
+  }
+
   function initAdmin() {
-    const toggle = document.getElementById('admin-toggle');
+    const pill = document.getElementById('settings-admin-pill');
     const modal = document.getElementById('admin-modal');
     const pinInput = document.getElementById('admin-pin-input');
     const pinError = document.getElementById('admin-pin-error');
@@ -880,13 +941,15 @@
       pinInput.value = '';
       pinError.hidden = true;
       modal.hidden = false;
+      updatePinBoxesDisplay(pinInput);
       pinInput.focus();
     }
     function closeModal() {
       modal.hidden = true;
     }
 
-    toggle.addEventListener('click', () => {
+    pill.addEventListener('click', () => {
+      closeSettingsSheet();
       if (state.isAdmin) {
         clearAdminToken();
         updateAdminUI();
@@ -896,6 +959,7 @@
       }
     });
 
+    pinInput.addEventListener('input', () => updatePinBoxesDisplay(pinInput));
     document.getElementById('admin-pin-cancel').addEventListener('click', closeModal);
 
     async function submitPin() {
@@ -918,42 +982,165 @@
   }
 
   // ---- Theme ----
+  //
+  // Three-way Auto/Light/Dark segmented control (in the settings sheet),
+  // replacing the old binary sun/moon toggle button per the Warm Room
+  // redesign. 'auto' means "no explicit choice" — removing the data-theme
+  // attribute entirely lets styles.css's existing
+  // @media(prefers-color-scheme) block do the work (including reacting live
+  // to the OS theme changing, with no JS needed for that), so 'auto' is
+  // just the same untouched state this app already had before any theme
+  // control existed at all.
 
   const THEME_STORAGE_KEY = 'karaoke.theme';
 
   function loadStoredTheme() {
     try {
-      return localStorage.getItem(THEME_STORAGE_KEY);
+      const stored = localStorage.getItem(THEME_STORAGE_KEY);
+      return stored === 'light' || stored === 'dark' ? stored : 'auto';
     } catch {
-      return null;
+      return 'auto';
     }
   }
 
   function applyTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    document.getElementById('theme-toggle').textContent = theme === 'dark' ? '🌙' : '☀️';
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', theme);
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    document.querySelectorAll('#theme-segmented button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.themeChoice === theme);
+    });
   }
 
   function initTheme() {
-    // No stored preference yet: follow the OS/browser setting once, then
-    // always explicit from the first toggle onward — this is a simple
-    // two-state toggle per what was asked for, not a three-way
-    // light/dark/system picker.
     let theme = loadStoredTheme();
-    if (theme !== 'light' && theme !== 'dark') {
-      theme = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
     applyTheme(theme);
 
-    document.getElementById('theme-toggle').addEventListener('click', () => {
-      theme = theme === 'dark' ? 'light' : 'dark';
+    document.querySelectorAll('#theme-segmented button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        theme = btn.dataset.themeChoice;
+        try {
+          localStorage.setItem(THEME_STORAGE_KEY, theme);
+        } catch {
+          // per-viewer convenience only; fine if it doesn't persist
+        }
+        applyTheme(theme);
+      });
+    });
+  }
+
+  // ---- Settings sheet ----
+
+  function openSettingsSheet() {
+    document.getElementById('settings-modal').hidden = false;
+  }
+  function closeSettingsSheet() {
+    document.getElementById('settings-modal').hidden = true;
+  }
+
+  function initSettingsSheet() {
+    const modal = document.getElementById('settings-modal');
+    document.getElementById('settings-toggle').addEventListener('click', openSettingsSheet);
+    document.getElementById('settings-close').addEventListener('click', closeSettingsSheet);
+    // Tapping the dimmed backdrop closes it too — a standard bottom-sheet
+    // affordance, on top of the explicit close button.
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeSettingsSheet();
+    });
+  }
+
+  // ---- Account picker (placeholder — see docs/feedback.md 1.6) ----
+  //
+  // Name + avatar only, no backing account system yet, persisted per-viewer
+  // the same way as the theme/language pickers. A natural future consumer
+  // is guest queue attribution (Queue.add's existing addedBy field, see
+  // src/queue.js) — this just builds the picker UI and storage ahead of
+  // that hookup.
+
+  const ACCOUNT_NAME_KEY = 'karaoke.profileName';
+  const ACCOUNT_AVATAR_KEY = 'karaoke.profileAvatar';
+  const AVATAR_FILES = [
+    'avatar-01.jfif', 'avatar-02.jfif', 'avatar-03.jfif', 'avatar-04.jfif',
+    'avatar-05.jfif', 'avatar-06.jfif', 'avatar-07.jfif', 'avatar-08.jfif',
+  ];
+
+  function loadAccountProfile() {
+    try {
+      return { name: localStorage.getItem(ACCOUNT_NAME_KEY) || '', avatar: localStorage.getItem(ACCOUNT_AVATAR_KEY) || null };
+    } catch {
+      return { name: '', avatar: null };
+    }
+  }
+
+  function updateHeaderAvatar(avatar) {
+    const defaultIcon = document.getElementById('account-avatar-default');
+    const img = document.getElementById('account-avatar-img');
+    if (avatar) {
+      img.src = `/assets/avatars/${encodeURIComponent(avatar)}`;
+      img.hidden = false;
+      defaultIcon.style.display = 'none';
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+      defaultIcon.style.display = '';
+    }
+  }
+
+  function initAccountModal() {
+    const modal = document.getElementById('account-modal');
+    const nameInput = document.getElementById('account-name-input');
+    const grid = document.getElementById('avatar-grid');
+    let selectedAvatar = null;
+
+    grid.innerHTML = AVATAR_FILES.map(
+      (file) => `<button type="button" class="avatar-option" data-avatar="${escapeHtml(file)}"><img src="/assets/avatars/${escapeHtml(file)}" alt="" /></button>`,
+    ).join('');
+
+    function markSelected() {
+      grid.querySelectorAll('.avatar-option').forEach((btn) => {
+        btn.classList.toggle('selected', btn.dataset.avatar === selectedAvatar);
+      });
+    }
+
+    grid.addEventListener('click', (e) => {
+      const btn = e.target.closest('.avatar-option');
+      if (!btn) return;
+      selectedAvatar = btn.dataset.avatar;
+      markSelected();
+    });
+
+    document.getElementById('account-toggle').addEventListener('click', () => {
+      const profile = loadAccountProfile();
+      nameInput.value = profile.name;
+      selectedAvatar = profile.avatar;
+      markSelected();
+      modal.hidden = false;
+    });
+
+    function close() {
+      modal.hidden = true;
+    }
+    document.getElementById('account-close').addEventListener('click', close);
+    document.getElementById('account-cancel').addEventListener('click', close);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) close();
+    });
+
+    document.getElementById('account-save').addEventListener('click', () => {
       try {
-        localStorage.setItem(THEME_STORAGE_KEY, theme);
+        localStorage.setItem(ACCOUNT_NAME_KEY, nameInput.value.trim());
+        if (selectedAvatar) localStorage.setItem(ACCOUNT_AVATAR_KEY, selectedAvatar);
+        else localStorage.removeItem(ACCOUNT_AVATAR_KEY);
       } catch {
         // per-viewer convenience only; fine if it doesn't persist
       }
-      applyTheme(theme);
+      updateHeaderAvatar(selectedAvatar);
+      close();
     });
+
+    updateHeaderAvatar(loadAccountProfile().avatar);
   }
 
   // ---- Install banner ("Add to Home Screen") ----
@@ -1117,7 +1304,10 @@
       }
     }
 
-    document.getElementById('qr-toggle').addEventListener('click', openModal);
+    document.getElementById('settings-scan-to-join').addEventListener('click', () => {
+      closeSettingsSheet();
+      openModal();
+    });
     document.getElementById('qr-close').addEventListener('click', () => {
       modal.hidden = true;
     });
@@ -1156,6 +1346,8 @@
     initQueue();
     initPlayback();
     initNowPlaying();
+    initSettingsSheet();
+    initAccountModal();
     initAdmin();
     initAdminSettings();
     initQrModal();
