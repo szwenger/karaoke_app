@@ -295,6 +295,27 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   only; if mpv-internal state genuinely needs inspecting, do it against a wholly separate,
   disposable mpv instance (its own `--input-ipc-server` pipe name), the same way the
   headless orchestrator verification in Phase 5/this session's Interim section already does.
+
+  **A second, distinct near-miss found the same way, in a much later session (frontend
+  redesign, 2026-09-12):** running `node src/server.js` (equivalently, `npm start`) directly
+  from an assistant/automated session to visually check a *frontend-only* change spawned a
+  real `mpv.exe`, fullscreen, on the dev machine's actual display — because `main()` always
+  calls `startMpv()` unconditionally, there is no flag or env var that skips it, and this
+  machine's real `config.local.json`/`MEDIA_DIR` are what a plain `node src/server.js` picks
+  up, same as a real launch. Caught immediately and killed (both the `node` and `mpv`
+  processes) before it did anything worse than take over the screen for a few seconds — but
+  this is exactly the surprise-fullscreen-takeover scenario the Playback orchestrator entry
+  below already calls out as deliberately left for the user to trigger themselves. **Never run
+  `node src/server.js`/`npm start`/`launch.bat` from an assistant session, for any reason,
+  including "just to look at the frontend."** For any verification that needs a real running
+  server/app — visual, HTTP, or WebSocket — build it the way `test/server.test.js`'s own
+  `startServer()` helper does: call `createApp(...)` and `attachWebSocketServer(...)` directly
+  (both exported from `src/server.js`) against manually-constructed `Queue`/`SongIndex`/
+  `Settings`/`PlaybackController`/`PlaybackOrchestrator` instances, sharing one instance of
+  each between the two calls (see the fourth Test-writing gotcha above) — this never touches
+  `main()`, `startMpv()`, or the platform hotspot adapter at all, since the orchestrator's mpv
+  client stays `null` throughout, the same safe shape every automated test in this repo
+  already relies on.
 - **mpv process** (`src/mpvProcess.js`, implemented, Phase 5): actually launches mpv now
   — before this, only the IPC *client* above existed, connecting to a pipe nothing ever
   created; there was no way for a real TV to show anything. `startMpv()` in `server.js`
@@ -1418,6 +1439,112 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   search → results → confirm-modal prefill → download → toast → auto-queued-in-Queue-tab,
   plus both new settings actually gating the Download button/search entry point live via a
   WS broadcast with no page reload required.
+
+  **"Warm Room" visual redesign + app-shell restructure** (2026-09-12, from a Claude Design
+  canvas handoff — see `docs/feedback.md` 1.6 and `plan.md`'s dated Interim section for the
+  original request and the design-handoff prompt that produced it): a full re-skin plus a
+  structural change to where controls live, not just new colors.
+  - **Design tokens/fonts**: `styles.css`'s `:root` custom properties changed values (kept
+    the same names — `--bg`/`--surface`/`--surface-2`/`--text`/`--text-dim`/`--accent`/
+    `--danger`/`--ok`, plus one new one, `--accent-2`, a warm amber used for the Key and
+    Intermission sliders specifically, to visually distinguish "special" parameters from the
+    primary purple `--accent`) to a warm sand/off-white palette (light) and a near-black warm
+    palette (dark), replacing the old cool gray/purple pairing 1:1 — no other CSS needed to
+    know a redesign happened. Now sets real `@font-face` rules (Unbounded/Manrope/Space Mono)
+    pointing at `/assets/fonts/*.ttf` — the same files already committed for the idle-screen
+    overlay (see `src/idleOverlayTemplates.js`) — via a new `app.use('/assets',
+    express.static(...))` mount in `src/server.js` (serves all of `assets/`, fonts and
+    avatars both, over real HTTP for the guest webapp; the idle overlay's own use of these
+    same files via `file://` URLs for headless-Chromium rendering is unrelated and unchanged).
+    Light mode still uses layered shadows for depth (no borders); dark mode drops the shadows
+    for a flat `rgba(255,255,255,.05)` hairline border instead, per the design spec sheet —
+    both are expressed as parallel selector lists in `styles.css` (one under `:root[data-theme="dark"]`,
+    one under the `prefers-color-scheme` media query), same duplication pattern the theme
+    tokens themselves already used before this change.
+  - **Header restructured**: the old five-item right-hand cluster (language `<select>`, theme
+    toggle, QR button, text "Admin" button, connection dot) is now just three items —
+    connection dot, a settings button (`#settings-toggle`, opens `#settings-modal`), and a
+    placeholder account avatar (`#account-toggle`, opens `#account-modal`) pinned as the
+    rightmost element per the original request. The app-mark badge next to the title now
+    reuses `public/icons/icon.svg`'s exact mic geometry as an inline SVG instead of the old
+    🎤 emoji — no emoji anywhere in this redesign, matching the design spec's icon guidance.
+  - **Settings bottom sheet** (`#settings-modal`, new): replaces the old `.admin-settings`
+    block that used to sit inline in the Queue tab, and absorbs what used to be three
+    separate header buttons. Two groups: "This device" (language, a 3-way Appearance
+    control, "Scan to join" — open to every viewer, since guests need these too) and "Party
+    rules" (admin-gated via the existing `.admin-only` class, unchanged mechanism — just a
+    new location) holding the same nine settings controls as before, same element ids, so
+    `SETTINGS_CHECKBOXES`/`updateAdminSettingsPanel`/`initAdminSettings` in `app.js` needed
+    no changes at all beyond a new toggle-switch look for the checkboxes themselves (pure
+    CSS, via `appearance:none` on the existing `<input type="checkbox">` — no markup or JS
+    changes). The old "Admin" header button's exact role (tap to open the PIN modal when
+    logged out, tap to log out when already admin) now lives on a small pill inside this
+    sheet's own header (`#settings-admin-pill`) instead of a top-level button — same
+    `updateAdminUI()`/`initAdmin()` logic, just re-targeted to the new element id.
+  - **Appearance is now a real 3-way Auto/Light/Dark control**, not the old binary sun/moon
+    toggle. "Auto" is implemented as *no* `data-theme` attribute at all — deliberately the
+    same untouched state this app already had before any theme control existed — so it needs
+    no new CSS and reacts live to the OS theme changing with zero JS, purely through the
+    `@media (prefers-color-scheme)` block that was already there. `initTheme()`/`applyTheme()`
+    were rewritten around this tri-state, storing `'auto'`/`'light'`/`'dark'` in the same
+    `karaoke.theme` localStorage key as before (a stored value that isn't `'light'`/`'dark'`
+    — including nothing stored at all, for anyone who used this app before this change —
+    reads back as `'auto'`).
+  - **Admin PIN modal now shows four visual digit boxes** (`.pin-box`, decorative) instead of
+    one plain wide text input. Mechanism: the real `<input id="admin-pin-input">` is still
+    exactly the same functional 4-digit numeric input as before (still gets focus, still gets
+    the phone's numeric keyboard, still handles paste/backspace/Enter normally) — it's just
+    made invisible (`opacity:0`) and stretched to cover the whole box row, so every existing
+    keyboard/paste interaction keeps working unchanged; a new `updatePinBoxesDisplay()` just
+    mirrors its `.value` into the four boxes on every `input` event, plus a CSS `::after`
+    blink animation on whichever box is next to be filled. `submitPin()`/session-check logic
+    is completely untouched.
+  - **Placeholder account/avatar picker** (`#account-modal`, new — see `docs/feedback.md`
+    1.6): a name field plus a grid of avatar choices sourced from `assets/avatars/*.jfif`
+    (candidate avatars already committed in an earlier session for exactly this, see that
+    folder's `avatar_style_guide.md`), persisted to `localStorage`
+    (`karaoke.profileName`/`karaoke.profileAvatar`) — same per-viewer-convenience shape as
+    the theme/language pickers, explicitly **not** wired to any backend or to `Queue.add`'s
+    existing `addedBy` field yet (see `docs/feedback.md` 1.1's "give guests a session
+    identity" — this is the UI surface for that, built ahead of the actual hookup, not the
+    hookup itself). The header avatar button shows an illustrated default silhouette (plain
+    inline SVG, no asset file) until a real avatar is chosen.
+  - **Real per-row thumbnails in Search and Queue**, not just the now-playing bar. Local
+    search results and queue rows now render `<img src="/api/songs/:id/thumbnail">` when
+    `hasThumbnail` is true (same endpoint the now-playing bar already used) and a plain
+    diagonal-stripe CSS placeholder otherwise (`.song-thumb-placeholder` — most files in this
+    library have no embedded art at all, see the Song index entry above, so this avoids a
+    guaranteed-404 image request for the common case). This needed one small, additive
+    backend change: `enrichQueueSnapshot()` in `src/server.js` now also spreads in
+    `hasThumbnail: Boolean(song?.hasThumbnail)` for every queue item (previously only
+    `title`/`artist`) — `item.songId` was already present on every queue item via the
+    existing `{...item, ...}` spread, just unused by the frontend until now.
+  - **Custom-filled range sliders**: the native `<input type="range">` for Speed, Key, and
+    Intermission now shows a colored fill up to the thumb (impossible with a bare native
+    range input) via a `--fill-start`/`--fill-end`/`--fill-color` CSS custom-property trick —
+    a plain `linear-gradient` background whose stops are set from JS
+    (`setRangeFill(input, {centered, color})`) on both `input` (live drag) and every
+    server-driven re-render. Key uses `centered: true` (fills from the 50% midpoint outward
+    in either direction, since its value can be negative or positive) and the new
+    `--accent-2` color; Speed and Intermission fill from 0% in `--accent`/`--accent-2`
+    respectively.
+  - **Icon set replaced**: `ICONS` in `app.js` (play/pause/skip/playing) plus new `add`/
+    `added`/`remove` entries now match the design's outlined-stroke style (play/pause stay
+    solid, since they sit on a solid accent-colored circle; skip/add/remove are 1.7-2.2px
+    round-cap outlined strokes) — replacing the old plain `+`/`×`/`✓` text glyphs on the add/
+    remove/flash-confirmation buttons, which needed `flashAdded()` changed from swapping
+    `textContent` to swapping `innerHTML` (a glyph is now markup, not a character).
+  - **Verified two ways**: the full automated suite (`npm test`, 224 tests, including
+    `test/i18n.test.js`'s key-parity check against the ~20 new translation keys this added
+    across all three locales) plus a manual Playwright pass across light/dark theme ×
+    desktop/mobile viewport for Search (empty + YouTube-prompt state), Queue, the settings
+    sheet (both logged-out and logged-in-as-admin), the PIN modal, and the account modal —
+    zero console errors in any combination. Screenshots aren't kept in the repo, same
+    convention as every other manual Playwright pass in this file. Critically, this
+    verification pass was built directly against `createApp()`/`attachWebSocketServer()`
+    (the same pattern `test/server.test.js` uses), never against a real `node src/server.js`/
+    `npm start` — see the new warning in the mpv process entry above for exactly why that
+    distinction matters on this specific app.
 - **i18n** (`public/i18n.js`, implemented): English/German/Russian, added mid-Phase-3 by
   request. Same load-both-in-browser-and-node:test pattern as `app.js`; see
   `test/i18n.test.js`, which asserts all three locales carry the exact same key set — the

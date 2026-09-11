@@ -1053,6 +1053,38 @@ response, not saved as a repo file — it's a one-time handoff for the project o
 into a separate Claude Design conversation, not documentation this repo needs to keep in
 sync. The resulting design is expected to come back for a follow-up implementation pass.
 
+### Interim — "Warm Room" redesign implemented from the Claude Design canvas (2026-09-12)
+
+The design exploration from the Interim entry above came back as a Claude Design canvas
+project (imported via the `DesignSync` tool, which needed a one-time `/design-login`
+authorization separate from this session's normal auth) offering two organic directions —
+"Warm Room" (sand ground, separated cards, layered warm shadow, outlined icons) and "Velvet
+Stage" (dark-first, one grouped list surface, glow-based depth, filled icons). Told to go
+with Warm Room (1a). See `CLAUDE.md`'s Frontend section (the new "'Warm Room' visual redesign
++ app-shell restructure" entry) for the full implementation write-up — tokens/fonts, the
+header/settings-sheet restructure, the tri-state Appearance control, the PIN-box UI, the
+placeholder account/avatar picker, real per-row thumbnails, custom-filled range sliders, and
+the new icon set — rather than duplicating it here.
+
+Two things worth recording at the project-history level specifically:
+- The design canvas itself only ever showed a handful of representative screens (Search,
+  the admin PIN modal, Queue + now-playing, and a settings sheet with 3 of the app's actual 9
+  settings controls shown as a representative sample, plus a caption noting "seven toggles...
+  all live here now"). Everything not explicitly drawn — the remaining six settings controls'
+  exact layout, the account/avatar picker screen (only the header's avatar *button* was
+  drawn, not what tapping it opens), how "Scan to join" and the admin pill actually trigger
+  their modals — was a judgment call made during implementation, following the same visual
+  language (rows, pills, switches) the drawn screens established, not something to treat as
+  a gap that needs going back to Claude Design to resolve.
+- Verifying this safely on this dev machine took real care: see the new warning added to
+  `CLAUDE.md`'s mpv process entry about a near-miss where a plain `node src/server.js`,
+  run just to screenshot the *frontend*, spawned a real fullscreen `mpv.exe` on this
+  machine's actual display (caught and killed immediately). The actual verification was
+  redone safely against `createApp()`/`attachWebSocketServer()` directly (mirroring
+  `test/server.test.js`'s own `startServer()` helper), which never touches `main()`/
+  `startMpv()` at all — full automated suite (224 tests) plus a manual Playwright pass across
+  light/dark × desktop/mobile with zero console errors.
+
 ### Phase 6 — Linux Adapter
 - Port `platform/linux.js` using `nmcli` (known-working from prior Fedora work).
 - Re-run the mpv/rubberband and CPU-load spikes on Linux — do not assume Windows

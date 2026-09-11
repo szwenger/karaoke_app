@@ -102,6 +102,12 @@ Avoid unnecessary confirmation screens.
 
 > Requested by the project owner (2026-09-11): make the guest webapp feel more like a native
 > app, starting with its top-level chrome, ahead of a full visual redesign.
+>
+> **Implemented (2026-09-12)**, from a Claude Design canvas exploring two directions — the
+> project owner picked "Warm Room." See `CLAUDE.md`'s Frontend section and `plan.md`'s dated
+> Interim section for the full write-up. All four bullets below shipped: settings moved into
+> a bottom sheet opened from the header, an account/avatar placeholder sits at the header's
+> far right, and the whole guest webapp was re-skinned to the new organic visual language.
 
 - **Move admin settings out of the page body.** They currently live inline in the Queue tab
   as the `.admin-settings` block (`public/index.html`/`styles.css`) — nine checkboxes/a
