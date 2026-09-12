@@ -224,6 +224,12 @@ function Show-LogViewer {
     $form.Width = 900
     $form.Height = 600
     $form.StartPosition = "CenterScreen"
+    # mpv runs --fullscreen and sits on top of everything else on the TV/host
+    # display for the entire party - a plain, non-topmost window here would
+    # silently render behind it, indistinguishable from this feature doing
+    # nothing at all (exactly what a real test showed: no error, but no
+    # visible window either). TopMost forces it above that.
+    $form.TopMost = $true
     try {
         $iconBitmap = New-Object System.Drawing.Bitmap((Join-Path $RepoRoot "public\icons\favicon-32.png"))
         $form.Icon = [System.Drawing.Icon]::FromHandle($iconBitmap.GetHicon())
@@ -253,15 +259,25 @@ function Show-LogViewer {
     $textBox.SelectionStart = $textBox.Text.Length
     $textBox.ScrollToCaret()
 
+    # Closes over the LOCAL $textBox/$timer variables below, not
+    # $script:logTextBox/$script:logTimer - a real race was found live: when
+    # the tray quits, Application.Exit() closes this form, firing
+    # FormClosed (which nulls the $script: copies) *before* an
+    # already-queued Tick message finishes draining from the message loop -
+    # that stray tick then hit "$script:logTextBox.Text" as $null.
+    # Guarding on the control's own IsDisposed (via the closure, which stays
+    # valid regardless of what the $script: copies get reset to) fixes that
+    # at the source instead of just catching the symptom.
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 1000
     $timer.add_Tick({
         try {
+            if ($textBox.IsDisposed) { return }
             $newText = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
                        (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
             if ($newText) {
-                if ($script:logTextBox.Text -eq "(no output yet)") { $script:logTextBox.Clear() }
-                $script:logTextBox.AppendText($newText)
+                if ($textBox.Text -eq "(no output yet)") { $textBox.Clear() }
+                $textBox.AppendText($newText)
             }
         } catch {
             Log "log viewer tick failed: $($_.Exception.Message)"
@@ -282,6 +298,7 @@ function Show-LogViewer {
     })
 
     $form.Show()
+    $form.Activate()
 }
 
 function Open-ControlCenter {
