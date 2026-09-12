@@ -114,37 +114,47 @@ itself if anything here goes stale.
     just no longer paired with a `ShowWindow` reveal anywhere in this file.
   - Right-click menu: **Open control center** (added by explicit request, "add a way to
     reopen the browser page if accidentally closed" — just re-runs the same
-    `Start-Process "http://localhost:$Port/"` call the auto-open path already uses), **Show
-    console output** (see below — a live-tailing log viewer window, not the real server
-    console), **Show admin PIN** (calls the existing public `GET /api/admin/display-info`
-    over loopback and shows the `pin` field in a message box — no login needed, that route
-    is intentionally ungated, see the Admin auth entry below), **Open config file** (opens
-    `config.local.json`, seeding it from `config.example.json` first if a previous session
-    hasn't already, in Notepad), and **Quit**. One `Timer` (see below) also auto-quits the
-    tray itself if the server process ever dies on its own (crash, or someone closed its
-    console directly) rather than leaving an icon controlling nothing.
-  - **"Show console"/"Show server log" (revealing the real console / opening a static
-    Notepad snapshot) replaced with a single "Show console output" live-tailing viewer**,
-    by real user complaint after using this feature for real: revealing the actual server
-    console (`ShowWindow`+`SetForegroundWindow` on its cached `hwnd`) showed an empty black
-    box with no history at all — a direct consequence of the stdout/stderr redirection fix
-    above, since that window's own screen buffer never receives anything anymore once
-    output goes to files instead. Worse, that revealed window IS the server's real,
-    shutdown-wired console — the same one `Invoke-Quit` deliberately posts `WM_CLOSE` to
-    (see below) — so closing it after a quick glance silently shut down the whole app,
-    which is exactly the surprising behavior a user flagged directly ("if the then opened
-    shell is closed, the app closes fully"). Fixed by replacing both menu items with one
-    plain, disposable WinForms window (`Show-LogViewer` in `tray.ps1`) that only ever reads
-    the two redirected log files — a `System.IO.FileStream` opened with
-    `FileShare.ReadWrite` so it can read a file `Start-Process`'s redirection still has open
-    for writing (confirmed against a real decoy Node process logging every 500ms: every line
-    was picked up incrementally with zero sharing-violation errors, see this session's own
-    verification) — seeded with full history from byte 0 the moment it opens, then a 1s
-    `Timer` appends only the new bytes since the last read (tracked via a per-file byte
-    offset, reset to 0 whenever the file shrinks, i.e. a fresh launch overwrote it). This
-    window has no relationship to the server process or its console at all, so closing it
-    can never affect the server — it just stops watching the files. Re-opening it while
-    already open just activates the existing window rather than spawning a second one.
+    `Start-Process "http://localhost:$Port/"` call the auto-open path already uses; also
+    wired to the tray icon's double-click, which had no assigned action after the item
+    below was removed), **Show admin PIN** (calls the existing public
+    `GET /api/admin/display-info` over loopback and shows the `pin` field in a message box —
+    no login needed, that route is intentionally ungated, see the Admin auth entry below),
+    **Open config file** (opens `config.local.json`, seeding it from `config.example.json`
+    first if a previous session hasn't already, in Notepad), and **Quit**. One `Timer` (see
+    below) also auto-quits the tray itself if the server process ever dies on its own (crash,
+    or someone closed its console directly) rather than leaving an icon controlling nothing.
+  - **A console/log-viewing menu item was tried three times this same evening and removed
+    again each time, and is now shelved rather than re-attempted blind** — real user testing
+    kept surfacing a new failure mode after each fix:
+    1. **"Show console"** (`ShowWindow`+`SetForegroundWindow` on the server's real console
+       `hwnd`) — real complaint: revealing it showed an empty black box with no history
+       (the stdout/stderr redirection fix above means that console's own screen buffer never
+       receives anything anymore), and closing that window IS the server's real,
+       shutdown-wired console (the same one `Invoke-Quit` deliberately posts `WM_CLOSE` to,
+       see below), so a quick glance-and-close silently killed the whole app.
+    2. **Replaced with "Show console output"**, a plain disposable WinForms window
+       live-tailing the redirected log files instead (verified against a real decoy process:
+       `FileShare.ReadWrite` correctly reads a file `Start-Process`'s redirection still has
+       open for writing) — but a real test found it simply never appeared, "does nothing."
+       Root-caused (from the live `%TEMP%\karaoke-tray.log`, not guesswork) to a real
+       quit-time null-ref race — `Application.Exit()` closes the still-open viewer, nulling
+       its textbox reference in `FormClosed` before an already-queued `Timer` tick fires
+       against it — reproduced and fixed in isolation (closures over the local control plus
+       an `IsDisposed` guard). Also added `$form.TopMost = $true`, theorizing the window was
+       rendering behind mpv's own `--fullscreen` display.
+    3. **Neither fix actually resolved it on a real launch** — the user reported the window
+       still never appeared, with no error logged this time either. Given two real,
+       independently-verified bugs (the race; the missing TopMost) still didn't add up to a
+       working feature, and this specific class of bug (real Windows GUI z-order/focus
+       behavior against a real fullscreen mpv window) can't be reproduced or debugged from
+       this sandboxed environment, the whole menu item was removed rather than continuing to
+       guess blind. **Follow-up left as a medium-priority backlog item** (see
+       `docs/feedback.md`) — worth trying again behind an explicit opt-in debug mode rather
+       than a plain menu item every user sees, and ideally verified live by the user at each
+       step rather than shipped speculatively. `$ServerStdoutLog`/`$ServerStderrLog` (the
+       actual redirected files, still written every launch — see the second-real-bug fix
+       above) are unaffected by this removal; a user who needs to see them today just opens
+       them by hand (e.g. in Notepad) rather than through an in-app viewer.
   - **Quit posts a real `WM_CLOSE` message to the server's own cached console `hwnd`**
     (falling back to `Stop-Process -Force` only if that doesn't finish within 8s) rather than
     just killing the process — this is deliberately the same mechanism a user manually
@@ -183,8 +193,9 @@ itself if anything here goes stale.
        whatever error killed it) simply ceased to exist the instant the process exited. Fixed
        by adding `-RedirectStandardOutput`/`-RedirectStandardError` to the `Start-Process`
        call, writing to `%TEMP%\karaoke-server-stdout.log`/`-stderr.log` (overwritten each
-       launch) — these persist past the process exiting, and the **Show console output** menu
-       item (see above) live-tails them. Confirmed working end to end against a real
+       launch) — these persist past the process exiting (open them by hand for now, e.g. in
+       Notepad; see above — the in-app viewer that used to read them live was tried and
+       removed). Confirmed working end to end against a real
        decoy Node process that deliberately throws after 3 seconds: the crash was detected via
        the shared timer within one tick, the tray auto-quit cleanly with a balloon naming the
        elapsed time and pointing at the stderr log, and the log file contained the real

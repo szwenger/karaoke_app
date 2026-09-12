@@ -123,9 +123,9 @@ try {
     # Start-Process reliably suppresses a plain console app's window with no
     # flash - unlike powershell.exe's own self-hosted -WindowStyle Hidden,
     # which has a known brief-flash quirk, see launch-tray-hidden.vbs).
-    # Getting its window handle back for the "Show console"/Quit menu items
-    # below no longer depends on it ever having been visible, since
-    # Get-ConsoleHandle above doesn't need that.
+    # Getting its window handle back for Quit (below) no longer depends on
+    # it ever having been visible, since Get-ConsoleHandle above doesn't
+    # need that.
     $serverProc = Start-Process -FilePath "node" -ArgumentList "src/server.js" `
         -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $ServerStdoutLog -RedirectStandardError $ServerStderrLog
@@ -137,8 +137,8 @@ try {
 
 # --- Tray icon: created immediately, before we know anything about whether
 # the server is actually up yet, so there's always something to right-click
-# (Show console/Show server log/Quit) even if boot is slow or crashes. This
-# used to only appear after a synchronous wait for readiness that could take
+# (Open control center/Show admin PIN/Quit) even if boot is slow or crashes.
+# This used to only appear after a synchronous wait for readiness that could take
 # up to 5 minutes and ran before Application.Run() was ever called - so the
 # icon didn't exist yet, and even if it had, nothing would have been pumping
 # its window messages to make it respond to clicks. ---
@@ -160,146 +160,21 @@ $script:quitting = $false
 $script:timeoutWarned = $false
 $script:startedAt = Get-Date
 
-# Replaces two earlier, real-user-flagged-as-clunky menu items ("Show
-# console" and "Show server log") with one live-tailing viewer window over
-# the exact same redirected log files, for two reasons found by real use:
-#   1. "Show console" revealed the server's ACTUAL console window - but since
-#      stdout/stderr were redirected to files (see the second-real-bug fix
-#      above), that window's own screen buffer never receives anything
-#      anymore, so revealing it just showed an empty black box, no matter how
-#      much the server had already logged.
-#   2. That revealed window IS the server's real console - the same one
-#      Invoke-Quit posts WM_CLOSE to on purpose (see below), which
-#      src/server.js's SIGHUP handler turns into a full clean shutdown. A
-#      user closing it just to stop glancing at it was unknowingly shutting
-#      down the whole app - jarring for what was meant to be a quick peek.
-# This viewer is a plain, disposable WinForms window with no relationship to
-# the server's own console/lifecycle at all: it only ever reads the log
-# files, so closing it can never affect the server, and it shows full
-# history immediately (seeded from byte 0) plus new output as it's written,
-# rather than a single static snapshot that goes stale the moment it's
-# opened.
-function Read-NewLogContent {
-    param([string]$Path, [ref]$Position)
-    try {
-        if (-not (Test-Path $Path)) { return "" }
-        $len = (Get-Item $Path).Length
-        if ($len -lt $Position.Value) { $Position.Value = 0 } # log file was replaced (new launch)
-        if ($len -le $Position.Value) { return "" }
-        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-        try {
-            $stream.Seek($Position.Value, [System.IO.SeekOrigin]::Begin) | Out-Null
-            $reader = New-Object System.IO.StreamReader($stream)
-            $text = $reader.ReadToEnd()
-            $Position.Value = $stream.Position
-            return $text
-        } finally {
-            $stream.Dispose()
-        }
-    } catch {
-        # Node still has the file open for writing at the exact moment we
-        # tried to open it for reading - harmless, just skip this tick and
-        # pick the new content up on the next one.
-        return ""
-    }
-}
-
-$script:logForm = $null
-$script:logTextBox = $null
-$script:logTimer = $null
-$script:stdoutPos = 0
-$script:stderrPos = 0
-
-function Show-LogViewer {
-    if ($script:logForm -and -not $script:logForm.IsDisposed) {
-        if ($script:logForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized) {
-            $script:logForm.WindowState = [System.Windows.Forms.FormWindowState]::Normal
-        }
-        $script:logForm.Activate()
-        return
-    }
-
-    $form = New-Object System.Windows.Forms.Form
-    $form.Text = "Karaoke Server - Console Output"
-    $form.Width = 900
-    $form.Height = 600
-    $form.StartPosition = "CenterScreen"
-    # mpv runs --fullscreen and sits on top of everything else on the TV/host
-    # display for the entire party - a plain, non-topmost window here would
-    # silently render behind it, indistinguishable from this feature doing
-    # nothing at all (exactly what a real test showed: no error, but no
-    # visible window either). TopMost forces it above that.
-    $form.TopMost = $true
-    try {
-        $iconBitmap = New-Object System.Drawing.Bitmap((Join-Path $RepoRoot "public\icons\favicon-32.png"))
-        $form.Icon = [System.Drawing.Icon]::FromHandle($iconBitmap.GetHicon())
-    } catch {}
-
-    $textBox = New-Object System.Windows.Forms.TextBox
-    $textBox.Multiline = $true
-    $textBox.ReadOnly = $true
-    $textBox.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
-    $textBox.Dock = [System.Windows.Forms.DockStyle]::Fill
-    $textBox.Font = New-Object System.Drawing.Font("Consolas", 9)
-    $textBox.BackColor = [System.Drawing.Color]::Black
-    $textBox.ForeColor = [System.Drawing.Color]::Gainsboro
-    $form.Controls.Add($textBox)
-
-    $script:logForm = $form
-    $script:logTextBox = $textBox
-    # Reset to byte 0 each time the viewer is (re-)opened so it always shows
-    # the *current* launch's full history, not wherever a previous viewer
-    # session happened to leave off.
-    $script:stdoutPos = 0
-    $script:stderrPos = 0
-
-    $initial = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
-               (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
-    $textBox.Text = if ($initial) { $initial } else { "(no output yet)" }
-    $textBox.SelectionStart = $textBox.Text.Length
-    $textBox.ScrollToCaret()
-
-    # Closes over the LOCAL $textBox/$timer variables below, not
-    # $script:logTextBox/$script:logTimer - a real race was found live: when
-    # the tray quits, Application.Exit() closes this form, firing
-    # FormClosed (which nulls the $script: copies) *before* an
-    # already-queued Tick message finishes draining from the message loop -
-    # that stray tick then hit "$script:logTextBox.Text" as $null.
-    # Guarding on the control's own IsDisposed (via the closure, which stays
-    # valid regardless of what the $script: copies get reset to) fixes that
-    # at the source instead of just catching the symptom.
-    $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 1000
-    $timer.add_Tick({
-        try {
-            if ($textBox.IsDisposed) { return }
-            $newText = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
-                       (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
-            if ($newText) {
-                if ($textBox.Text -eq "(no output yet)") { $textBox.Clear() }
-                $textBox.AppendText($newText)
-            }
-        } catch {
-            Log "log viewer tick failed: $($_.Exception.Message)"
-        }
-    })
-    $script:logTimer = $timer
-    $timer.Start()
-
-    # Purely a viewer - closing it only stops watching the log files, it has
-    # no connection to the server process at all, unlike the old real-console
-    # reveal this replaces.
-    $form.add_FormClosed({
-        try { $timer.Stop() } catch {}
-        try { $timer.Dispose() } catch {}
-        $script:logForm = $null
-        $script:logTextBox = $null
-        $script:logTimer = $null
-    })
-
-    $form.Show()
-    $form.Activate()
-}
+# "Show console"/"Show server log"/a live-tailing "Show console output"
+# viewer were all tried here and removed again, in that order - real user
+# testing kept finding a new way each one failed (an empty revealed real
+# console, a window silently hidden behind mpv's --fullscreen display, a
+# quit-time null-ref race), and after fixing the visibility + race issues the
+# feature *still* didn't work for the user on a real launch, for a reason
+# never pinned down. Rather than keep guessing blind at a real Windows
+# GUI/z-order issue that can't be reproduced from this sandboxed environment,
+# this is shelved - see docs/feedback.md's medium-priority backlog for
+# revisiting this, most likely gated behind an explicit debug-mode flag
+# rather than a plain menu item every user sees. $ServerStdoutLog/
+# $ServerStderrLog (see the second-real-bug redirection fix above) still
+# exist and are still pointed at directly in the crash/timeout messages
+# below - a real user just has to open them by hand (e.g. in Notepad) rather
+# than through an in-app viewer, for now.
 
 function Open-ControlCenter {
     $serverProc.Refresh()
@@ -383,13 +258,12 @@ function Invoke-Safely([string]$context, [scriptblock]$action) {
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open control center", $null, { Invoke-Safely "Open control center" { Open-ControlCenter } })
-[void]$menu.Items.Add("Show console output", $null, { Invoke-Safely "Show console output" { Show-LogViewer } })
 [void]$menu.Items.Add("Show admin PIN", $null, { Invoke-Safely "Show admin PIN" { Show-AdminPin } })
 [void]$menu.Items.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add("Quit", $null, { Invoke-Safely "Quit" { Invoke-Quit } })
 $icon.ContextMenuStrip = $menu
-$icon.add_DoubleClick({ Invoke-Safely "Show console output" { Show-LogViewer } })
+$icon.add_DoubleClick({ Invoke-Safely "Open control center" { Open-ControlCenter } })
 
 # --- One timer drives the whole rest of the lifecycle, ticking only once
 # Application.Run() actually starts pumping messages below - this replaces
@@ -451,7 +325,7 @@ $pollTimer.add_Tick({
                 Log "still not ready after 5 minutes (still running, not crashed)"
                 $icon.ShowBalloonTip(6000, "Karaoke Server", `
                     "Still not reachable after 5 minutes, but the process is still running - a large media " + `
-                    "library scan can take a while. Right-click and choose Show console output to check progress.", `
+                    "library scan can take a while. Check $ServerStdoutLog for progress.", `
                     [System.Windows.Forms.ToolTipIcon]::Warning)
             }
         }

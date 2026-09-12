@@ -631,12 +631,13 @@ After startup, clearly display:
 
 ### 7.1 Replace the visible console with a tray application
 
-> **Implemented (2026-09-12)**, then hit two more real bugs across the next two real
-> launches, both now root-caused and fixed — see `CLAUDE.md`'s `launch.bat`/
-> `scripts/tray.ps1` entries for the full story of all three. `launch.bat` now hands off to
+> **Implemented (2026-09-12)**, hit two more real bugs across the next two real launches
+> (both root-caused and fixed), then confirmed working end-to-end by the project owner's own
+> real launch.bat test ("looks really good, good job!") — see `CLAUDE.md`'s `launch.bat`/
+> `scripts/tray.ps1` entries for the full story. `launch.bat` now hands off to
 > `scripts/launch-tray-hidden.vbs` → `scripts/tray.ps1`, a hidden PowerShell process hosting
-> a single system-tray `NotifyIcon` with **Show console**, **Show server log**, **Show admin
-> PIN**, **Open config file**, and **Quit** — no visible console window by default at all.
+> a single system-tray `NotifyIcon` with **Open control center**, **Show admin PIN**,
+> **Open config file**, and **Quit** — no visible console window by default at all.
 > Bug 1 (found on the user's first double-click): the server's console never actually got
 > hidden, since .NET's `Process.MainWindowHandle` doesn't work for plain console apps —
 > fixed via `AttachConsole`/`GetConsoleWindow`/`FreeConsole` instead, confirmed live
@@ -651,18 +652,29 @@ After startup, clearly display:
 > Bug 3 (surfaced while fixing bug 2, via a real user's `%TEMP%\karaoke-tray.log`): the
 > server process can flat-out crash partway through boot with zero diagnostic output, since
 > it was started fully hidden with no stdout/stderr capture — fixed by redirecting both
-> streams to `%TEMP%\karaoke-server-std{out,err}.log`, surfaced via the new **Show server
-> log** menu item. All three fixes confirmed against real decoy processes through the exact
-> same launch chain in the same session; **still not re-verified against the real
-> `src/server.js`/a real launch.bat double-click** — that's the one thing actually left to
-> confirm before trusting this fully. **The related "tray-only UI needs a fallback when the
-> tray itself fails to show" gap** is meaningfully mitigated now (icon appears within under a
-> second of launch, not minutes later or never) but not eliminated — still worth a real
-> fallback if this keeps coming up.
+> streams to `%TEMP%\karaoke-server-std{out,err}.log`, which still persist today even
+> though the in-app viewer that read them (see below) is gone. **The related "tray-only UI
+> needs a fallback when the tray itself fails to show" gap** is meaningfully mitigated now
+> (icon appears within under a second of launch, not minutes later or never) but not
+> eliminated — still worth a real fallback if this keeps coming up.
+>
+> **A console/log-viewing menu item was tried three times the same evening and abandoned**:
+> "Show console" (revealed the server's real, now-empty-since-redirection console, and
+> closing it silently killed the whole app — it's the same shutdown-wired window `Invoke-Quit`
+> deliberately closes on purpose), then "Show console output" (a live-tailing WinForms viewer
+> over the redirected log files — two real bugs found and fixed, a quit-time null-ref race and
+> a missing `TopMost` likely causing it to render behind mpv's `--fullscreen` window), which
+> *still* didn't work on a real launch after both fixes, for a reason never pinned down. Since
+> this class of bug (real Windows GUI z-order/focus behavior under a real fullscreen mpv
+> window) isn't reproducible in a sandboxed dev environment, the menu item was removed
+> entirely rather than continuing to guess blind — see item 25 below for the deferred
+> follow-up.
 
 A full Windows service is probably unnecessary initially.
 
-The console can remain available for diagnostics (via the tray's "Show console" item).
+If server diagnostics are needed today, `%TEMP%\karaoke-server-stdout.log`/`-stderr.log`
+(written every launch, see Bug 3 above) can be opened by hand, e.g. in Notepad — there's no
+in-app viewer for them anymore.
 
 ### 7.2 Improve the host laptop's own browser experience, without regressing the phone webapp
 
@@ -779,8 +791,8 @@ This gives useful social permissions without requiring accounts.
 
 > ⚡ **Overriding note (2026-09-12):** per explicit request from the project owner, item 7.2
 > (host laptop desktop browser redesign) is the very next thing to work on, ahead of this
-> list's own ordering below — once the section 7.1 tray-icon bug is resolved. This list is
-> otherwise left as originally written.
+> list's own ordering below — the section 7.1 tray-icon work is now done and confirmed
+> working. This list is otherwise left as originally written.
 
 ### P0 — Before release to strangers
 
@@ -790,7 +802,7 @@ This gives useful social permissions without requiring accounts.
 4. Queue fairness.
 5. Duplicate detection.
 6. Clear error states.
-7. Host tray application — **implemented 2026-09-12, but has an open bug; see 7.1.**
+7. Host tray application — **implemented and confirmed working 2026-09-12; see 7.1.**
 8. Better first-run setup.
 9. TV/second-monitor testing.
 10. Concurrent queue-operation testing.
@@ -805,15 +817,21 @@ This gives useful social permissions without requiring accounts.
 16. Performer/"your turn" state.
 17. Party permission presets.
 18. Better asynchronous YouTube workflow.
+19. Tray console/log viewer — see 7.1. Tried three times and abandoned 2026-09-12 after
+    real testing kept surfacing new failures (empty revealed console, then a viewer window
+    that plain never appeared on screen despite two confirmed, fixed bugs along the way).
+    Worth a fourth attempt eventually, but behind an explicit opt-in debug-mode flag rather
+    than a plain menu item every user sees, and verified live by the user at each step
+    rather than shipped speculatively.
 
 ### P2 — Expansion
 
-19. Duets.
-20. Song requests/moderation.
-21. Multiple rooms.
-22. Linux support.
-23. macOS support.
-24. More sophisticated admin roles.
+20. Duets.
+21. Song requests/moderation.
+22. Multiple rooms.
+23. Linux support.
+24. macOS support.
+25. More sophisticated admin roles.
 
 ---
 
