@@ -64,3 +64,31 @@ test('middleware() rejects missing/invalid tokens with 401 and allows valid ones
   assert.deepEqual(run({ authorization: 'Bearer not-a-real-token' }).nextCalled, false);
   assert.deepEqual(run({ authorization: `Bearer ${token}` }), { nextCalled: true, statusCode: undefined, body: undefined });
 });
+
+// docs/feedback.md 1.10/6.1: the host machine's own control-center tab
+// should be pre-authenticated as admin, since a request over loopback can
+// only come from a process already running on that same trusted machine.
+test('middleware() bypasses the token check for loopback requests only when trustLoopback is enabled', () => {
+  function run(middleware, remoteAddress) {
+    const req = { headers: {}, socket: { remoteAddress } };
+    let nextCalled = false;
+    const res = { status: () => res, json: () => {} };
+    middleware(req, res, () => {
+      nextCalled = true;
+    });
+    return nextCalled;
+  }
+
+  const strict = new AdminAuth('1234');
+  assert.equal(run(strict.middleware(), '127.0.0.1'), false);
+  assert.equal(run(strict.middleware(), '::1'), false);
+
+  const trusting = new AdminAuth('1234', { trustLoopback: true });
+  const trustingMiddleware = trusting.middleware();
+  assert.equal(run(trustingMiddleware, '127.0.0.1'), true);
+  assert.equal(run(trustingMiddleware, '::1'), true);
+  assert.equal(run(trustingMiddleware, '::ffff:127.0.0.1'), true);
+  // A real LAN/hotspot phone still needs a real token, even with
+  // trustLoopback on — this only ever recognizes the host machine itself.
+  assert.equal(run(trustingMiddleware, '192.168.137.42'), false);
+});

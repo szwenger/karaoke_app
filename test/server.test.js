@@ -551,6 +551,30 @@ test('admin login flow: correct PIN issues a working token, wrong PIN is rejecte
   }
 });
 
+// docs/feedback.md 1.10/6.1: the host machine's own control-center tab
+// should be admin with no PIN step at all. AdminAuth's trustLoopback option
+// (only main() in server.js turns it on for a real boot, see src/auth.js)
+// is what implements this — every request this test suite makes already
+// arrives over loopback (baseUrl is http://localhost:<port>), so enabling
+// it here is a real end-to-end exercise of the exact mechanism a real host
+// tab relies on, not just the unit-level check in test/auth.test.js.
+test('a trustLoopback AdminAuth admits admin-gated requests with no token at all, over a real loopback connection', async () => {
+  const adminAuth = new AdminAuth('4242', { trustLoopback: true });
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const sessionNoToken = await request(baseUrl, 'GET', '/api/admin/session');
+    assert.equal(sessionNoToken.status, 200);
+
+    const reorderNoToken = await request(baseUrl, 'POST', '/api/queue/reorder', { orderedIds: [] });
+    assert.equal(reorderNoToken.status, 200);
+
+    const speedNoToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.1 });
+    assert.equal(speedNoToken.status, 503); // mpv not connected in this test, but past the auth gate.
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('GET /api/songs/:id/thumbnail is 404 for a song without hasThumbnail', async () => {
   const songIndex = new SongIndex([{ id: 'song-a', title: 'Song A', artist: null, hasThumbnail: false }]);
   const { server, baseUrl } = await startServer({ songIndex });

@@ -911,17 +911,19 @@
 
   // Tokens don't survive a server restart (see src/auth.js) — a token in
   // localStorage from a previous run must be checked, not just trusted.
+  // Always makes the request, even with no stored token: the server itself
+  // auto-admits a request arriving over loopback (see src/auth.js's
+  // trustLoopback / docs/feedback.md 1.10) — that's how the host machine's
+  // own control-center tab discovers it's pre-authenticated as admin, with
+  // no PIN ever entered on that device. A guest phone (no token, not
+  // loopback) just gets one harmless 401 at load, same cost as before.
   async function checkAdminSession() {
     state.adminToken = loadStoredAdminToken();
-    if (!state.adminToken) {
-      updateAdminUI();
-      return;
-    }
     try {
       await api('GET', '/api/admin/session');
       state.isAdmin = true;
     } catch {
-      // api() already cleared the stale token on a 401.
+      // api() already cleared a stale stored token on a 401, if there was one.
       state.isAdmin = false;
     }
     updateAdminUI();
@@ -979,6 +981,12 @@
         closeModal();
         updateAdminUI();
         showToast(t('admin.unlockedToast'));
+        // The pill's own click handler closed the settings sheet before
+        // opening this modal (same convention as the QR modal) — reopen it
+        // now that unlock succeeded, so the admin lands back where they
+        // were (now showing "Party rules") instead of the home screen. See
+        // docs/feedback.md 1.9.
+        openSettingsSheet();
       } catch {
         pinError.hidden = false;
       }
@@ -1040,6 +1048,50 @@
     });
   }
 
+  // The pill-shaped line at the top of the settings/account sheets
+  // (.settings-sheet-handle) looks exactly like a native bottom-sheet drag
+  // handle, but was purely decorative — swiping down on it did nothing. See
+  // docs/feedback.md 1.8. Tracks a downward drag on the handle, moves the
+  // sheet with the finger (the native pattern it's already imitating
+  // visually), and closes it past a threshold on release; a drag that
+  // doesn't clear the threshold snaps back. `panel` is the actual
+  // `.settings-sheet` element to translate, not the dimmed overlay behind it.
+  function initSheetSwipeToClose(panel, closeFn) {
+    const handle = panel.querySelector('.settings-sheet-handle');
+    if (!handle) return;
+    const CLOSE_THRESHOLD_PX = 90;
+    let startY = null;
+    let dragDistance = 0;
+
+    function onTouchMove(e) {
+      if (startY === null) return;
+      dragDistance = Math.max(0, e.touches[0].clientY - startY);
+      panel.style.transform = `translateY(${dragDistance}px)`;
+    }
+    function onTouchEnd() {
+      if (startY === null) return;
+      const shouldClose = dragDistance > CLOSE_THRESHOLD_PX;
+      startY = null;
+      panel.style.transition = 'transform 0.2s ease';
+      panel.style.transform = '';
+      const clearTransition = () => {
+        panel.style.transition = '';
+        panel.removeEventListener('transitionend', clearTransition);
+      };
+      panel.addEventListener('transitionend', clearTransition);
+      if (shouldClose) closeFn();
+    }
+
+    handle.addEventListener('touchstart', (e) => {
+      startY = e.touches[0].clientY;
+      dragDistance = 0;
+      panel.style.transition = 'none';
+    }, { passive: true });
+    handle.addEventListener('touchmove', onTouchMove, { passive: true });
+    handle.addEventListener('touchend', onTouchEnd);
+    handle.addEventListener('touchcancel', onTouchEnd);
+  }
+
   // ---- Settings sheet ----
 
   function openSettingsSheet() {
@@ -1053,6 +1105,7 @@
     const modal = document.getElementById('settings-modal');
     document.getElementById('settings-toggle').addEventListener('click', openSettingsSheet);
     document.getElementById('settings-close').addEventListener('click', closeSettingsSheet);
+    initSheetSwipeToClose(modal.querySelector('.settings-sheet'), closeSettingsSheet);
     // Tapping the dimmed backdrop closes it too — a standard bottom-sheet
     // affordance, on top of the explicit close button.
     modal.addEventListener('click', (e) => {
@@ -1136,6 +1189,7 @@
     modal.addEventListener('click', (e) => {
       if (e.target === modal) close();
     });
+    initSheetSwipeToClose(modal.querySelector('.settings-sheet'), close);
 
     document.getElementById('account-save').addEventListener('click', () => {
       try {
