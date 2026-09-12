@@ -64,13 +64,10 @@ public class KaraokeTrayWin32 {
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint dwProcessId);
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
     [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }
 "@
 
-$SW_SHOW = 5
 $WM_CLOSE = 0x0010
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -163,38 +160,124 @@ $script:quitting = $false
 $script:timeoutWarned = $false
 $script:startedAt = Get-Date
 
-function Show-Console {
-    $serverProc.Refresh()
-    if ($serverProc.HasExited) {
-        [System.Windows.Forms.MessageBox]::Show("The server isn't running anymore.", "Karaoke Server", `
-            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
-        return
-    }
-    if ($script:serverHwnd -eq [IntPtr]::Zero) { $script:serverHwnd = Get-ConsoleHandle $serverProc.Id }
-    if ($script:serverHwnd -ne [IntPtr]::Zero) {
-        [KaraokeTrayWin32]::ShowWindow($script:serverHwnd, $SW_SHOW) | Out-Null
-        [KaraokeTrayWin32]::SetForegroundWindow($script:serverHwnd) | Out-Null
-    } else {
-        [System.Windows.Forms.MessageBox]::Show("Couldn't find the server's console window. See $LogPath for details.", `
-            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+# Replaces two earlier, real-user-flagged-as-clunky menu items ("Show
+# console" and "Show server log") with one live-tailing viewer window over
+# the exact same redirected log files, for two reasons found by real use:
+#   1. "Show console" revealed the server's ACTUAL console window - but since
+#      stdout/stderr were redirected to files (see the second-real-bug fix
+#      above), that window's own screen buffer never receives anything
+#      anymore, so revealing it just showed an empty black box, no matter how
+#      much the server had already logged.
+#   2. That revealed window IS the server's real console - the same one
+#      Invoke-Quit posts WM_CLOSE to on purpose (see below), which
+#      src/server.js's SIGHUP handler turns into a full clean shutdown. A
+#      user closing it just to stop glancing at it was unknowingly shutting
+#      down the whole app - jarring for what was meant to be a quick peek.
+# This viewer is a plain, disposable WinForms window with no relationship to
+# the server's own console/lifecycle at all: it only ever reads the log
+# files, so closing it can never affect the server, and it shows full
+# history immediately (seeded from byte 0) plus new output as it's written,
+# rather than a single static snapshot that goes stale the moment it's
+# opened.
+function Read-NewLogContent {
+    param([string]$Path, [ref]$Position)
+    try {
+        if (-not (Test-Path $Path)) { return "" }
+        $len = (Get-Item $Path).Length
+        if ($len -lt $Position.Value) { $Position.Value = 0 } # log file was replaced (new launch)
+        if ($len -le $Position.Value) { return "" }
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $stream.Seek($Position.Value, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $reader = New-Object System.IO.StreamReader($stream)
+            $text = $reader.ReadToEnd()
+            $Position.Value = $stream.Position
+            return $text
+        } finally {
+            $stream.Dispose()
+        }
+    } catch {
+        # Node still has the file open for writing at the exact moment we
+        # tried to open it for reading - harmless, just skip this tick and
+        # pick the new content up on the next one.
+        return ""
     }
 }
 
-function Show-ServerLog {
-    # Two separate files (Start-Process can't redirect both streams to the
-    # same file) - open whichever ones actually exist/have content so this
-    # doesn't just pop up two empty Notepad windows on a clean run.
-    $opened = $false
-    foreach ($logFile in @($ServerStderrLog, $ServerStdoutLog)) {
-        if ((Test-Path $logFile) -and (Get-Item $logFile).Length -gt 0) {
-            Start-Process notepad.exe $logFile
-            $opened = $true
+$script:logForm = $null
+$script:logTextBox = $null
+$script:logTimer = $null
+$script:stdoutPos = 0
+$script:stderrPos = 0
+
+function Show-LogViewer {
+    if ($script:logForm -and -not $script:logForm.IsDisposed) {
+        if ($script:logForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized) {
+            $script:logForm.WindowState = [System.Windows.Forms.FormWindowState]::Normal
         }
+        $script:logForm.Activate()
+        return
     }
-    if (-not $opened) {
-        [System.Windows.Forms.MessageBox]::Show("No server output logged yet.`n`nStdout: $ServerStdoutLog`nStderr: $ServerStderrLog", `
-            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
-    }
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "Karaoke Server - Console Output"
+    $form.Width = 900
+    $form.Height = 600
+    $form.StartPosition = "CenterScreen"
+    try {
+        $iconBitmap = New-Object System.Drawing.Bitmap((Join-Path $RepoRoot "public\icons\favicon-32.png"))
+        $form.Icon = [System.Drawing.Icon]::FromHandle($iconBitmap.GetHicon())
+    } catch {}
+
+    $textBox = New-Object System.Windows.Forms.TextBox
+    $textBox.Multiline = $true
+    $textBox.ReadOnly = $true
+    $textBox.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $textBox.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $textBox.Font = New-Object System.Drawing.Font("Consolas", 9)
+    $textBox.BackColor = [System.Drawing.Color]::Black
+    $textBox.ForeColor = [System.Drawing.Color]::Gainsboro
+    $form.Controls.Add($textBox)
+
+    $script:logForm = $form
+    $script:logTextBox = $textBox
+    # Reset to byte 0 each time the viewer is (re-)opened so it always shows
+    # the *current* launch's full history, not wherever a previous viewer
+    # session happened to leave off.
+    $script:stdoutPos = 0
+    $script:stderrPos = 0
+
+    $initial = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
+               (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
+    $textBox.Text = if ($initial) { $initial } else { "(no output yet)" }
+    $textBox.SelectionStart = $textBox.Text.Length
+    $textBox.ScrollToCaret()
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 1000
+    $timer.add_Tick({
+        $newText = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
+                   (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
+        if ($newText) {
+            if ($script:logTextBox.Text -eq "(no output yet)") { $script:logTextBox.Clear() }
+            $script:logTextBox.AppendText($newText)
+        }
+    })
+    $script:logTimer = $timer
+    $timer.Start()
+
+    # Purely a viewer - closing it only stops watching the log files, it has
+    # no connection to the server process at all, unlike the old real-console
+    # reveal this replaces.
+    $form.add_FormClosed({
+        $timer.Stop()
+        $timer.Dispose()
+        $script:logForm = $null
+        $script:logTextBox = $null
+        $script:logTimer = $null
+    })
+
+    $form.Show()
 }
 
 function Open-ControlCenter {
@@ -258,14 +341,13 @@ function Invoke-Quit {
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open control center", $null, { Open-ControlCenter })
-[void]$menu.Items.Add("Show console", $null, { Show-Console })
-[void]$menu.Items.Add("Show server log", $null, { Show-ServerLog })
+[void]$menu.Items.Add("Show console output", $null, { Show-LogViewer })
 [void]$menu.Items.Add("Show admin PIN", $null, { Show-AdminPin })
 [void]$menu.Items.Add("Open config file", $null, { Open-ConfigFile })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add("Quit", $null, { Invoke-Quit })
 $icon.ContextMenuStrip = $menu
-$icon.add_DoubleClick({ Show-Console })
+$icon.add_DoubleClick({ Show-LogViewer })
 
 # --- One timer drives the whole rest of the lifecycle, ticking only once
 # Application.Run() actually starts pumping messages below - this replaces
@@ -326,7 +408,7 @@ $pollTimer.add_Tick({
                 Log "still not ready after 5 minutes (still running, not crashed)"
                 $icon.ShowBalloonTip(6000, "Karaoke Server", `
                     "Still not reachable after 5 minutes, but the process is still running - a large media " + `
-                    "library scan can take a while. Right-click and choose Show server log to check progress.", `
+                    "library scan can take a while. Right-click and choose Show console output to check progress.", `
                     [System.Windows.Forms.ToolTipIcon]::Warning)
             }
         }
