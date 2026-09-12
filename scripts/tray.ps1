@@ -256,11 +256,15 @@ function Show-LogViewer {
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 1000
     $timer.add_Tick({
-        $newText = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
-                   (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
-        if ($newText) {
-            if ($script:logTextBox.Text -eq "(no output yet)") { $script:logTextBox.Clear() }
-            $script:logTextBox.AppendText($newText)
+        try {
+            $newText = (Read-NewLogContent -Path $ServerStdoutLog -Position ([ref]$script:stdoutPos)) + `
+                       (Read-NewLogContent -Path $ServerStderrLog -Position ([ref]$script:stderrPos))
+            if ($newText) {
+                if ($script:logTextBox.Text -eq "(no output yet)") { $script:logTextBox.Clear() }
+                $script:logTextBox.AppendText($newText)
+            }
+        } catch {
+            Log "log viewer tick failed: $($_.Exception.Message)"
         }
     })
     $script:logTimer = $timer
@@ -270,8 +274,8 @@ function Show-LogViewer {
     # no connection to the server process at all, unlike the old real-console
     # reveal this replaces.
     $form.add_FormClosed({
-        $timer.Stop()
-        $timer.Dispose()
+        try { $timer.Stop() } catch {}
+        try { $timer.Dispose() } catch {}
         $script:logForm = $null
         $script:logTextBox = $null
         $script:logTimer = $null
@@ -339,15 +343,36 @@ function Invoke-Quit {
     [System.Windows.Forms.Application]::Exit()
 }
 
+# Every menu click runs as a WinForms event handler during Application.Run()
+# - an exception thrown in there does NOT reach this script's own top-level
+# try/catch around Application.Run() below (WinForms' message pump catches it
+# first, at the .NET level, and shows its own generic "Unhandled exception in
+# your application" Continue/Quit dialog instead - confirmed live: clicking
+# "Show console output" once surfaced exactly that generic dialog with no
+# detail this script itself ever logged). Routing every click through this
+# wrapper means a future failure gets the real exception message + stack
+# trace written to $LogPath and a normal, non-scary message box, instead of
+# vanishing into that dialog with nothing to diagnose it by.
+function Invoke-Safely([string]$context, [scriptblock]$action) {
+    try {
+        & $action
+    } catch {
+        $detail = "$context failed: $($_.Exception.Message)"
+        Log "$detail`nScriptStackTrace: $($_.ScriptStackTrace)"
+        [System.Windows.Forms.MessageBox]::Show("$detail`n`nSee $LogPath for details.", "Karaoke Server", `
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    }
+}
+
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-[void]$menu.Items.Add("Open control center", $null, { Open-ControlCenter })
-[void]$menu.Items.Add("Show console output", $null, { Show-LogViewer })
-[void]$menu.Items.Add("Show admin PIN", $null, { Show-AdminPin })
-[void]$menu.Items.Add("Open config file", $null, { Open-ConfigFile })
+[void]$menu.Items.Add("Open control center", $null, { Invoke-Safely "Open control center" { Open-ControlCenter } })
+[void]$menu.Items.Add("Show console output", $null, { Invoke-Safely "Show console output" { Show-LogViewer } })
+[void]$menu.Items.Add("Show admin PIN", $null, { Invoke-Safely "Show admin PIN" { Show-AdminPin } })
+[void]$menu.Items.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-[void]$menu.Items.Add("Quit", $null, { Invoke-Quit })
+[void]$menu.Items.Add("Quit", $null, { Invoke-Safely "Quit" { Invoke-Quit } })
 $icon.ContextMenuStrip = $menu
-$icon.add_DoubleClick({ Show-LogViewer })
+$icon.add_DoubleClick({ Invoke-Safely "Show console output" { Show-LogViewer } })
 
 # --- One timer drives the whole rest of the lifecycle, ticking only once
 # Application.Run() actually starts pumping messages below - this replaces
@@ -359,6 +384,7 @@ $icon.add_DoubleClick({ Show-LogViewer })
 $pollTimer = New-Object System.Windows.Forms.Timer
 $pollTimer.Interval = 2000
 $pollTimer.add_Tick({
+  try {
     $serverProc.Refresh()
 
     if ($serverProc.HasExited) {
@@ -413,6 +439,12 @@ $pollTimer.add_Tick({
             }
         }
     }
+  } catch {
+      # This tick handler runs unattended (no menu click to attach
+      # Invoke-Safely to) - log instead of letting it vanish into WinForms'
+      # own generic "Unhandled exception" dialog with nothing to diagnose it.
+      Log "pollTimer tick failed: $($_.Exception.Message)`nScriptStackTrace: $($_.ScriptStackTrace)"
+  }
 })
 $pollTimer.Start()
 
