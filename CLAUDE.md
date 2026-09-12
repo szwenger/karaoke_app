@@ -612,6 +612,29 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   No rate limiting on login attempts — deliberate, not an oversight: this is a courtesy
   gate for a private LAN/hotspot with people already in the room, not a defense against a
   real attacker (see `plan.md` → Phase 4 and its Explicitly Out of Scope section).
+
+  **Automatic admin for the host machine itself** (added 2026-09-12, `docs/feedback.md`
+  1.10/6.1 — "the host laptop's own control-center tab should already be admin, no PIN
+  step"): `AdminAuth` takes an optional `trustLoopback` constructor flag (default `false`).
+  When on, `middleware()` admits a request whose `req.socket.remoteAddress` is a loopback
+  address (`127.0.0.1`, `::1`, or the IPv4-mapped `::ffff:127.0.0.1` form a dual-stack
+  socket reports) with no token check at all — a loopback connection can only originate
+  from a process already running on the host machine, the same trust boundary the PIN
+  scheme itself is built on (see the paragraph above). Only `main()` passes
+  `{ trustLoopback: true }`; every test constructs its own `AdminAuth` directly (the same
+  "bypasses `main()`" convention that keeps tests from ever calling `startMpv()`, see the
+  mpv-process entry above) and gets the strict default — necessary, not just cautious,
+  since every test request in this suite is itself made over loopback
+  (`baseUrl` is `http://localhost:<port>`) and would otherwise silently become "admin."
+  **If you ever add a new admin-gated route or a new test harness that boots a real server,
+  remember this default-off/opt-in-only-in-`main()` split** — flipping the default, or
+  constructing a `trustLoopback`-enabled `AdminAuth` in a shared test helper, would make
+  every test request pass admin checks unconditionally and silently stop testing the PIN
+  gate at all. On the frontend, `checkAdminSession()` (`public/app.js`) now always calls
+  `GET /api/admin/session` at load, even with no stored token — it used to skip the call
+  entirely in that case (reasoning: it would just 401), which would have hidden this
+  feature from the one device meant to use it, since the host tab never has a stored token
+  either.
 - **Settings** (`src/settings.js`, implemented): small `Settings` class, same
   EventEmitter-with-`change`-broadcast shape as `Queue`/`PlaybackController`. Ten flags,
   all **default to the permissive/automatic/classic option except `installBannerEnabled`**

@@ -16,9 +16,23 @@ function generatePin() {
 class AdminAuth {
   #pin;
   #tokens = new Set();
+  #trustLoopback;
 
-  constructor(pin = generatePin()) {
+  // trustLoopback (default off) is what implements docs/feedback.md
+  // 1.10/6.1's "the host laptop's own browser tab should open
+  // pre-authenticated as admin" — that machine running the server is
+  // inherently trusted, and a request arriving over the loopback interface
+  // can only originate from a process already running on this same
+  // machine (nothing on the LAN/hotspot can reach 127.0.0.1/::1 on
+  // another host). Only main() in server.js turns this on for a real boot;
+  // it defaults to off so every existing/future test that constructs an
+  // AdminAuth directly (bypassing main(), same convention as never calling
+  // startMpv() from a test — see CLAUDE.md's mpv-process entry) keeps
+  // getting a plain token check, since test requests are themselves made
+  // from loopback and would otherwise all silently become "admin".
+  constructor(pin = generatePin(), { trustLoopback = false } = {}) {
     this.#pin = pin;
+    this.#trustLoopback = trustLoopback;
   }
 
   getPin() {
@@ -36,8 +50,20 @@ class AdminAuth {
     return Boolean(token) && this.#tokens.has(token);
   }
 
+  // IPv4-mapped IPv6 (`::ffff:127.0.0.1`, what Node reports for an IPv4
+  // loopback connection on a dual-stack socket) needs normalizing before
+  // comparing against the bare `127.0.0.1`/`::1` forms.
+  isLoopbackRequest(req) {
+    if (!this.#trustLoopback) return false;
+    const address = req.socket?.remoteAddress;
+    if (!address) return false;
+    const normalized = address.startsWith('::ffff:') ? address.slice(7) : address;
+    return normalized === '127.0.0.1' || normalized === '::1';
+  }
+
   middleware() {
     return (req, res, next) => {
+      if (this.isLoopbackRequest(req)) return next();
       const header = req.headers.authorization || '';
       const token = header.startsWith('Bearer ') ? header.slice(7) : null;
       if (!this.isValidToken(token)) return res.status(401).json({ error: 'admin PIN required' });

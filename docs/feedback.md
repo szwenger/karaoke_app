@@ -142,15 +142,16 @@ Avoid unnecessary confirmation screens.
 > **High priority, from the project owner (2026-09-12):** the intermission slider now looks
 > "way too cramped underneath the slider itself."
 
-Not yet fixed. Likely culprit, from a first look at the CSS (not confirmed against a real
-render): `.settings-group .control-row` (`public/styles.css`) overrides the base
-`.control-row`'s `margin-bottom: 1.1rem` down to `0.3rem` for every control row inside the
-settings sheet (a deliberate denser layout for the settings list generally), but doesn't
-otherwise account for the range input's thumb, whose `box-shadow` visually extends past the
-track — the combination likely reads as the slider crowding whatever sits below it. Whoever
-picks this up should confirm against a real render before changing anything; the settings
-sheet holds several rows, so any fix needs to keep the rest of that list's spacing intact,
-not just the intermission row.
+**Fixed (2026-09-12).** Confirmed root cause, more precisely than the original guess above:
+the base `.control-row:last-of-type { margin-bottom: 0 }` rule (`public/styles.css`) has the
+*same* specificity as `.settings-group .control-row`'s own `0.3rem` override and comes later
+in the file, so it wins the cascade whenever a `.control-row` happens to be the last child of
+a `.settings-group` — true today for the intermission slider specifically, since it's the
+last control in the admin-only "Party rules" group. That collapsed its margin-bottom to
+`0`, leaving only the settings-group's own `0.25rem` bottom padding for the thumb's
+`box-shadow` to clear before the group's rounded background edge. Fixed with a
+`.settings-group .control-row:last-of-type` rule (3 selectors, so it always wins regardless
+of source order) restoring `0.6rem` of clearance. Doesn't touch any other row's spacing.
 
 ### 1.8 Settings sheet: the drag-handle line doesn't actually support swipe-to-close
 
@@ -159,14 +160,17 @@ not just the intermission row.
 > exactly like a native bottom-sheet drag handle — but swiping down on it does nothing. The
 > requested fix is to make that gesture actually close the sheet.
 
-Confirmed root cause: `.settings-sheet-handle` (`public/index.html`, `public/styles.css`) is
-purely decorative — a plain styled `<div>` with no touch/pointer event handling anywhere in
-`public/app.js`. The only way to close either sheet today is the explicit close button or
-tapping the dimmed overlay outside it. Needs real `touchstart`/`touchmove`/`touchend` (or
-Pointer Events) handling on the handle (or the whole sheet header) that tracks a downward
-drag and closes past some threshold — and should probably follow the drag visually (sheet
-translates with the finger) rather than only closing on release, to match the native pattern
-it's already visually imitating.
+**Fixed (2026-09-12).** Confirmed root cause: `.settings-sheet-handle` (`public/index.html`,
+`public/styles.css`) was purely decorative — a plain styled `<div>` with no touch/pointer
+event handling anywhere in `public/app.js`. Added a shared `initSheetSwipeToClose(panel,
+closeFn)` helper (`app.js`), wired to both the settings sheet and the account sheet (they
+share the same handle markup): tracks `touchstart`/`touchmove`/`touchend` on the handle,
+translates the actual `.settings-sheet` panel with the finger via `transform: translateY`
+during the drag (matching the native pattern it was already visually imitating), and either
+closes the sheet past a 90px threshold on release or snaps back with a short transition.
+`touch-action: none` on the handle stops the browser from also treating the drag as a page
+scroll, and a `::before` pseudo-element enlarges the real touch target well past the visible
+4px-tall pill without affecting layout (absolutely positioned, out of flow).
 
 ### 1.9 Settings sheet closes to the home screen after an admin PIN unlock, instead of staying open
 
@@ -174,29 +178,47 @@ it's already visually imitating.
 > the settings sheet "throws you back onto the home screen" — after unlocking, the settings
 > sheet should still be open (now showing the admin-only "Party rules" section), not closed.
 
-Confirmed root cause, `initAdmin()` in `public/app.js`: the admin pill's click handler calls
-`closeSettingsSheet()` unconditionally before opening the PIN modal (`admin-modal`) on top of
-it, and `submitPin()`'s success path only closes the PIN modal — it never reopens the
-settings sheet afterward, so a successful unlock leaves both modals closed and the user back
-at the main tab view. Fix should keep the settings sheet open underneath the PIN modal (or
-reopen it right after a successful `submitPin()`) rather than closing it up front. Note the
-pill also handles the already-admin/logout path in the same click handler — that one doesn't
-open a second modal, so make sure a fix here doesn't change logout's own behavior of closing
-the sheet, only the "unlock" path's.
+**Fixed (2026-09-12).** Confirmed root cause, `initAdmin()` in `public/app.js`: the admin
+pill's click handler calls `closeSettingsSheet()` unconditionally before opening the PIN
+modal (`admin-modal`) on top of it, and `submitPin()`'s success path only closed the PIN
+modal — it never reopened the settings sheet afterward, so a successful unlock left both
+modals closed and the user back at the main tab view. Fixed via the second of the two
+options above (reopen after success, rather than keeping it open underneath the PIN modal —
+stacking two `.modal-overlay`s would need real z-index/DOM-order work since every modal in
+this app currently shares the same layer): `submitPin()` now calls `openSettingsSheet()`
+right after a successful login, so the admin lands back in the sheet (now showing the
+admin-only "Party rules" section) instead of the home screen. The logout branch is
+untouched — it still just closes the sheet, same as before.
 
 ### 1.10 Automatic admin mode for the host machine — not implemented yet
 
 > **High priority, from the project owner (2026-09-12):** asked whether the host laptop's own
 > control-center browser tab already opens pre-authenticated as admin.
 
-Confirmed: not implemented. Searched `src/` and `public/app.js` for anything that would grant
-`state.isAdmin` without a real PIN submission (a `localhost`/host-IP check, a trusted-device
-flag, etc.) — nothing exists; every session, including the one `launch.bat` opens on the host
-machine itself, goes through the same PIN modal as a guest phone. This is the same ask
+**Fixed (2026-09-12).** Confirmed prior to the fix: not implemented — nothing in `src/` or
+`public/app.js` granted `state.isAdmin` without a real PIN submission. This is the same ask
 already tracked as `docs/feedback.md` section 6.1 ("Persist admin state per device") — see
 that entry for the original request (the host's own tab specifically should need no PIN
-step, since that machine running the server is inherently trusted) — re-flagged here as
-high-priority per this session's ask, not a new/different request.
+step, since that machine running the server is inherently trusted).
+
+Implemented via a new `AdminAuth` constructor option, `trustLoopback` (`src/auth.js`,
+default `false`): when enabled, `middleware()` admits any request whose `req.socket.
+remoteAddress` is a loopback address (`127.0.0.1`, `::1`, or the IPv4-mapped `::ffff:
+127.0.0.1` form) with no token check at all — a request over loopback can only originate
+from a process already running on the host machine itself, which is exactly the trust
+boundary this ask described. Only `main()` in `src/server.js` turns this on
+(`new AdminAuth(undefined, { trustLoopback: true })`) for a real boot; every test in this
+repo constructs its own `AdminAuth` directly (same "bypasses `main()`" convention as never
+calling `startMpv()` from a test, see CLAUDE.md's mpv-process entry) and keeps the strict
+default — otherwise every test request would silently become "admin", since test requests
+are themselves made over loopback (`baseUrl` is `http://localhost:<port>`).
+
+On the frontend, `checkAdminSession()` (`public/app.js`) used to skip calling
+`GET /api/admin/session` entirely when there was no stored token, on the reasoning that it
+would just 401 — that shortcut would have hidden this feature from the one device meant to
+use it, since the host tab never has a stored token either. It now always makes the request;
+a guest phone with no token just gets one harmless extra 401 at page load, same cost as
+before for everyone else. `docs/feedback.md` 6.1 is superseded by this fix.
 
 ---
 
@@ -491,13 +513,14 @@ The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metada
 > holding the "Search YouTube?" prompt) — there should be a bit of space before the first
 > YouTube result.
 
-Not yet fixed. Confirmed root cause, `public/styles.css`: `#youtube-results` reuses
+**Fixed (2026-09-12).** Confirmed root cause, `public/styles.css`: `#youtube-results` reuses
 `.song-list`, which sets `margin: 0` (its `gap: 0.6rem` only spaces items *within* the list,
-not before it) — nothing else adds space between `#search-empty` and `#youtube-results`
-(`public/index.html`) when both are visible at once. A `margin-top` on `#youtube-results`
-(or a gap on their shared container) should be enough; check it doesn't reopen the `[hidden]`
--vs-own-`display` gotcha documented elsewhere in this codebase (`CLAUDE.md`'s "Frontend
-gotcha" entry) since `.song-list` is toggled via `hidden`.
+not before it) — nothing else added space between `#search-empty` and `#youtube-results`
+(`public/index.html`) when both are visible at once. Fixed with `margin-top: 0.9rem` on both
+`#youtube-results` and `#youtube-empty` (the sibling `<p>` shown instead when a YouTube
+search comes back empty, so the gap is consistent regardless of which one ends up visible).
+Margin, not padding or a display change, so it doesn't reopen the `[hidden]`-vs-own-`display`
+gotcha documented elsewhere in this codebase (`CLAUDE.md`'s "Frontend gotcha" entry).
 
 ---
 
@@ -566,9 +589,12 @@ A trusted admin phone could enter the PIN once and remain admin until the sessio
 > open already in admin mode, with no PIN step — that machine running the server is
 > inherently trusted. (2026-09-09)
 
-> **Re-flagged high priority (2026-09-12):** confirmed still not implemented — see
-> section 1.10 above for the code-level confirmation (no `localhost`/trusted-device check
-> anywhere in `src/`/`public/app.js`; every session still goes through the PIN modal).
+> **Fixed (2026-09-12):** see section 1.10 above for the mechanism — `AdminAuth`'s new
+> `trustLoopback` option, enabled only for a real boot in `main()`. The host laptop's own
+> control-center tab is now automatically admin, no PIN step. A trusted admin *phone*
+> remaining admin for the whole session (the second half of this section's original ask) is
+> still not implemented — that's a different mechanism (phones aren't on loopback), left for
+> a future pass.
 
 ---
 

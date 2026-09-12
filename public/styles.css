@@ -279,11 +279,27 @@ body.queue-controls-visible .queue-controls-only {
 }
 
 .settings-sheet-handle {
+  position: relative;
   width: 2.375rem;
   height: 0.25rem;
   border-radius: 999px;
   background: var(--surface-2);
   margin: 0 auto 1rem;
+  /* Real swipe-to-close now lives on this element (see app.js
+     initSheetSwipeToClose, docs/feedback.md 1.8) — touch-action:none stops
+     the browser from also treating the drag as a page scroll/pull-to-refresh
+     gesture. */
+  touch-action: none;
+}
+
+/* Enlarges the actual touch target well past the visible 4px-tall pill
+   (real fingers can't reliably hit that precisely) without affecting layout
+   — absolutely positioned and out of flow, so it can't push the header
+   below it down. */
+.settings-sheet-handle::before {
+  content: "";
+  position: absolute;
+  inset: -0.75rem -2rem;
 }
 
 .settings-sheet-head {
@@ -861,6 +877,16 @@ main {
   color: var(--text-dim);
 }
 
+/* #youtube-results/#youtube-empty otherwise sit flush against #search-empty
+   above them — .song-list's own gap only spaces items within the list, not
+   before it. See docs/feedback.md 5.5. Margin, not padding, so it collapses
+   away with [hidden] the same as everything else here (no [hidden]-vs-
+   own-display gotcha, since neither rule touches display). */
+#youtube-results,
+#youtube-empty {
+  margin-top: 0.9rem;
+}
+
 .youtube-search-prompt {
   margin-top: 0.75rem;
   padding: 0.65rem 1.35rem;
@@ -943,6 +969,18 @@ body.downloads-visible .downloads-only {
 .settings-group .control-row {
   padding-top: 0.9rem;
   margin-bottom: 0.3rem;
+}
+
+/* .control-row:last-of-type (below) sets margin-bottom:0 at equal
+   specificity to the rule above, and wins on source order when a
+   .control-row happens to be the last child of a .settings-group (true
+   today for the intermission slider) — collapsing the space the slider's
+   thumb box-shadow needs to clear the settings-group's own rounded bottom
+   edge, which read as the slider crowding whatever's below it. This
+   3-class-selector override always wins regardless of source order, so it
+   isn't fragile to future reordering. See docs/feedback.md 1.7. */
+.settings-group .control-row:last-of-type {
+  margin-bottom: 0.6rem;
 }
 
 .song-item {

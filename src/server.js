@@ -562,7 +562,12 @@ async function main() {
   }
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
-  const adminAuth = new AdminAuth();
+  // trustLoopback: true is what makes the host's own control-center tab
+  // (opened by launch.bat at http://localhost:PORT/) come up pre-authenticated
+  // as admin with no PIN step — see src/auth.js and docs/feedback.md 1.10/6.1.
+  // Only main() (a real boot) opts into this; every test constructs its own
+  // AdminAuth directly and gets the plain-token-only default.
+  const adminAuth = new AdminAuth(undefined, { trustLoopback: true });
   // Loaded before Settings so config.local.json's optional `defaultSettings`
   // object (same file as wifiSsid/wifiPassword — see src/config.js) can seed
   // the flags below with different boot-time defaults; an admin can still
