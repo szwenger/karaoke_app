@@ -107,19 +107,44 @@ itself if anything here goes stale.
     and posting `WM_CLOSE` both terminated the process *and* was confirmed to trigger a real
     `SIGHUP` handler registered in that test process first — the same signal
     `src/server.js`'s own shutdown handler listens for (see the mpv process entry below).
+    The `ShowWindow`/`SetForegroundWindow` half of this (revealing the console) was later
+    removed from `tray.ps1` entirely once "Show console" itself was replaced by a log-viewer
+    window instead (see below) — `AttachConsole`/`GetConsoleWindow`/`FreeConsole`/
+    `PostMessage WM_CLOSE` are still exactly as confirmed here and still used by `Invoke-Quit`,
+    just no longer paired with a `ShowWindow` reveal anywhere in this file.
   - Right-click menu: **Open control center** (added by explicit request, "add a way to
     reopen the browser page if accidentally closed" — just re-runs the same
     `Start-Process "http://localhost:$Port/"` call the auto-open path already uses), **Show
-    console** (`ShowWindow(hwnd, SW_SHOW)` +
-    `SetForegroundWindow` — reveals the exact same real node console, not a log copy),
-    **Show server log** (opens whichever of the two redirected stdout/stderr log files below
-    actually has content, in Notepad), **Show admin PIN** (calls the existing public
-    `GET /api/admin/display-info` over loopback and shows the `pin` field in a message box —
-    no login needed, that route is intentionally ungated, see the Admin auth entry below),
-    **Open config file** (opens `config.local.json`, seeding it from `config.example.json`
-    first if a previous session hasn't already, in Notepad), and **Quit**. One `Timer` (see
-    below) also auto-quits the tray itself if the server process ever dies on its own (crash,
-    or someone closed its console directly) rather than leaving an icon controlling nothing.
+    console output** (see below — a live-tailing log viewer window, not the real server
+    console), **Show admin PIN** (calls the existing public `GET /api/admin/display-info`
+    over loopback and shows the `pin` field in a message box — no login needed, that route
+    is intentionally ungated, see the Admin auth entry below), **Open config file** (opens
+    `config.local.json`, seeding it from `config.example.json` first if a previous session
+    hasn't already, in Notepad), and **Quit**. One `Timer` (see below) also auto-quits the
+    tray itself if the server process ever dies on its own (crash, or someone closed its
+    console directly) rather than leaving an icon controlling nothing.
+  - **"Show console"/"Show server log" (revealing the real console / opening a static
+    Notepad snapshot) replaced with a single "Show console output" live-tailing viewer**,
+    by real user complaint after using this feature for real: revealing the actual server
+    console (`ShowWindow`+`SetForegroundWindow` on its cached `hwnd`) showed an empty black
+    box with no history at all — a direct consequence of the stdout/stderr redirection fix
+    above, since that window's own screen buffer never receives anything anymore once
+    output goes to files instead. Worse, that revealed window IS the server's real,
+    shutdown-wired console — the same one `Invoke-Quit` deliberately posts `WM_CLOSE` to
+    (see below) — so closing it after a quick glance silently shut down the whole app,
+    which is exactly the surprising behavior a user flagged directly ("if the then opened
+    shell is closed, the app closes fully"). Fixed by replacing both menu items with one
+    plain, disposable WinForms window (`Show-LogViewer` in `tray.ps1`) that only ever reads
+    the two redirected log files — a `System.IO.FileStream` opened with
+    `FileShare.ReadWrite` so it can read a file `Start-Process`'s redirection still has open
+    for writing (confirmed against a real decoy Node process logging every 500ms: every line
+    was picked up incrementally with zero sharing-violation errors, see this session's own
+    verification) — seeded with full history from byte 0 the moment it opens, then a 1s
+    `Timer` appends only the new bytes since the last read (tracked via a per-file byte
+    offset, reset to 0 whenever the file shrinks, i.e. a fresh launch overwrote it). This
+    window has no relationship to the server process or its console at all, so closing it
+    can never affect the server — it just stops watching the files. Re-opening it while
+    already open just activates the existing window rather than spawning a second one.
   - **Quit posts a real `WM_CLOSE` message to the server's own cached console `hwnd`**
     (falling back to `Stop-Process -Force` only if that doesn't finish within 8s) rather than
     just killing the process — this is deliberately the same mechanism a user manually
@@ -158,8 +183,8 @@ itself if anything here goes stale.
        whatever error killed it) simply ceased to exist the instant the process exited. Fixed
        by adding `-RedirectStandardOutput`/`-RedirectStandardError` to the `Start-Process`
        call, writing to `%TEMP%\karaoke-server-stdout.log`/`-stderr.log` (overwritten each
-       launch) — these persist past the process exiting, and the new **Show server log** menu
-       item opens whichever one has content. Confirmed working end to end against a real
+       launch) — these persist past the process exiting, and the **Show console output** menu
+       item (see above) live-tails them. Confirmed working end to end against a real
        decoy Node process that deliberately throws after 3 seconds: the crash was detected via
        the shared timer within one tick, the tray auto-quit cleanly with a balloon naming the
        elapsed time and pointing at the stderr log, and the log file contained the real
