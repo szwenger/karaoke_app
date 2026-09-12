@@ -197,6 +197,22 @@ function Show-ServerLog {
     }
 }
 
+function Open-ControlCenter {
+    $serverProc.Refresh()
+    if ($serverProc.HasExited) {
+        [System.Windows.Forms.MessageBox]::Show("The server isn't running anymore.", "Karaoke Server", `
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+        return
+    }
+    try {
+        Start-Process "http://localhost:$Port/"
+    } catch {
+        Log "Open-ControlCenter failed: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show("Couldn't open the control center page: $($_.Exception.Message)", `
+            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+}
+
 function Show-AdminPin {
     try {
         $info = Invoke-RestMethod -Uri "http://localhost:$Port/api/admin/display-info" -TimeoutSec 3
@@ -241,6 +257,7 @@ function Invoke-Quit {
 }
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+[void]$menu.Items.Add("Open control center", $null, { Open-ControlCenter })
 [void]$menu.Items.Add("Show console", $null, { Show-Console })
 [void]$menu.Items.Add("Show server log", $null, { Show-ServerLog })
 [void]$menu.Items.Add("Show admin PIN", $null, { Show-AdminPin })

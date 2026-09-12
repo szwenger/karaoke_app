@@ -107,7 +107,10 @@ itself if anything here goes stale.
     and posting `WM_CLOSE` both terminated the process *and* was confirmed to trigger a real
     `SIGHUP` handler registered in that test process first — the same signal
     `src/server.js`'s own shutdown handler listens for (see the mpv process entry below).
-  - Right-click menu: **Show console** (`ShowWindow(hwnd, SW_SHOW)` +
+  - Right-click menu: **Open control center** (added by explicit request, "add a way to
+    reopen the browser page if accidentally closed" — just re-runs the same
+    `Start-Process "http://localhost:$Port/"` call the auto-open path already uses), **Show
+    console** (`ShowWindow(hwnd, SW_SHOW)` +
     `SetForegroundWindow` — reveals the exact same real node console, not a log copy),
     **Show server log** (opens whichever of the two redirected stdout/stderr log files below
     actually has content, in Notepad), **Show admin PIN** (calls the existing public
