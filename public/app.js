@@ -36,6 +36,18 @@
     return song.artist ? `${song.artist} — ${song.title}` : song.title;
   }
 
+  // mm:ss, used by the desktop now-playing bar's seek readout (see
+  // renderNowPlaying below) — the mobile bar has no room for it and never
+  // calls this. Floors/clamps so a slightly-stale elapsed computation (the
+  // interval tick and the actual clock drifting a few ms apart) never
+  // renders a negative or fractional value.
+  function formatDuration(totalSeconds) {
+    const s = Math.max(0, Math.floor(totalSeconds || 0));
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${m}:${String(sec).padStart(2, '0')}`;
+  }
+
   // Inline SVG (currentColor-filled, so theme/CSS color rules apply for
   // free) instead of emoji glyphs for the transport controls — emoji glyph
   // rendering/sizing is inconsistent across platforms and looked
@@ -61,7 +73,7 @@
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
-    module.exports = { escapeHtml, formatSpeed, formatKey, formatIntermission, songLabel };
+    module.exports = { escapeHtml, formatSpeed, formatKey, formatIntermission, formatDuration, songLabel };
     return;
   }
 
@@ -88,6 +100,17 @@
     isAdmin: false,
     adminToken: null,
   };
+
+  // Gates every desktop-only JS behavior below (keyboard shortcuts, the
+  // now-playing seek readout) — checked live at the moment each matters
+  // rather than cached once, so resizing across the 900px breakpoint (see
+  // styles.css's "Desktop browser layout" section) doesn't leave stale
+  // behavior from whichever width the page happened to load at. The mobile
+  // app experience must stay byte-for-byte as it was before this redesign,
+  // so nothing gated by this may run below the breakpoint.
+  function isDesktopLayout() {
+    return window.matchMedia('(min-width: 900px)').matches;
+  }
 
   // Reorder/remove are open to everyone unless an admin has restricted them
   // (see src/settings.js) — an admin can always use them regardless.
@@ -501,7 +524,6 @@
   function renderQueue() {
     const list = document.getElementById('queue-list');
     const empty = document.getElementById('queue-empty');
-    const countBadge = document.getElementById('queue-count');
 
     const showNowPlayingRow = Boolean(state.nowPlaying) && !state.settings.showNowPlayingBar;
     const nowPlayingRowHtml = showNowPlayingRow ? renderNowPlayingQueueRow(state.nowPlaying) : '';
@@ -523,8 +545,15 @@
       .join('');
 
     empty.hidden = state.queue.length > 0 || showNowPlayingRow;
-    countBadge.hidden = state.queue.length === 0;
-    countBadge.textContent = String(state.queue.length);
+    // Two badges share this count: the mobile tab button's (#queue-count)
+    // and the desktop column heading's (#queue-count-desktop, see
+    // index.html/styles.css) — only one of the two is ever visible at a
+    // given width, but both stay in sync so neither goes stale when the
+    // viewport crosses the breakpoint.
+    document.querySelectorAll('.queue-count-badge').forEach((badge) => {
+      badge.hidden = state.queue.length === 0;
+      badge.textContent = String(state.queue.length);
+    });
 
     const controlsVisible = queueControlsVisible();
     document.body.classList.toggle('queue-controls-visible', controlsVisible);
@@ -617,6 +646,37 @@
 
   // ---- Now playing (bottom bar) ----
 
+  // Desktop-only seek readout (see index.html/styles.css — "there is no
+  // room for [this] on a phone"). Ticks from state.nowPlaying.startedAt
+  // (already broadcast for every platform) rather than trusting a single
+  // snapshot, so the elapsed time keeps advancing between WS messages.
+  // Degrades to elapsed-only, no fill/total, when the song's probed
+  // duration is unknown (src/songIndex.js — not every file has one) —
+  // never fakes a fraction it doesn't actually know.
+  let nowPlayingSeekInterval = null;
+
+  function updateNowPlayingSeek() {
+    const seek = document.getElementById('now-playing-seek');
+    const song = state.nowPlaying;
+    if (!song) {
+      seek.hidden = true;
+      return;
+    }
+    seek.hidden = false;
+    const elapsedSeconds = (Date.now() - song.startedAt) / 1000;
+    document.getElementById('now-playing-elapsed').textContent = formatDuration(elapsedSeconds);
+    const fill = document.getElementById('now-playing-seek-fill');
+    const totalEl = document.getElementById('now-playing-total');
+    if (song.duration) {
+      totalEl.hidden = false;
+      totalEl.textContent = formatDuration(song.duration);
+      fill.style.width = `${Math.min(100, (elapsedSeconds / song.duration) * 100)}%`;
+    } else {
+      totalEl.hidden = true;
+      fill.style.width = '0%';
+    }
+  }
+
   function renderNowPlaying() {
     const bar = document.getElementById('now-playing-bar');
     const thumb = document.getElementById('now-playing-thumb');
@@ -629,6 +689,11 @@
     document.body.classList.toggle('now-playing-bar-visible', Boolean(song) && state.settings.showNowPlayingBar);
     bar.hidden = !song || !state.settings.showNowPlayingBar;
     skipButton.innerHTML = ICONS.skip;
+
+    updateNowPlayingSeek();
+    clearInterval(nowPlayingSeekInterval);
+    if (song) nowPlayingSeekInterval = setInterval(updateNowPlayingSeek, 1000);
+
     if (!song) {
       skipButton.disabled = true;
       playPauseButton.disabled = true;
@@ -712,9 +777,19 @@
 
   function updateConnectionDot() {
     const dot = document.getElementById('connection-dot');
+    const pill = document.getElementById('connection-pill');
+    const label = document.getElementById('connection-label');
+    const text = t(state.connected ? 'connection.connected' : 'connection.disconnected');
     dot.classList.toggle('connected', state.connected);
     dot.classList.toggle('disconnected', !state.connected);
-    dot.title = t(state.connected ? 'connection.connected' : 'connection.disconnected');
+    dot.title = text;
+    // pill/label are only ever actually visible on desktop (see
+    // styles.css's "Desktop browser layout" section) — kept in sync
+    // unconditionally anyway since that's simpler than branching on
+    // viewport width here, and has no visible/functional effect on mobile.
+    pill.classList.toggle('connected', state.connected);
+    pill.classList.toggle('disconnected', !state.connected);
+    label.textContent = text;
   }
 
   function connectWebSocket() {
@@ -1397,6 +1472,49 @@
     });
   }
 
+  // ---- Desktop keyboard shortcuts ----
+  //
+  // Per the desktop layout spec's "Keyboard, desktop only" list. Every
+  // handler re-checks isDesktopLayout() itself (rather than gating the
+  // listener registration once) so resizing across the breakpoint can't
+  // leave stale behavior either way — and so this is provably a no-op on
+  // mobile at every point in time, not just at page load.
+
+  function closeTopmostOverlay() {
+    const openOverlay = document.querySelector('.modal-overlay:not([hidden])');
+    if (openOverlay) openOverlay.hidden = true;
+  }
+
+  function initDesktopShortcuts() {
+    document.addEventListener('keydown', (e) => {
+      if (!isDesktopLayout()) return;
+      const target = e.target;
+      const isTyping = Boolean(target) && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (e.key === '/' && !isTyping) {
+        e.preventDefault(); // also Firefox's own quick-find shortcut otherwise
+        document.getElementById('search-input').focus();
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        const searchInput = document.getElementById('search-input');
+        if (document.activeElement === searchInput && searchInput.value) {
+          searchInput.value = '';
+          searchInput.dispatchEvent(new Event('input'));
+          return;
+        }
+        closeTopmostOverlay();
+        return;
+      }
+
+      if (e.code === 'Space' && !isTyping && playbackControlsVisible()) {
+        e.preventDefault(); // default is page-scroll
+        togglePause();
+      }
+    });
+  }
+
   // ---- Init ----
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -1415,6 +1533,7 @@
     initAdminSettings();
     initQrModal();
     initInstallBanner();
+    initDesktopShortcuts();
     renderSearchResults([]);
     renderNowPlaying();
     updateConnectionDot();

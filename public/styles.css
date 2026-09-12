@@ -1399,3 +1399,340 @@ body.now-playing-bar-visible .toast {
   object-fit: cover;
   display: block;
 }
+
+/* ---------------------------------------------------------------------
+   Desktop browser layout (≥900px) — turn 3 of the "Karaoke Queue
+   Redesign" Claude Design canvas handoff, implemented for the desktop
+   browser use case only. Every rule in this section either lives inside
+   a min-width media query or targets a brand-new element that defaults
+   to invisible/inert, so nothing here changes how the app looks or
+   behaves below 900px — the existing "Warm Room" mobile experience
+   (see this file's top section) is untouched by this block. Breakpoints
+   and behaviour changes follow the handoff's own "Desktop deltas" spec
+   card (turn 3, option 3c) literally: <900px mobile unchanged, ≥900px a
+   two-column grid replaces the Search/Queue tabs, ≥1100px the results
+   list itself goes two columns once there's room for it.
+
+   Real-usage correction (2026-09-12), found from the user's own screenshot
+   on a real wide monitor, not by review: this section originally capped
+   main/.app-header/.now-playing-bar to max-width:1280px and centered them
+   — an invented constraint with no basis in the source design canvas.
+   Turn 3's 1180px mockup is just a representative browser-window
+   screenshot; the two-column grid inside it already fills that window
+   edge to edge, with no cap. Removed the cap everywhere it was applied so
+   the layout genuinely fills a real, wider monitor the way the mockup
+   fills its own frame. Also found and fixed a real CSS Grid "blowout":
+   this section's bare `1fr` tracks (main's own columns, and the nested
+   #search-results/#youtube-results columns) default their minimum width
+   to their content's min-content size, not 0 — real, longer YouTube
+   titles and more results (not this file's own short verification
+   fixtures, which never caught this) pushed a nested grid's min-content
+   size wide enough to force the whole page past the viewport width,
+   which is what the user saw as horizontal scrolling after a YouTube
+   search. Fixed by using `minmax(0, 1fr)` everywhere a track needs to be
+   genuinely shrinkable. Finally, main/.tab-panel and each column's
+   primary visible child (the results/queue list, or its empty-state
+   placeholder) now stretch via flexbox to fill the real remaining
+   viewport height instead of sizing to their own content and leaving a
+   bare page-background gap below a short list.
+   --------------------------------------------------------------------- */
+
+/* New elements default to "not there at all" so they render identically
+   on mobile regardless of [hidden] toggling in app.js — the media query
+   below is what actually reveals them. */
+.queue-column-heading {
+  display: none;
+}
+
+.now-playing-seek {
+  display: none;
+}
+
+/* [hidden] is UA-origin CSS; an author rule that redeclares `display`
+   (the desktop override below does, to turn this into a flex row) always
+   wins over it regardless of specificity — see this file's/CLAUDE.md's
+   documented [hidden]-vs-own-display gotcha. Stated unconditionally, not
+   inside the media query, so it holds however this is reached. */
+.now-playing-seek[hidden] {
+  display: none;
+}
+
+.connection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.connection-label {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  /* ---- Shell: Search and Queue stop being tabs; both columns are live
+     at once (see the handoff's "Behaviour changes" list). ---- */
+  .tab-bar {
+    display: none;
+  }
+
+  /* Lets main flex to fill the real remaining viewport height below the
+     header (see the "Real-usage correction" note above) instead of
+     sizing to its own content. A real, found-by-testing bug on the way
+     here: min-height:100vh is only a floor, not a ceiling — it never
+     actually constrains body, so a long queue just grew body (and the
+     whole page) taller instead of ever giving main a real budget to
+     shrink to and scroll within. height:100vh is a definite size, which
+     is what flex-shrink further down this chain actually needs to have
+     something to shrink against. */
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    /* Without this, the grid's implicit row defaults to auto (sized to
+       its tallest column's own content) regardless of main's flexed
+       height below — a real, found-by-testing bug: a queue long enough to
+       need its own internal scroll instead grew the whole page past the
+       viewport, because the row itself never shrank to match main's real
+       height in the first place. minmax(0, 1fr) is the same fix as the
+       column blowout above, just on the row axis. */
+    grid-template-rows: minmax(0, 1fr);
+    gap: 1.5rem;
+    padding: 1.375rem 1.75rem 1.625rem;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Overrides .tab-panel.active's own display — both panels show
+     regardless of which tab JS still privately considers "active"
+     (nothing un-wires that state, it's just no longer visually relevant
+     once the tab bar itself is hidden above). flex column (not block) so
+     each column's primary child can flex/scroll to fill main's now-real
+     height — see the #search-results/#queue-list rule further down. */
+  .tab-panel,
+  .tab-panel.active {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .app-header {
+    flex-shrink: 0;
+  }
+
+  /* ---- Connection pill: "there is width for the word" on a laptop ---- */
+  .connection-pill {
+    gap: 0.5rem;
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+    border-radius: 999px;
+    padding: 0.45rem 0.8rem;
+  }
+
+  .connection-pill.disconnected {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+
+  .connection-label {
+    display: inline;
+    font-family: "Space Mono", monospace;
+    font-weight: 700;
+    font-size: 0.6rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ok);
+  }
+
+  .connection-pill.disconnected .connection-label {
+    color: var(--danger);
+  }
+
+  /* ---- Queue column heading: the badge's new home now that the tab
+     button carrying it is hidden above ("Queue keeps its badge as a
+     count next to the column heading, so the number stays visible
+     without a tab") ---- */
+  .queue-column-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0 0.25rem;
+    margin-bottom: 0.75rem;
+    font-family: Unbounded, sans-serif;
+    font-weight: 800;
+    font-size: 0.95rem;
+    letter-spacing: -0.01em;
+  }
+
+  /* ---- Now-playing bar: spans the window, transport centres in the
+     space between the song info and the new seek readout. ---- */
+  .now-playing-bar-info {
+    max-width: 20rem;
+  }
+
+  .now-playing-bar-controls {
+    margin: 0 auto;
+  }
+
+  .now-playing-seek {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-shrink: 0;
+    font-family: "Space Mono", monospace;
+    font-size: 0.7rem;
+    color: var(--text-dim);
+  }
+
+  .now-playing-seek-time {
+    min-width: 2.4em;
+    text-align: center;
+  }
+
+  .now-playing-seek-track {
+    position: relative;
+    width: 11rem;
+    height: 0.375rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    flex-shrink: 0;
+  }
+
+  .now-playing-seek-fill {
+    position: absolute;
+    inset: 0;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  /* ---- Party settings: a 420px right drawer instead of a bottom sheet
+     ("the sheet's internals are unchanged") ---- */
+  #settings-modal {
+    align-items: stretch;
+    justify-content: flex-end;
+    background: rgba(43, 34, 22, 0.32);
+  }
+
+  #settings-modal .settings-sheet {
+    width: 420px;
+    max-width: 420px;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 28px 0 0 28px;
+  }
+
+  #settings-modal .settings-sheet-handle {
+    display: none; /* a drawer, not a bottom sheet — nothing to swipe down */
+  }
+
+  /* ---- Personal settings: a 360px popover anchored under the avatar,
+     not a drawer — "it is short and belongs to that button" ---- */
+  #account-modal {
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 78px 24px 0 0;
+    background: transparent;
+  }
+
+  #account-modal .settings-sheet {
+    width: 360px;
+    max-width: 360px;
+    max-height: calc(100vh - 100px);
+    border-radius: 26px;
+  }
+
+  #account-modal .settings-sheet-handle {
+    display: none; /* a popover, not a bottom sheet */
+  }
+
+  /* "Avatar grid is 5 columns on desktop, 4 on mobile" */
+  #account-modal .avatar-grid {
+    grid-template-columns: repeat(5, 1fr);
+  }
+
+  /* ---- Fill the column, don't just sit at its top (see the "Real-usage
+     correction" note above). #tab-search/#tab-queue are stretched by
+     main's grid to span its full (now-real) height; whichever of these is
+     actually visible in a given column grows to fill that height, scrolling
+     internally if its own content doesn't fit, instead of leaving a bare
+     page-background gap below a short list or growing the whole page taller
+     than the viewport. Hidden siblings ([hidden] -> display:none) simply
+     don't compete for the grown space, so the one visible child always gets
+     it — except the real, accepted case of #search-empty's "Search
+     YouTube?" prompt and a populated #youtube-results both being visible at
+     once, where they fairly share it.
+
+     #search-results/#youtube-results/#queue-list are never actually given
+     [hidden] when there's nothing to show (see renderSearchResults()/
+     renderQueue() in app.js) — they're just left as an empty <ul>, sitting
+     alongside their .empty-state sibling which IS hidden/shown. An empty
+     <ul> with flex:1 same as its .empty-state sibling would just split the
+     grown space between an invisible box and the actual placeholder card,
+     starving the card — found exactly this way, via a real empty-queue
+     screenshot (the "Queue is empty" card only filled about 40% of the
+     column). :not(:empty) keys off that same real DOM state to give the
+     grow space entirely to whichever one actually has content. */
+  #search-results:not(:empty),
+  #youtube-results:not(:empty),
+  #queue-list:not(:empty),
+  .empty-state {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  #search-results,
+  #youtube-results,
+  #queue-list {
+    overflow-y: auto;
+  }
+
+  .empty-state {
+    justify-content: center;
+  }
+}
+
+/* Rows get a hover lift — desktop pointer only, deliberately excluded even
+   from a touch device that happens to be ≥900px wide (a tablet), since a
+   touch tap has no hover state to begin with and this must never become a
+   mobile behaviour change. */
+@media (min-width: 900px) and (hover: hover) {
+  .song-item {
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .song-item:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 3px rgba(60, 48, 30, 0.07), 0 16px 30px -16px rgba(60, 48, 30, 0.45);
+  }
+
+  :root[data-theme="dark"] .song-item:hover {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .song-item:hover {
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
+    }
+  }
+}
+
+/* "results grid 2 columns ≥1100px, 1 below" — scoped to the two actual
+   results lists, not the shared .song-list class, so the 400px-wide Queue
+   column (which reuses that same class) never goes two-up regardless of
+   viewport width. */
+@media (min-width: 1100px) {
+  #search-results,
+  #youtube-results {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+
+  /* Same [hidden]-vs-own-display gotcha as .now-playing-seek above —
+     #youtube-results is toggled via the hidden attribute in app.js. */
+  #search-results[hidden],
+  #youtube-results[hidden] {
+    display: none;
+  }
+}
