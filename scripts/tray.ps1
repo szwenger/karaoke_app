@@ -8,16 +8,51 @@
 # Every step logs to %TEMP%\karaoke-tray.log - added after a real first
 # launch got node/mpv running but produced no tray icon and no browser open,
 # with nothing to diagnose it by (see CLAUDE.md's launch.bat entry for the
-# full story). Each non-essential step (finding the server's console handle,
-# loading the tray icon image, opening the browser) is now wrapped so a
-# failure there is logged and degraded past, rather than silently aborting
-# everything after it the way one shared try/catch block used to.
+# full story).
+#
+# Second real bug, found via that log on the very next test: the server
+# process was actually CRASHING about 108 seconds into boot, well before the
+# 5-minute readiness deadline - but because node was started with
+# -WindowStyle Hidden and no output redirection, whatever it printed on its
+# way down vanished the instant its (never-shown) console closed with it.
+# There was no way to know it had crashed rather than genuinely just being
+# slow, and the tray icon itself didn't even exist yet at that point (it used
+# to only appear after the whole readiness wait finished) so there was
+# nothing to interact with either. Fixed by redirecting stdout/stderr to
+# persistent log files from the moment the process starts, and by rebuilding
+# the whole startup sequence around one WinForms Timer (ticking once
+# Application.Run() begins, which now happens right after node starts, not
+# after up to 5 minutes of blocking synchronous waiting) instead of a
+# synchronous wait loop that ran - and blocked the tray from existing at all
+# - before Application.Run() was ever reached.
 
 $LogPath = Join-Path $env:TEMP "karaoke-tray.log"
+$ServerStdoutLog = Join-Path $env:TEMP "karaoke-server-stdout.log"
+$ServerStderrLog = Join-Path $env:TEMP "karaoke-server-stderr.log"
 function Log($msg) {
     try { Add-Content -Path $LogPath -Value "$(Get-Date -Format o) $msg" -ErrorAction SilentlyContinue } catch {}
 }
 Log "=== tray.ps1 starting, PID=$PID ==="
+
+# The THIRD real bug in this file, and the actual explanation for the very
+# first "server/mpv running fine but no browser auto-open" report: this
+# process has no console at all (launched via launch-tray-hidden.vbs's
+# WScript.Shell.Run(cmd, 0, False), which - unlike Start-Process -WindowStyle
+# Hidden elsewhere in this file - doesn't even allocate a hidden one). By
+# default Invoke-WebRequest/Invoke-RestMethod render a progress bar via
+# Write-Progress, which queries the console's output-buffer info to do so -
+# with no console to query, that throws ("The handle is invalid... while
+# getting console output buffer information"), on every single call, every
+# time. That exception was swallowed by an empty `catch {}` around the
+# readiness poll, so it silently never succeeded no matter how long the real
+# server had already been up and answering - confirmed directly in this
+# session with a real decoy HTTP server: `curl`/a normal interactive
+# PowerShell session both got a real 200 from it instantly, while the exact
+# same Invoke-WebRequest call run from inside a console-less process threw
+# this every time. $ProgressPreference = 'SilentlyContinue' is the standard,
+# documented fix - it skips Write-Progress entirely, so nothing ever touches
+# the (nonexistent) console.
+$ProgressPreference = 'SilentlyContinue'
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -79,6 +114,13 @@ function Get-ConsoleHandle([int]$processId) {
 
 # --- Start the real server. This step is essential - if it fails, there is
 # nothing for the tray to control, so this is the one place that aborts. ---
+# stdout/stderr are redirected to plain files rather than left attached to
+# the (hidden, never shown) console: a hidden console's buffer disappears the
+# instant the process exits, which is exactly what made the second real bug
+# above undiagnosable - the crash reason was real output that no longer
+# existed anywhere by the time anyone could look. These files persist past
+# the process exiting and are reused (overwritten) on every launch.
+try { Remove-Item $ServerStdoutLog, $ServerStderrLog -ErrorAction SilentlyContinue } catch {}
 try {
     # Started genuinely hidden from creation (-WindowStyle Hidden on
     # Start-Process reliably suppresses a plain console app's window with no
@@ -88,51 +130,21 @@ try {
     # below no longer depends on it ever having been visible, since
     # Get-ConsoleHandle above doesn't need that.
     $serverProc = Start-Process -FilePath "node" -ArgumentList "src/server.js" `
-        -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru
+        -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $ServerStdoutLog -RedirectStandardError $ServerStderrLog
     Log "node started, PID=$($serverProc.Id)"
 } catch {
     Show-FatalError("Couldn't start the karaoke server:`n$($_.Exception.Message)")
     exit 1
 }
 
-# --- Everything below is best-effort: a failure in any one of these must
-# not prevent the tray icon itself from appearing. ---
-
-$serverHwnd = [IntPtr]::Zero
-try {
-    $handleDeadline = (Get-Date).AddSeconds(15)
-    while ($serverHwnd -eq [IntPtr]::Zero -and (Get-Date) -lt $handleDeadline) {
-        Start-Sleep -Milliseconds 200
-        $serverProc.Refresh()
-        if ($serverProc.HasExited) { Log "server exited while looking for its console handle"; break }
-        $serverHwnd = Get-ConsoleHandle $serverProc.Id
-    }
-    Log "console handle search done, hwnd=$serverHwnd"
-} catch {
-    Log "handle search threw: $($_.Exception.Message)"
-}
-# If the handle never showed up, the console still exists somewhere -
-# "Show console"/Quit below just no-op or fall back to Stop-Process; this
-# isn't fatal, so keep going rather than aborting the whole tray.
-
-$ready = $false
-try {
-    # Same readiness wait launch.bat used to do with a curl loop - a large
-    # MEDIA_DIR scan can take minutes before the app is actually reachable.
-    $pollDeadline = (Get-Date).AddMinutes(5)
-    while ((Get-Date) -lt $pollDeadline) {
-        if ($serverProc.HasExited) { Log "server exited while polling for readiness"; break }
-        try {
-            $resp = Invoke-WebRequest -Uri "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 3
-            if ($resp.StatusCode -eq 200) { $ready = $true; break }
-        } catch {}
-        Start-Sleep -Seconds 2
-    }
-    Log "readiness poll done, ready=$ready"
-} catch {
-    Log "readiness poll threw: $($_.Exception.Message)"
-}
-
+# --- Tray icon: created immediately, before we know anything about whether
+# the server is actually up yet, so there's always something to right-click
+# (Show console/Show server log/Quit) even if boot is slow or crashes. This
+# used to only appear after a synchronous wait for readiness that could take
+# up to 5 minutes and ran before Application.Run() was ever called - so the
+# icon didn't exist yet, and even if it had, nothing would have been pumping
+# its window messages to make it respond to clicks. ---
 $icon = New-Object System.Windows.Forms.NotifyIcon
 try {
     $iconBitmap = New-Object System.Drawing.Bitmap((Join-Path $RepoRoot "public\icons\favicon-32.png"))
@@ -141,24 +153,15 @@ try {
     Log "custom icon failed to load, falling back to a system icon: $($_.Exception.Message)"
     $icon.Icon = [System.Drawing.SystemIcons]::Application
 }
-$icon.Text = "Karaoke Server"
+$icon.Text = "Karaoke Server (starting...)"
 $icon.Visible = $true
 Log "tray icon set visible"
 
-try {
-    if ($ready) {
-        Start-Process "http://localhost:$Port/"
-        Log "browser opened"
-        $icon.ShowBalloonTip(3000, "Karaoke Server", "Running - right-click this icon for options.", `
-            [System.Windows.Forms.ToolTipIcon]::Info)
-    } else {
-        $icon.ShowBalloonTip(6000, "Karaoke Server", `
-            "Still not reachable after 5 minutes. Right-click and choose Show console to check for errors.", `
-            [System.Windows.Forms.ToolTipIcon]::Warning)
-    }
-} catch {
-    Log "browser-open/balloon step threw: $($_.Exception.Message)"
-}
+$script:serverHwnd = [IntPtr]::Zero
+$script:ready = $false
+$script:quitting = $false
+$script:timeoutWarned = $false
+$script:startedAt = Get-Date
 
 function Show-Console {
     $serverProc.Refresh()
@@ -167,13 +170,30 @@ function Show-Console {
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
-    if ($serverHwnd -eq [IntPtr]::Zero) { $serverHwnd = Get-ConsoleHandle $serverProc.Id }
-    if ($serverHwnd -ne [IntPtr]::Zero) {
-        [KaraokeTrayWin32]::ShowWindow($serverHwnd, $SW_SHOW) | Out-Null
-        [KaraokeTrayWin32]::SetForegroundWindow($serverHwnd) | Out-Null
+    if ($script:serverHwnd -eq [IntPtr]::Zero) { $script:serverHwnd = Get-ConsoleHandle $serverProc.Id }
+    if ($script:serverHwnd -ne [IntPtr]::Zero) {
+        [KaraokeTrayWin32]::ShowWindow($script:serverHwnd, $SW_SHOW) | Out-Null
+        [KaraokeTrayWin32]::SetForegroundWindow($script:serverHwnd) | Out-Null
     } else {
         [System.Windows.Forms.MessageBox]::Show("Couldn't find the server's console window. See $LogPath for details.", `
             "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+}
+
+function Show-ServerLog {
+    # Two separate files (Start-Process can't redirect both streams to the
+    # same file) - open whichever ones actually exist/have content so this
+    # doesn't just pop up two empty Notepad windows on a clean run.
+    $opened = $false
+    foreach ($logFile in @($ServerStderrLog, $ServerStdoutLog)) {
+        if ((Test-Path $logFile) -and (Get-Item $logFile).Length -gt 0) {
+            Start-Process notepad.exe $logFile
+            $opened = $true
+        }
+    }
+    if (-not $opened) {
+        [System.Windows.Forms.MessageBox]::Show("No server output logged yet.`n`nStdout: $ServerStdoutLog`nStderr: $ServerStderrLog", `
+            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     }
 }
 
@@ -196,7 +216,6 @@ function Open-ConfigFile {
     Start-Process notepad.exe $configPath
 }
 
-$script:quitting = $false
 function Invoke-Quit {
     $script:quitting = $true
     $icon.Visible = $false
@@ -208,8 +227,8 @@ function Invoke-Quit {
         # a clean stopMpv()+server.close() shutdown (see CLAUDE.md). Only
         # force-kill if that somehow doesn't finish in time, or if no
         # console handle was ever found to close in the first place.
-        if ($serverHwnd -ne [IntPtr]::Zero) {
-            [KaraokeTrayWin32]::PostMessage($serverHwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        if ($script:serverHwnd -ne [IntPtr]::Zero) {
+            [KaraokeTrayWin32]::PostMessage($script:serverHwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         }
         $exited = $serverProc.WaitForExit(8000)
         if (-not $exited) {
@@ -223,6 +242,7 @@ function Invoke-Quit {
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Show console", $null, { Show-Console })
+[void]$menu.Items.Add("Show server log", $null, { Show-ServerLog })
 [void]$menu.Items.Add("Show admin PIN", $null, { Show-AdminPin })
 [void]$menu.Items.Add("Open config file", $null, { Open-ConfigFile })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
@@ -230,21 +250,72 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $icon.ContextMenuStrip = $menu
 $icon.add_DoubleClick({ Show-Console })
 
-# If the server process ever dies on its own (crash, or someone closed its
-# console directly instead of using Quit), don't leave a tray icon sitting
-# there controlling nothing - same graceful-degradation instinct as
-# everything else in this app.
-$watchdog = New-Object System.Windows.Forms.Timer
-$watchdog.Interval = 3000
-$watchdog.add_Tick({
+# --- One timer drives the whole rest of the lifecycle, ticking only once
+# Application.Run() actually starts pumping messages below - this replaces
+# both the old synchronous "wait up to 5 minutes for readiness" loop (which
+# blocked the tray from existing at all) and the old separate watchdog timer
+# (which only ever checked for a post-boot crash) with a single state
+# machine that handles "still booting", "just became ready", and "died at
+# any point, boot or later" the same way. ---
+$pollTimer = New-Object System.Windows.Forms.Timer
+$pollTimer.Interval = 2000
+$pollTimer.add_Tick({
     $serverProc.Refresh()
-    if (-not $script:quitting -and $serverProc.HasExited) {
-        Log "server process exited on its own; auto-quitting tray"
+
+    if ($serverProc.HasExited) {
+        if ($script:quitting) { return } # Invoke-Quit already handles its own shutdown/messaging
+        $pollTimer.Stop()
+        $elapsed = [int]((Get-Date) - $script:startedAt).TotalSeconds
+        # $serverProc.ExitCode is unreliable (comes back blank) specifically
+        # when Start-Process was given -RedirectStandardOutput/-Error, as it
+        # is here - confirmed directly against a real node process in this
+        # session (present and correct with no redirection, blank with it,
+        # regardless of -WindowStyle). Not worth chasing further: just don't
+        # show a number when there isn't a trustworthy one, rather than
+        # printing a misleading blank "(exit code )".
+        $exitCodeSuffix = if ($null -ne $serverProc.ExitCode) { " (exit code $($serverProc.ExitCode))" } else { "" }
+        Log "server process exited on its own after ${elapsed}s${exitCodeSuffix}; auto-quitting tray"
+        $icon.ShowBalloonTip(8000, "Karaoke Server", `
+            "The server stopped unexpectedly after ${elapsed}s${exitCodeSuffix}. " + `
+            "Check $ServerStderrLog for the reason.", [System.Windows.Forms.ToolTipIcon]::Error)
         $icon.Visible = $false
+        # Give the balloon a moment to actually be seen before the icon (and
+        # the message loop showing it) disappears.
+        Start-Sleep -Milliseconds 500
         [System.Windows.Forms.Application]::Exit()
+        return
+    }
+
+    if (-not $script:ready) {
+        if ($script:serverHwnd -eq [IntPtr]::Zero) { $script:serverHwnd = Get-ConsoleHandle $serverProc.Id }
+
+        try {
+            $resp = Invoke-WebRequest -Uri "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 3
+            if ($resp.StatusCode -eq 200) {
+                $script:ready = $true
+                Log "server ready"
+                $icon.Text = "Karaoke Server"
+                Start-Process "http://localhost:$Port/"
+                Log "browser opened"
+                $icon.ShowBalloonTip(3000, "Karaoke Server", "Running - right-click this icon for options.", `
+                    [System.Windows.Forms.ToolTipIcon]::Info)
+            }
+        } catch {}
+
+        if (-not $script:ready -and -not $script:timeoutWarned) {
+            $elapsed = (Get-Date) - $script:startedAt
+            if ($elapsed.TotalMinutes -ge 5) {
+                $script:timeoutWarned = $true
+                Log "still not ready after 5 minutes (still running, not crashed)"
+                $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                    "Still not reachable after 5 minutes, but the process is still running - a large media " + `
+                    "library scan can take a while. Right-click and choose Show server log to check progress.", `
+                    [System.Windows.Forms.ToolTipIcon]::Warning)
+            }
+        }
     }
 })
-$watchdog.Start()
+$pollTimer.Start()
 
 try {
     Log "entering Application.Run()"

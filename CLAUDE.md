@@ -109,13 +109,14 @@ itself if anything here goes stale.
     `src/server.js`'s own shutdown handler listens for (see the mpv process entry below).
   - Right-click menu: **Show console** (`ShowWindow(hwnd, SW_SHOW)` +
     `SetForegroundWindow` — reveals the exact same real node console, not a log copy),
-    **Show admin PIN** (calls the existing public `GET /api/admin/display-info` over
-    loopback and shows the `pin` field in a message box — no login needed, that route is
-    intentionally ungated, see the Admin auth entry below), **Open config file** (opens
-    `config.local.json`, seeding it from `config.example.json` first if a previous session
-    hasn't already, in Notepad), and **Quit**. A background watchdog timer also auto-quits
-    the tray itself if the server process ever dies on its own (crash, or someone closed its
-    console directly) rather than leaving an icon controlling nothing.
+    **Show server log** (opens whichever of the two redirected stdout/stderr log files below
+    actually has content, in Notepad), **Show admin PIN** (calls the existing public
+    `GET /api/admin/display-info` over loopback and shows the `pin` field in a message box —
+    no login needed, that route is intentionally ungated, see the Admin auth entry below),
+    **Open config file** (opens `config.local.json`, seeding it from `config.example.json`
+    first if a previous session hasn't already, in Notepad), and **Quit**. One `Timer` (see
+    below) also auto-quits the tray itself if the server process ever dies on its own (crash,
+    or someone closed its console directly) rather than leaving an icon controlling nothing.
   - **Quit posts a real `WM_CLOSE` message to the server's own cached console `hwnd`**
     (falling back to `Stop-Process -Force` only if that doesn't finish within 8s) rather than
     just killing the process — this is deliberately the same mechanism a user manually
@@ -127,41 +128,91 @@ itself if anything here goes stale.
     control-center browser tab, and mpv's own fullscreen window (see below) — the server
     itself now has no window at all by default (tray-icon-only), rather than the earlier
     minimized-but-still-a-window compromise.
-  - **A second real failure, on the very next real launch, that could not be reproduced in
-    the sandboxed session that "fixed" the first one**: with the `AttachConsole` fix above in
-    place, a real double-click started the server and mpv correctly (mpv's window opened and
-    kept auto-respawning when closed, exactly as designed for an *unexpected* exit — see the
-    mpv process entry below, this part was never broken) but **no tray icon ever appeared and
-    the browser never auto-opened** — the tray host apparently died somewhere between
-    starting node and reaching `Application.Run()`, with nothing to diagnose it by. Rebuilding
-    the exact same launch chain (`wscript` → hidden `powershell.exe` → `Start-Process node
-    -WindowStyle Hidden` → `AttachConsole` → `NotifyIcon`/`Application.Run()`) against a
-    harmless decoy script, from this same sandboxed session, **succeeded every time** — so the
-    root cause of this specific failure is still unconfirmed, not fixed by understanding it.
-    What changed instead: every step in `tray.ps1` now logs to `%TEMP%\karaoke-tray.log`, and
-    the previous single top-to-bottom `try`/`catch` (where a failure in *any* step — icon
-    loading, console-handle lookup, the readiness poll — silently aborted every step after it,
-    including ever showing the tray icon at all) is now split so only starting the server
-    itself is treated as fatal; everything after that (finding its console handle, loading the
-    custom icon vs. falling back to `[System.Drawing.SystemIcons]::Application`, opening the
-    browser) is independently wrapped and logged, so a failure in one no longer takes out the
-    whole tray. **If this happens again, read `%TEMP%\karaoke-tray.log` first** — it will say
-    exactly which step didn't complete, which this session never had.
+  - **Second and third real bugs, found across two more real launches after the
+    `AttachConsole` fix above shipped — both now root-caused, fixed, and confirmed against
+    real decoy processes in this same sandboxed session (not just theorized).** The first
+    version of this section said the second bug's cause was unconfirmed; it no longer is —
+    reading the actual evidence (`%TEMP%\karaoke-tray.log` from the user's own real failed
+    launch, plus reproducing the mechanism directly) found both:
+    1. **The tray icon didn't exist until *after* the readiness poll finished** (which could
+       take up to 5 minutes) — the whole "start node → find its console handle → poll for
+       HTTP readiness" sequence used to run synchronously, top to bottom, *before*
+       `Application.Run()` was ever called, so neither the icon nor a responsive message loop
+       existed yet during that whole window. Fixed by restructuring the entire post-start
+       sequence around a single `System.Windows.Forms.Timer` (2s interval) that only starts
+       ticking once `Application.Run()` begins — the icon itself is now created and made
+       `Visible` immediately after starting node, so there's always something to right-click
+       within well under a second of launch, not minutes later (or never, if the server never
+       became reachable). This same timer's tick handler is now also what detects a post-boot
+       crash (folding in what used to be a separate watchdog `Timer`) — one state machine for
+       "still booting" / "just became ready" / "died at any point" instead of two separate
+       mechanisms that only covered part of the timeline each.
+    2. **The server process was actually *crashing* partway through boot, and there was no
+       way to know it** — confirmed directly from a real user's `%TEMP%\karaoke-tray.log`:
+       node started, then `HasExited` flipped true about 108 seconds later, with **zero**
+       diagnostic information available, because the server was started fully hidden with no
+       output redirection — its console (and everything ever printed to it, including
+       whatever error killed it) simply ceased to exist the instant the process exited. Fixed
+       by adding `-RedirectStandardOutput`/`-RedirectStandardError` to the `Start-Process`
+       call, writing to `%TEMP%\karaoke-server-stdout.log`/`-stderr.log` (overwritten each
+       launch) — these persist past the process exiting, and the new **Show server log** menu
+       item opens whichever one has content. Confirmed working end to end against a real
+       decoy Node process that deliberately throws after 3 seconds: the crash was detected via
+       the shared timer within one tick, the tray auto-quit cleanly with a balloon naming the
+       elapsed time and pointing at the stderr log, and the log file contained the real
+       stack trace. One related quirk found and worked around while verifying this:
+       `$serverProc.ExitCode` reads back **blank**, reliably and reproducibly, specifically
+       *because* `-RedirectStandardOutput`/`-Error` were added (confirmed side by side: same
+       process, same crash, exit code present and correct with no redirection, blank with it,
+       regardless of `-WindowStyle`) — not worth chasing further, the tray message just omits
+       the "(exit code N)" parenthetical when it isn't trustworthy rather than showing a
+       misleading blank one.
+    3. **The actual, root-cause explanation for the very first "server and mpv running fine,
+       but no tray icon and no browser auto-open" report** (bug 2 above) — found by writing a
+       real decoy HTTP server, confirming it answered `curl`/an ordinary interactive
+       PowerShell session with a real 200 instantly, and then discovering the *exact same*
+       `Invoke-WebRequest` call made from inside this hidden tray process threw, every single
+       time: `"The handle is invalid" ... while getting console output buffer information"`.
+       Root cause: `launch-tray-hidden.vbs`'s `WScript.Shell.Run(cmd, 0, False)` doesn't just
+       hide this process's window, it gives it **no console at all** (unlike
+       `Start-Process -WindowStyle Hidden` elsewhere in this file, which still allocates a
+       hidden one) — and `Invoke-WebRequest`/`Invoke-RestMethod` render a progress bar via
+       `Write-Progress` by default, which queries the console's output-buffer info to do so.
+       With no console to query, that call throws, on every attempt, forever — and the
+       readiness-poll loop's `catch {}` was empty, so this failure was completely silent: the
+       real server could have been up and answering for the entire 5-minute poll window and
+       the tray would never have noticed. Fixed with the standard, documented fix for exactly
+       this class of error: `$ProgressPreference = 'SilentlyContinue'`, set once near the top
+       of the file, before anything else runs — confirmed live: the identical decoy setup that
+       reliably reproduced the failure started reporting `ready`/opening the browser within
+       one 2-second tick once this one line was added, no other change needed. This is very
+       likely what the *original* pre-`AttachConsole`-fix reports were hitting too, alongside
+       whatever the visible-console bug was separately causing — a console-less
+       `Invoke-WebRequest` call has never worked in this file, from the very first version.
   - **Also found the same evening, and unrelated to this file specifically**: with no tray
     icon to Quit from, the user had no way to stop `mpv`'s auto-respawn (see the mpv process
     entry below) short of Task Manager — a real gap in this feature's failure mode that's
     worth keeping in mind for any future change here: **a tray-only UI must have some
-    fallback the user can reach even when the tray icon itself fails to appear.** Nothing has
-    been changed to address this yet; whoever picks this up next should consider it.
-  - **Partially verified, not fully end-to-end**: the console-hide/show/close mechanism
-    (hidden creation, `AttachConsole` handle discovery, `ShowWindow`, `PostMessage` `WM_CLOSE`
-    → real `SIGHUP`) was confirmed live, repeatedly, against real hidden `node.exe`/`cmd.exe`
-    processes outside this file, including through the exact same `wscript`-hidden-launch
-    chain `launch.bat` actually uses. The one thing still not verified is *why* a real launch
-    can reach "server running, mpv up" but never reach "tray icon visible" — see above. Confirm
-    the tray icon actually appears, its menu responds, and the balloon tips show on a real
-    double-click of `launch.bat` before fully trusting this feature; if it fails again, get
-    the log file rather than guessing further.
+    fallback the user can reach even when the tray icon itself fails to appear.** Now
+    meaningfully mitigated (not eliminated) by fix #1 above — the icon appears within under a
+    second of launch rather than potentially minutes later or never — but still worth keeping
+    in mind for any future change here.
+  - **Verified this round, against real decoy processes launched through the exact same
+    `wscript` → hidden `powershell.exe` → `Start-Process node -WindowStyle Hidden` chain
+    `launch.bat` actually uses** (never the real `src/server.js` — see the mpv process entry's
+    standing rule below): the icon appearing within under a second of launch and staying
+    responsive; a simulated mid-boot crash being detected, logged with a real stack trace in
+    the redirected stderr log, and balloon-reported within one tick; a real listening decoy
+    HTTP server being detected as ready, its browser tab opened, and the "Running" balloon
+    shown, all within one tick once the `$ProgressPreference` fix was in place. **Not
+    re-verified this round** (unchanged from before, already confirmed live in an earlier
+    session — see above): `AttachConsole`/`ShowWindow`/`PostMessage WM_CLOSE`→`SIGHUP`. What
+    remains genuinely unverified is only a live end-to-end run of `launch.bat` itself against
+    the real `src/server.js`/real mpv/a real media library — confirm the icon, its menu, the
+    balloons, and the browser tab all behave as expected there before fully trusting this
+    feature; if anything is still wrong, `%TEMP%\karaoke-tray.log` plus the two
+    `%TEMP%\karaoke-server-std{out,err}.log` files should now make it diagnosable without
+    another guessing round.
 
   Also seeds `config.local.json` from the checked-in `config.example.json` on first run if
   it doesn't exist yet (a plain `copy`, then a printed reminder) — that file optionally

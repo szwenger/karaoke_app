@@ -631,24 +631,34 @@ After startup, clearly display:
 
 ### 7.1 Replace the visible console with a tray application
 
-> **Implemented (2026-09-12)**, then hit a real bug on the very next real launch that's
-> still being chased — see `CLAUDE.md`'s `launch.bat`/`scripts/tray.ps1` entries for the
-> full story. `launch.bat` now hands off to `scripts/launch-tray-hidden.vbs` →
-> `scripts/tray.ps1`, a hidden PowerShell process hosting a single system-tray `NotifyIcon`
-> with **Show console**, **Show admin PIN**, **Open config file**, and **Quit** — no visible
-> console window by default at all. First version had a real bug (found on the user's own
-> first double-click): the server's console never actually got hidden, since .NET's
-> `Process.MainWindowHandle` doesn't work for plain console apps. Fixed using
-> `AttachConsole`/`GetConsoleWindow`/`FreeConsole` instead, confirmed live end-to-end
-> (hidden creation → handle found → shown → `WM_CLOSE` → real `SIGHUP` → clean shutdown).
-> **Then, on the next real launch, a second failure**: server + mpv started correctly but no
-> tray icon ever appeared and the browser never auto-opened — root cause still unconfirmed
-> (every attempt to reproduce it via the exact same launch chain succeeded). `tray.ps1` now
-> logs every step to `%TEMP%\karaoke-tray.log` and no longer lets one failed step (icon
-> load, console-handle lookup) silently abort the whole tray, so the next occurrence should
-> actually be diagnosable. **A related, still-open gap**: while the tray icon was missing,
-> the user had no way to stop mpv's auto-respawn short of Task Manager — a tray-only UI
-> needs *some* fallback for when the tray itself fails to show; not addressed yet.
+> **Implemented (2026-09-12)**, then hit two more real bugs across the next two real
+> launches, both now root-caused and fixed — see `CLAUDE.md`'s `launch.bat`/
+> `scripts/tray.ps1` entries for the full story of all three. `launch.bat` now hands off to
+> `scripts/launch-tray-hidden.vbs` → `scripts/tray.ps1`, a hidden PowerShell process hosting
+> a single system-tray `NotifyIcon` with **Show console**, **Show server log**, **Show admin
+> PIN**, **Open config file**, and **Quit** — no visible console window by default at all.
+> Bug 1 (found on the user's first double-click): the server's console never actually got
+> hidden, since .NET's `Process.MainWindowHandle` doesn't work for plain console apps —
+> fixed via `AttachConsole`/`GetConsoleWindow`/`FreeConsole` instead, confirmed live
+> end-to-end. Bug 2 (next launch): no tray icon, no browser auto-open, despite server+mpv
+> running fine — this had two separate real causes, both now fixed: the tray icon used to
+> only appear *after* a synchronous readiness wait (now created immediately, before
+> `Application.Run()` even starts, via a restructured single-`Timer` design), and — the
+> actual root cause of "server clearly running but tray never notices" —
+> `Invoke-WebRequest`'s default progress-bar rendering throws in this console-less hidden
+> process (`WScript.Shell.Run(cmd, 0, False)` allocates no console at all), silently and
+> forever, inside an empty `catch {}`; fixed with `$ProgressPreference = 'SilentlyContinue'`.
+> Bug 3 (surfaced while fixing bug 2, via a real user's `%TEMP%\karaoke-tray.log`): the
+> server process can flat-out crash partway through boot with zero diagnostic output, since
+> it was started fully hidden with no stdout/stderr capture — fixed by redirecting both
+> streams to `%TEMP%\karaoke-server-std{out,err}.log`, surfaced via the new **Show server
+> log** menu item. All three fixes confirmed against real decoy processes through the exact
+> same launch chain in the same session; **still not re-verified against the real
+> `src/server.js`/a real launch.bat double-click** — that's the one thing actually left to
+> confirm before trusting this fully. **The related "tray-only UI needs a fallback when the
+> tray itself fails to show" gap** is meaningfully mitigated now (icon appears within under a
+> second of launch, not minutes later or never) but not eliminated — still worth a real
+> fallback if this keeps coming up.
 
 A full Windows service is probably unnecessary initially.
 
