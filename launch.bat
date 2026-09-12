@@ -48,44 +48,12 @@ if not exist "%~dp0config.local.json" (
   echo the app QR code. Optional; leave it blank to skip.
 )
 
-echo.
-echo Starting karaoke server on port %PORT% ...
-echo Pointing at a large media folder? The first boot scans every song file
-echo and can take several minutes before the app is reachable - that's normal,
-echo watch the server window for progress.
-echo.
-
-start /min "Karaoke Server" cmd /k "cd /d %~dp0 && npm start"
-
-echo Waiting for the server to come up...
-set /a tries=0
-:wait
-timeout /t 2 /nobreak >nul
-curl -s -o nul -w "%%{http_code}" http://localhost:%PORT%/ > "%TEMP%\karaoke_launch_status.txt" 2>nul
-set /p STATUS=<"%TEMP%\karaoke_launch_status.txt"
-set /a tries+=1
-if "%STATUS%"=="200" goto ready
-if %tries% GEQ 150 goto timeout
-goto wait
-
-:ready
-echo Server is up.
-start "" "http://localhost:%PORT%/"
-echo.
-echo Opened the control center in your browser (search / queue / admin) -
-echo that's the only browser window this needs. The TV/second-monitor side
-echo is mpv itself: it shows a join QR code when idle and switches to the
-echo real video the moment something's queued - drag its window over to
-echo your TV and press F11 (or just leave it in fullscreen).
-echo.
-goto end
-
-:timeout
-echo.
-echo Still not reachable after 5 minutes - check the "Karaoke Server" window
-echo for errors, or open http://localhost:%PORT%/ manually once it's ready.
-echo.
-
-:end
-del "%TEMP%\karaoke_launch_status.txt" >nul 2>nul
-pause
+rem Hand off to the hidden tray host (scripts/tray.ps1, launched via
+rem launch-tray-hidden.vbs for a genuinely zero-flash hidden launch - see
+rem that file) - it starts the real node server itself (also fully hidden),
+rem waits for it to come up, opens the browser, and stays resident as a tray
+rem icon (a mic, near your clock - right-click it for Show console/Show
+rem admin PIN/Open config file/Quit) for the rest of this session. `start`
+rem detaches it so this batch window doesn't wait on it before closing.
+start "" wscript.exe "%~dp0scripts\launch-tray-hidden.vbs"
+exit

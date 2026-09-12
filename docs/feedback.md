@@ -631,30 +631,45 @@ After startup, clearly display:
 
 ### 7.1 Replace the visible console with a tray application
 
+> **Implemented (2026-09-12)**, then hit a real bug on the very next real launch that's
+> still being chased — see `CLAUDE.md`'s `launch.bat`/`scripts/tray.ps1` entries for the
+> full story. `launch.bat` now hands off to `scripts/launch-tray-hidden.vbs` →
+> `scripts/tray.ps1`, a hidden PowerShell process hosting a single system-tray `NotifyIcon`
+> with **Show console**, **Show admin PIN**, **Open config file**, and **Quit** — no visible
+> console window by default at all. First version had a real bug (found on the user's own
+> first double-click): the server's console never actually got hidden, since .NET's
+> `Process.MainWindowHandle` doesn't work for plain console apps. Fixed using
+> `AttachConsole`/`GetConsoleWindow`/`FreeConsole` instead, confirmed live end-to-end
+> (hidden creation → handle found → shown → `WM_CLOSE` → real `SIGHUP` → clean shutdown).
+> **Then, on the next real launch, a second failure**: server + mpv started correctly but no
+> tray icon ever appeared and the browser never auto-opened — root cause still unconfirmed
+> (every attempt to reproduce it via the exact same launch chain succeeded). `tray.ps1` now
+> logs every step to `%TEMP%\karaoke-tray.log` and no longer lets one failed step (icon
+> load, console-handle lookup) silently abort the whole tray, so the next occurrence should
+> actually be diagnosable. **A related, still-open gap**: while the tray icon was missing,
+> the user had no way to stop mpv's auto-respawn short of Task Manager — a tray-only UI
+> needs *some* fallback for when the tray itself fails to show; not addressed yet.
+
 A full Windows service is probably unnecessary initially.
 
-A system tray application would provide a good middle ground:
-
-- Open Control Center
-- Show QR
-- Open karaoke folder
-- Settings
-- Restart server
-- Exit
-
-The console can remain available for diagnostics.
+The console can remain available for diagnostics (via the tray's "Show console" item).
 
 ### 7.2 Improve the host laptop's own browser experience, without regressing the phone webapp
 
-> **Item for later, from the project owner (2026-09-12):** `launch.bat` opens the same
-> mobile-first guest webapp in the host laptop's own browser as its "control center" (see
-> `CLAUDE.md`'s `launch.bat` entry) — right now that's literally the phone UI at a wide
-> desktop viewport, and it doesn't translate well there (the single-column, bottom-tab,
-> phone-width layout just stretches, rather than using the extra space). Whatever fixes
-> this needs to be additive for desktop widths only — a wider layout, more columns,
-> whatever — without changing anything about how the phone-width experience looks or
-> behaves for joining guests, since that's the one this app is actually designed around.
-> Not investigated or implemented yet.
+> ⚡ **NEXT UP — highest priority after the tray bug above (2026-09-12, explicit request from
+> the project owner)**: this jumps ahead of the P1/P2 ordering in section 12 below. A design
+> is in progress via a Claude Design canvas, not yet shared/accessible in this session
+> (checked via the design-sync tooling — zero projects visible) — re-share the canvas link
+> once it's ready, rather than starting from scratch here.
+>
+> `launch.bat` opens the same mobile-first guest webapp in the host laptop's own browser as
+> its "control center" (see `CLAUDE.md`'s `launch.bat` entry) — right now that's literally
+> the phone UI at a wide desktop viewport, and it doesn't translate well there (the
+> single-column, bottom-tab, phone-width layout just stretches, rather than using the extra
+> space). Whatever fixes this needs to be additive for desktop widths only — a wider layout,
+> more columns, whatever — without changing anything about how the phone-width experience
+> looks or behaves for joining guests, since that's the one this app is actually designed
+> around. Not investigated or implemented yet.
 
 ---
 
@@ -752,6 +767,11 @@ This gives useful social permissions without requiring accounts.
 
 ## 12. Recommended priority order
 
+> ⚡ **Overriding note (2026-09-12):** per explicit request from the project owner, item 7.2
+> (host laptop desktop browser redesign) is the very next thing to work on, ahead of this
+> list's own ordering below — once the section 7.1 tray-icon bug is resolved. This list is
+> otherwise left as originally written.
+
 ### P0 — Before release to strangers
 
 1. Real party-scale hardware test with ~10 phones.
@@ -760,7 +780,7 @@ This gives useful social permissions without requiring accounts.
 4. Queue fairness.
 5. Duplicate detection.
 6. Clear error states.
-7. Host tray application.
+7. Host tray application — **implemented 2026-09-12, but has an open bug; see 7.1.**
 8. Better first-run setup.
 9. TV/second-monitor testing.
 10. Concurrent queue-operation testing.

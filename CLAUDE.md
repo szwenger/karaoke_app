@@ -55,18 +55,113 @@ itself if anything here goes stale.
   through the same `for /f` + trailing-backslash/bare-drive-letter normalization as
   before). If you touch this block again, get the user to confirm the dialog itself still
   opens/behaves on a real double-click — this class of GUI code can't be verified from
-  here. Then starts the server in its own console
-  window (minimized, not a visible window — see below), polls until it's reachable, then
-  opens just the main app (the "control center", for the host's own laptop) in the default
-  browser. Exactly **two** real windows by design: the control-center browser tab above,
-  and mpv's own native fullscreen window (drag that one over to the TV/second monitor) —
-  mpv shows a generated idle/QR screen itself when nothing's queued (see `src/idleScreen.js`
-  and the QR/host-display entry below), so there's no separate browser window for that
-  anymore (that used to be `public/host.html`, now deleted — see `plan.md`'s dated Interim
-  section for why). An earlier version also left the server's console window visible, which
-  read as a third window on top of that; the console is still there if you need to
-  un-minimize it for logs/errors, it just isn't in the way by default. Not run from
-  `npm`/`node` directly; it's a convenience wrapper around the same `npm start`.
+  here. Once setup is done, hands off to `scripts/launch-tray-hidden.vbs` (`start ""
+  wscript.exe scripts\launch-tray-hidden.vbs`, detached so this batch window doesn't wait on
+  it) and exits immediately — not run from `npm`/`node` directly itself; it's a convenience
+  wrapper that ends by delegating to that script.
+
+  **`scripts/launch-tray-hidden.vbs`** exists solely to launch `scripts/tray.ps1` with
+  genuinely zero visible window — including no flash. The first version of this handoff
+  called `powershell.exe -WindowStyle Hidden -File tray.ps1` directly from `launch.bat`;
+  `-WindowStyle Hidden` does eventually hide the resulting window, but on this real dev
+  machine it still produced a brief visible flash before the style took effect (a
+  known quirk of `powershell.exe`'s own startup sequence, confirmed by a real user report,
+  not by reading docs). `WScript.Shell.Run(cmd, 0, False)` — windowStyle `0` — is the
+  standard, more reliable way to launch a process with truly no window at all, which is why
+  this one extra `.vbs` hop exists rather than calling `powershell.exe` straight from the
+  batch file.
+
+  **`scripts/tray.ps1`** (added 2026-09-12, replacing an earlier version of this launcher
+  that started the server in its own minimized-but-visible console window — by explicit
+  request: "hide both cmd shells in the task bar icon" rather than leaving even a minimized
+  window around) is a hidden PowerShell process (no window of its own, launched via the
+  `.vbs` shim above) that hosts a single system-tray `NotifyIcon` for the rest of the
+  session:
+  - Starts `node src/server.js` directly (not through `npm start` — same effective command
+    per `package.json`, one fewer process layer to reason about for the window-handle
+    mechanism below), waits for it to answer `http://localhost:<port>/` (same polling loop
+    `launch.bat` used to do itself), then opens the control-center browser tab. Both
+    `PORT`/`MEDIA_DIR` reach it and the child `node` process via ordinary environment-block
+    inheritance from `launch.bat`'s own `cmd.exe` — no explicit passing needed, since `start`
+    forks are still inside that same environment at spawn time even under `setlocal`.
+  - **A real, live-tested bug in the first version of this file, found by the user's very
+    first real double-click, not caught by review**: that version started the server's
+    console **visible**, intending to grab its window handle via .NET's
+    `Process.MainWindowHandle` and then hide it immediately after — but `MainWindowHandle`
+    silently stayed `IntPtr.Zero` forever for a plain console app (it looks for a top-level
+    window owned by the *process's own thread*; a console window actually belongs to the
+    console subsystem, not to the app merely attached to it), so the hide call never ran and
+    the server's console just sat there fully visible, echoing every log line, indistinguishable
+    from this feature not existing at all. **Fixed** by starting the server genuinely hidden
+    from creation (`Start-Process -WindowStyle Hidden` — reliable with no flash for a plain
+    console app, unlike `powershell.exe`'s own self-hosted case above) and finding its window
+    handle a completely different way: `AttachConsole(pid)` + `GetConsoleWindow()` +
+    `FreeConsole()` (a small inline P/Invoke helper class, same "no new dependency, native
+    Windows API" convention as the folder-picker dialog above) — the standard, documented
+    technique for reading an *arbitrary* process's console window handle, which doesn't
+    depend on that window ever having been visible. **This exact sequence — hidden creation,
+    handle discovery via `AttachConsole`, `ShowWindow` to reveal it, `PostMessage` `WM_CLOSE`
+    to close it — was confirmed live in this session** against a real hidden `node.exe`
+    process outside this file: it started with `IsWindowVisible` false, `AttachConsole`
+    found a real non-null handle, `ShowWindow(SW_SHOW)` flipped `IsWindowVisible` to true,
+    and posting `WM_CLOSE` both terminated the process *and* was confirmed to trigger a real
+    `SIGHUP` handler registered in that test process first — the same signal
+    `src/server.js`'s own shutdown handler listens for (see the mpv process entry below).
+  - Right-click menu: **Show console** (`ShowWindow(hwnd, SW_SHOW)` +
+    `SetForegroundWindow` — reveals the exact same real node console, not a log copy),
+    **Show admin PIN** (calls the existing public `GET /api/admin/display-info` over
+    loopback and shows the `pin` field in a message box — no login needed, that route is
+    intentionally ungated, see the Admin auth entry below), **Open config file** (opens
+    `config.local.json`, seeding it from `config.example.json` first if a previous session
+    hasn't already, in Notepad), and **Quit**. A background watchdog timer also auto-quits
+    the tray itself if the server process ever dies on its own (crash, or someone closed its
+    console directly) rather than leaving an icon controlling nothing.
+  - **Quit posts a real `WM_CLOSE` message to the server's own cached console `hwnd`**
+    (falling back to `Stop-Process -Force` only if that doesn't finish within 8s) rather than
+    just killing the process — this is deliberately the same mechanism a user manually
+    closing that console window already triggered before this tray existed, which is what
+    `src/server.js`'s `SIGHUP` handler turns into a clean `stopMpv()` + `server.close()`
+    shutdown (see the mpv process entry below; live-confirmed to actually fire, see above).
+    Force-killing outright would skip that path entirely and orphan mpv.
+  - Still exactly the same **two** real *windows* by design as before this change — the
+    control-center browser tab, and mpv's own fullscreen window (see below) — the server
+    itself now has no window at all by default (tray-icon-only), rather than the earlier
+    minimized-but-still-a-window compromise.
+  - **A second real failure, on the very next real launch, that could not be reproduced in
+    the sandboxed session that "fixed" the first one**: with the `AttachConsole` fix above in
+    place, a real double-click started the server and mpv correctly (mpv's window opened and
+    kept auto-respawning when closed, exactly as designed for an *unexpected* exit — see the
+    mpv process entry below, this part was never broken) but **no tray icon ever appeared and
+    the browser never auto-opened** — the tray host apparently died somewhere between
+    starting node and reaching `Application.Run()`, with nothing to diagnose it by. Rebuilding
+    the exact same launch chain (`wscript` → hidden `powershell.exe` → `Start-Process node
+    -WindowStyle Hidden` → `AttachConsole` → `NotifyIcon`/`Application.Run()`) against a
+    harmless decoy script, from this same sandboxed session, **succeeded every time** — so the
+    root cause of this specific failure is still unconfirmed, not fixed by understanding it.
+    What changed instead: every step in `tray.ps1` now logs to `%TEMP%\karaoke-tray.log`, and
+    the previous single top-to-bottom `try`/`catch` (where a failure in *any* step — icon
+    loading, console-handle lookup, the readiness poll — silently aborted every step after it,
+    including ever showing the tray icon at all) is now split so only starting the server
+    itself is treated as fatal; everything after that (finding its console handle, loading the
+    custom icon vs. falling back to `[System.Drawing.SystemIcons]::Application`, opening the
+    browser) is independently wrapped and logged, so a failure in one no longer takes out the
+    whole tray. **If this happens again, read `%TEMP%\karaoke-tray.log` first** — it will say
+    exactly which step didn't complete, which this session never had.
+  - **Also found the same evening, and unrelated to this file specifically**: with no tray
+    icon to Quit from, the user had no way to stop `mpv`'s auto-respawn (see the mpv process
+    entry below) short of Task Manager — a real gap in this feature's failure mode that's
+    worth keeping in mind for any future change here: **a tray-only UI must have some
+    fallback the user can reach even when the tray icon itself fails to appear.** Nothing has
+    been changed to address this yet; whoever picks this up next should consider it.
+  - **Partially verified, not fully end-to-end**: the console-hide/show/close mechanism
+    (hidden creation, `AttachConsole` handle discovery, `ShowWindow`, `PostMessage` `WM_CLOSE`
+    → real `SIGHUP`) was confirmed live, repeatedly, against real hidden `node.exe`/`cmd.exe`
+    processes outside this file, including through the exact same `wscript`-hidden-launch
+    chain `launch.bat` actually uses. The one thing still not verified is *why* a real launch
+    can reach "server running, mpv up" but never reach "tray icon visible" — see above. Confirm
+    the tray icon actually appears, its menu responds, and the balloon tips show on a real
+    double-click of `launch.bat` before fully trusting this feature; if it fails again, get
+    the log file rather than guessing further.
 
   Also seeds `config.local.json` from the checked-in `config.example.json` on first run if
   it doesn't exist yet (a plain `copy`, then a printed reminder) — that file optionally
