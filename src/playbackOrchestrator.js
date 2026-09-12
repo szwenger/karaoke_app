@@ -387,6 +387,11 @@ class PlaybackOrchestrator extends EventEmitter {
       title: song.title,
       artist: song.artist,
       hasThumbnail: song.hasThumbnail,
+      // Only consumed by the desktop now-playing bar's seek readout (see
+      // public/app.js) — the mobile bar has no room for it and ignores it.
+      // Null for a file ffprobe couldn't determine a duration for; the
+      // frontend degrades to an elapsed-only readout with no total/fill.
+      duration: song.duration ?? null,
       startedAt: Date.now(),
     };
     this.#paused = false;

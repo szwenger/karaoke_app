@@ -59,7 +59,16 @@
       <h1 data-i18n="app.title">Karaoke Queue</h1>
     </div>
     <div class="header-right">
-      <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
+      <!-- On desktop (see styles.css's "Desktop browser layout" section) this
+           becomes a labelled pill — there's width for the word on a laptop,
+           unlike on a phone where the bare dot stays exactly as before. The
+           label span exists in the DOM at every width but is only ever
+           revealed by the desktop media query, so mobile rendering is
+           unaffected by its presence. -->
+      <span id="connection-pill" class="connection-pill">
+        <span id="connection-dot" class="connection-dot" title="Connecting..."></span>
+        <span id="connection-label" class="connection-label"></span>
+      </span>
       <!-- Replaces the old separate language/theme/QR/Admin header buttons —
            all four now live inside #settings-modal (see docs/feedback.md 1.6). -->
       <button type="button" id="settings-toggle" class="icon-button" data-i18n-aria-label="settings.toggleAria" aria-label="Open settings">
@@ -276,7 +285,7 @@
   <nav class="tab-bar" role="tablist">
     <button type="button" class="tab-button active" data-tab="search" role="tab" aria-selected="true" data-i18n="tab.search">Search</button>
     <button type="button" class="tab-button" data-tab="queue" role="tab" aria-selected="false">
-      <span data-i18n="tab.queue">Queue</span> <span id="queue-count" class="badge" hidden>0</span>
+      <span data-i18n="tab.queue">Queue</span> <span id="queue-count" class="badge queue-count-badge" hidden>0</span>
     </button>
   </nav>
 
@@ -297,6 +306,15 @@
     </section>
 
     <section id="tab-queue" class="tab-panel">
+      <!-- Desktop only (see styles.css): on mobile the tab bar's own "Queue"
+           button + badge already show this, and the tab bar disappears on
+           desktop once both columns are live at once — see CLAUDE.md's
+           "Search and Queue stop being tabs" delta — so the badge needs a
+           new home next to a real column heading instead. -->
+      <div class="queue-column-heading">
+        <span data-i18n="tab.queue">Queue</span>
+        <span id="queue-count-desktop" class="badge queue-count-badge" hidden>0</span>
+      </div>
       <div class="playback-controls">
         <div class="control-row">
           <label for="speed-slider"><span data-i18n="playback.speed">Speed</span> <span id="speed-value">1.00x</span></label>
@@ -324,6 +342,21 @@
     <div class="now-playing-bar-controls playback-controls-only">
       <button type="button" id="playpause-button" class="icon-button" data-i18n-aria-label="nowPlaying.pause" aria-label="Pause"></button>
       <button type="button" id="skip-button" class="icon-button" data-i18n-aria-label="nowPlaying.skip" aria-label="Skip" disabled></button>
+    </div>
+    <!-- Desktop only (see styles.css) — "there is no room for [a seek bar
+         and elapsed/total] on a phone" per the desktop layout spec, so this
+         stays hidden on mobile both via [hidden] here and, belt-and-
+         suspenders, via the desktop media query itself not existing below
+         900px. Elapsed ticks client-side from nowPlaying.startedAt; the
+         total/fill only appear when the song's probed duration is known
+         (src/songIndex.js — not every file has one), degrading to an
+         elapsed-only readout otherwise. -->
+    <div id="now-playing-seek" class="now-playing-seek" hidden>
+      <span id="now-playing-elapsed" class="now-playing-seek-time">0:00</span>
+      <div class="now-playing-seek-track">
+        <div id="now-playing-seek-fill" class="now-playing-seek-fill"></div>
+      </div>
+      <span id="now-playing-total" class="now-playing-seek-time">0:00</span>
     </div>
   </div>
 
