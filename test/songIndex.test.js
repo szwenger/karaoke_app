@@ -103,6 +103,30 @@ test('buildSongRecord carries thumbnailStreamIndex/hasThumbnail through from the
   assert.equal(song3.thumbnailStreamIndex, null);
 });
 
+test('buildSongRecord: hasThumbnail is also true from a video stream with no cover art (fallback thumbnail)', async () => {
+  const videoOnly = async () => ({ title: null, artist: null, duration: null, thumbnailStreamIndex: null, videoStreamIndex: 0 });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', videoOnly);
+  assert.equal(song.hasThumbnail, true);
+  assert.equal(song.thumbnailStreamIndex, null);
+  assert.equal(song.videoStreamIndex, 0);
+
+  // Audio-only (.m4a), no cover, no video stream: no thumbnail at all.
+  const audioOnly = async () => ({ title: null, artist: null, duration: null, thumbnailStreamIndex: null, videoStreamIndex: null });
+  const song2 = await buildSongRecord('/media', '/media/Song.m4a', audioOnly);
+  assert.equal(song2.hasThumbnail, false);
+  assert.equal(song2.videoStreamIndex, null);
+});
+
+test('buildSongRecord carries the raw probed metadata tags through unfiltered, defaulting to {}', async () => {
+  const withTags = async () => ({ title: null, artist: null, duration: null, metadata: { album: 'A Night at the Opera', genre: 'Rock', date: '1975' } });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', withTags);
+  assert.deepEqual(song.metadata, { album: 'A Night at the Opera', genre: 'Rock', date: '1975' });
+
+  const noProbeResult = async () => null;
+  const song2 = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', noProbeResult);
+  assert.deepEqual(song2.metadata, {});
+});
+
 test('buildSongRecord ids are stable for the same relative path and stable across mediaDir moves', async () => {
   const probe = async () => null;
   const a = await buildSongRecord('/media', '/media/sub/Song.mp4', probe);

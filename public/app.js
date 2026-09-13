@@ -173,6 +173,9 @@
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
+      logServerStats: true,
+      showPartyStats: false,
+      showRecommendations: false,
     },
     nowPlaying: null,
     paused: false,
@@ -338,10 +341,70 @@
   // otherwise — most files in this library have no embedded cover art at all
   // (see CLAUDE.md's Song index entry), so this avoids a guaranteed-404
   // image request for the common case.
+  const HIDE_THUMBNAILS_KEY = 'karaoke.hideThumbnails';
+
+  // Per-device preference, independent of settings.allowHideThumbnailsToggle
+  // (which only controls whether the control revealing this is shown) —
+  // once set, it stays set even if that setting is later turned off, so a
+  // guest never has to re-hide thumbnails every time an admin flips it.
+  function thumbnailsHiddenLocally() {
+    try {
+      return localStorage.getItem(HIDE_THUMBNAILS_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function setThumbnailsHiddenLocally(hidden) {
+    try {
+      if (hidden) localStorage.setItem(HIDE_THUMBNAILS_KEY, '1');
+      else localStorage.removeItem(HIDE_THUMBNAILS_KEY);
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+  }
+
   function songThumbHtml(song) {
-    return song.hasThumbnail
+    return song.hasThumbnail && !thumbnailsHiddenLocally()
       ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" />`
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
+  }
+
+  // Shared markup for a song row with an "add" action — used by both real
+  // search results and the recommendation lists below.
+  function songItemHtml(song) {
+    return `
+      <li class="song-item" data-id="${escapeHtml(song.id)}">
+        ${songThumbHtml(song)}
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(song.title)}</div>
+          <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+        </div>
+        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
+      </li>`;
+  }
+
+  // Tapping anywhere on a row adds it, not just the small "+" button — the
+  // button stays as a visual affordance but is no longer the only tappable
+  // target (reported as too fiddly on a phone). Shared by #search-results and
+  // #search-recommendations, the only two containers that render song rows
+  // with this add-to-queue behavior.
+  function attachAddToQueueHandler(containerId) {
+    document.getElementById(containerId).addEventListener('click', async (e) => {
+      const li = e.target?.closest?.('.song-item');
+      const songId = li?.dataset?.id;
+      if (!songId) return;
+      const btn = li.querySelector('[data-add]');
+      if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
+      try {
+        const added = await queueSong(songId);
+        if (!added) return; // user declined the "already queued" confirm
+        showToast(t('toast.addedToQueue'));
+        flashAdded(btn);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
   }
 
   function renderSearchResults(songs) {
@@ -350,24 +413,22 @@
     const empty = document.getElementById('search-empty');
     const emptyText = document.getElementById('search-empty-text');
     const youtubePrompt = document.getElementById('youtube-search-prompt');
-    list.innerHTML = songs
-      .map(
-        (song) => `
-      <li class="song-item" data-id="${escapeHtml(song.id)}">
-        ${songThumbHtml(song)}
-        <div class="song-info">
-          <div class="song-title">${escapeHtml(song.title)}</div>
-          <div class="song-artist">${escapeHtml(song.artist || '')}</div>
-        </div>
-        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
-      </li>`,
-      )
-      .join('');
+    const recoContainer = document.getElementById('search-recommendations');
+    list.innerHTML = songs.map(songItemHtml).join('');
 
     const query = document.getElementById('search-input').value.trim();
     const hasQuery = query.length > 0;
+
+    // Recommendations (settings.showRecommendations, admin opt-in) replace
+    // the plain "nothing to show yet" empty state when the search box is
+    // untouched — only makes sense with no query and no local results.
+    const showRecommendations = !hasQuery && songs.length === 0 && state.settings.showRecommendations;
+    recoContainer.hidden = !showRecommendations;
+    if (showRecommendations) loadRecommendations();
+
     empty.hidden = songs.length > 0;
-    emptyText.textContent = songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+    emptyText.hidden = showRecommendations;
+    emptyText.textContent = showRecommendations || songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
 
     // Only offer the YouTube fallback once local search has genuinely come
     // up empty for a real query (>= 2 non-space characters, per explicit
@@ -384,6 +445,31 @@
       // actually run, not just because the prompt itself isn't showing.
       clearYoutubeResults();
     }
+  }
+
+  // ---- Recommendations (settings.showRecommendations, search box empty) ----
+  //
+  // hot/bestOfAllTime only ever arrive non-empty once real plays exist (see
+  // GET /api/songs/recommendations in src/server.js) — random is always
+  // populated, so a fresh party with no stats yet still shows something.
+
+  async function loadRecommendations() {
+    let body;
+    try {
+      body = await api('GET', '/api/songs/recommendations');
+    } catch {
+      return; // best-effort — recommendations are a nicety, not critical
+    }
+    renderRecoSection('hot', body.hot);
+    renderRecoSection('best', body.bestOfAllTime);
+    renderRecoSection('random', body.random);
+  }
+
+  function renderRecoSection(key, songs) {
+    const section = document.getElementById(`reco-${key}`);
+    const list = document.getElementById(`reco-${key}-list`);
+    section.hidden = songs.length === 0;
+    list.innerHTML = songs.map(songItemHtml).join('');
   }
 
   function initSearch() {
@@ -410,24 +496,8 @@
       debounceTimer = setTimeout(runSearch, 250);
     });
 
-    // Tapping anywhere on the row adds it, not just the small "+" button —
-    // the button stays as a visual affordance but is no longer the only
-    // tappable target (reported as too fiddly on a phone).
-    document.getElementById('search-results').addEventListener('click', async (e) => {
-      const li = e.target?.closest?.('.song-item');
-      const songId = li?.dataset?.id;
-      if (!songId) return;
-      const btn = li.querySelector('[data-add]');
-      if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
-      try {
-        const added = await queueSong(songId);
-        if (!added) return; // user declined the "already queued" confirm
-        showToast(t('toast.addedToQueue'));
-        flashAdded(btn);
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
+    attachAddToQueueHandler('search-results');
+    attachAddToQueueHandler('search-recommendations');
   }
 
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
@@ -442,7 +512,7 @@
       return false;
     }
     const profile = loadAccountProfile();
-    await api('POST', '/api/queue', { songId, addedBy: profile.name || null, avatar: profile.avatar });
+    await api('POST', '/api/queue', { songId, addedBy: profile.name || null, avatar: profile.avatar, deviceId: getDeviceId() });
     return true;
   }
 
@@ -630,6 +700,7 @@
           title,
           addedBy: profile.name || null,
           avatar: profile.avatar,
+          deviceId: getDeviceId(),
         });
         modal.hidden = true;
         showToast(t('toast.downloadSuccess'));
@@ -877,7 +948,7 @@
     artistEl.textContent = song.artist || '';
     document.getElementById('now-playing-bar-identity').innerHTML = singerIdentityHtml(song);
 
-    const showThumb = state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail;
+    const showThumb = state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail && !thumbnailsHiddenLocally();
     thumb.hidden = !showThumb;
     thumb.src = showThumb ? `/api/songs/${encodeURIComponent(song.songId)}/thumbnail` : '';
 
@@ -1032,6 +1103,8 @@
         updateYoutubeVisibility();
         updateInstallBannerVisibility();
         updateQueueEtaUi();
+        updateHideThumbnailsRowVisibility();
+        updatePartyStatsVisibility();
         maybeOpenModesAtStartup();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
@@ -1207,6 +1280,10 @@
     'show-queue-eta-checkbox': 'showQueueEta',
     'show-mode-selector-checkbox': 'showModeSelector',
     'confirm-duplicate-queue-add-checkbox': 'confirmDuplicateQueueAdd',
+    'allow-hide-thumbnails-checkbox': 'allowHideThumbnailsToggle',
+    'log-server-stats-checkbox': 'logServerStats',
+    'show-party-stats-checkbox': 'showPartyStats',
+    'show-recommendations-checkbox': 'showRecommendations',
   };
 
   function updateAdminSettingsPanel() {
@@ -1710,6 +1787,25 @@
     });
   }
 
+  // Personal "hide song thumbnails" toggle (settings.allowHideThumbnailsToggle
+  // gates only whether this row is shown, not the stored choice itself — see
+  // src/settings.js). Same simple localStorage-toggle shape as initTheme()
+  // above.
+  function updateHideThumbnailsRowVisibility() {
+    document.getElementById('hide-thumbnails-row').hidden = !state.settings.allowHideThumbnailsToggle;
+  }
+
+  function initHideThumbnailsToggle() {
+    const checkbox = document.getElementById('hide-thumbnails-checkbox');
+    checkbox.checked = thumbnailsHiddenLocally();
+    checkbox.addEventListener('change', () => {
+      setThumbnailsHiddenLocally(checkbox.checked);
+      renderSearchResults(state.lastSongs);
+      renderQueue();
+      renderNowPlaying();
+    });
+  }
+
   // The pill-shaped line at the top of the settings/account sheets
   // (.settings-sheet-handle) looks exactly like a native bottom-sheet drag
   // handle, but was purely decorative — swiping down on it did nothing. See
@@ -1762,6 +1858,11 @@
     // Preset names need state.modes loaded — cheap/memoized, and only
     // admins ever see the row this backfills (it's inside .admin-only).
     if (state.isAdmin) fetchModes().then(updateCurrentModeLabel).catch(() => {});
+    // Personal stats have no visibility gate (always-on, per-device, see
+    // CLAUDE.md's stats entry); party stats only fetch when the admin has
+    // actually turned the section on.
+    loadPersonalStats();
+    if (state.settings.showPartyStats) loadPartyStats();
   }
   function closeSettingsSheet() {
     document.getElementById('settings-modal').hidden = true;
@@ -1786,6 +1887,33 @@
   // is guest queue attribution (Queue.add's existing addedBy field, see
   // src/queue.js) — this just builds the picker UI and storage ahead of
   // that hookup.
+
+  // Hidden per-device id used only for stats attribution (src/statsLog.js) —
+  // distinct from the self-reported display name/avatar above, which are
+  // prone to collisions between guests. Never shown in the UI.
+  const DEVICE_ID_KEY = 'karaoke.deviceId';
+  function generateDeviceId() {
+    // crypto.randomUUID() only exists in a secure context (HTTPS/localhost)
+    // — this app is deliberately plain HTTP on a LAN hotspot (see CLAUDE.md's
+    // Chrome-for-iOS entry for the same limitation biting a different
+    // feature), so a real guest phone can hit this without it. A plain
+    // random fallback is fine here — this id only needs to be unique-ish per
+    // device, not cryptographically strong.
+    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+  function getDeviceId() {
+    try {
+      let id = localStorage.getItem(DEVICE_ID_KEY);
+      if (!id) {
+        id = generateDeviceId();
+        localStorage.setItem(DEVICE_ID_KEY, id);
+      }
+      return id;
+    } catch {
+      return null; // private mode, blocked site data, etc. — stats just won't attribute this device
+    }
+  }
 
   const ACCOUNT_NAME_KEY = 'karaoke.profileName';
   const ACCOUNT_AVATAR_KEY = 'karaoke.profileAvatar';
@@ -1881,6 +2009,65 @@
     });
 
     updateHeaderAvatar(loadAccountProfile().avatar);
+  }
+
+  // ---- Party & personal stats (settings.showPartyStats, always-on personal) ----
+
+  function statsRowHtml(label, value) {
+    return `<li><span class="position-label">${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></li>`;
+  }
+
+  function updatePartyStatsVisibility() {
+    document.getElementById('party-stats-section').hidden = !state.settings.showPartyStats;
+  }
+
+  async function loadPartyStats() {
+    let stats;
+    try {
+      stats = await api('GET', '/api/stats/party');
+    } catch {
+      return; // best-effort — a stats fetch failure shouldn't block the settings sheet
+    }
+    const topSongsHtml = (label, songs) =>
+      songs.length === 0
+        ? ''
+        : `<li class="stats-top-group"><span class="position-label">${escapeHtml(label)}</span></li>` +
+          songs.map((s) => statsRowHtml(`${s.title}${s.artist ? ` — ${s.artist}` : ''}`, String(s.count))).join('');
+    document.getElementById('party-stats-content').innerHTML = [
+      statsRowHtml(t('stats.totalPlays'), String(stats.totalPlaysAllTime)),
+      statsRowHtml(t('stats.uniqueSingers'), String(stats.uniqueDevices)),
+      stats.mostActiveDay ? statsRowHtml(t('stats.mostActiveDay'), `${stats.mostActiveDay.date} (${stats.mostActiveDay.count})`) : '',
+      stats.busiestHour ? statsRowHtml(t('stats.busiestHour'), `${stats.busiestHour.hour}:00 (${stats.busiestHour.count})`) : '',
+      statsRowHtml(t('stats.avgPerSession'), String(stats.avgSongsPerSession)),
+      statsRowHtml(t('stats.longestSession'), String(stats.longestSession)),
+      topSongsHtml(t('stats.topWeek'), stats.topSongsWeek),
+      topSongsHtml(t('stats.topMonth'), stats.topSongsMonth),
+      topSongsHtml(t('stats.topYear'), stats.topSongsYear),
+    ].join('');
+  }
+
+  async function loadPersonalStats() {
+    const deviceId = getDeviceId();
+    const container = document.getElementById('personal-stats-content');
+    if (!deviceId) return;
+    let stats;
+    try {
+      stats = await api('GET', `/api/stats/personal?deviceId=${encodeURIComponent(deviceId)}`);
+    } catch {
+      return; // best-effort, see loadPartyStats above
+    }
+    if (stats.totalSongs === 0) {
+      container.innerHTML = statsRowHtml(t('stats.personalEmpty'), '');
+      return;
+    }
+    container.innerHTML = [
+      statsRowHtml(t('stats.totalSongs'), String(stats.totalSongs)),
+      statsRowHtml(t('stats.totalTime'), formatDuration(stats.totalSeconds)),
+      stats.mostSungSong ? statsRowHtml(t('stats.mostSung'), `${stats.mostSungSong.title} (${stats.mostSungSong.count})`) : '',
+      stats.firstSungAt ? statsRowHtml(t('stats.firstSung'), new Date(stats.firstSungAt).toLocaleDateString()) : '',
+      stats.biggestNight ? statsRowHtml(t('stats.biggestNight'), `${stats.biggestNight.date} (${stats.biggestNight.count})`) : '',
+      stats.topArtists.length ? statsRowHtml(t('stats.topArtists'), stats.topArtists.map((a) => a.artist).join(', ')) : '',
+    ].join('');
   }
 
   // ---- Install banner ("Add to Home Screen") ----
@@ -2125,6 +2312,7 @@
     updateCurrentModeLabel();
     window.i18n.applyTranslations();
     initTheme();
+    initHideThumbnailsToggle();
     initLanguage();
     initTabs();
     initSearch();

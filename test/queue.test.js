@@ -25,6 +25,15 @@ test('add stores an optional avatar alongside addedBy, both defaulting to null',
   assert.equal(withoutIdentity.avatar, null);
 });
 
+test('add stores an optional hidden deviceId, defaulting to null', () => {
+  const queue = new Queue();
+  const withDevice = queue.add('song-a', 'alice', null, 'device-123');
+  const withoutDevice = queue.add('song-b');
+
+  assert.equal(withDevice.deviceId, 'device-123');
+  assert.equal(withoutDevice.deviceId, null);
+});
+
 test('remove drops the item and returns false for unknown id', () => {
   const queue = new Queue();
   const a = queue.add('song-a');

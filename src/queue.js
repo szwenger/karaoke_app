@@ -11,12 +11,17 @@ class ConflictError extends Error {}
 class Queue extends EventEmitter {
   #items = [];
 
-  add(songId, addedBy, avatar) {
+  add(songId, addedBy, avatar, deviceId) {
     const item = {
       id: crypto.randomUUID(),
       songId,
       addedBy: addedBy ?? null,
       avatar: avatar ?? null,
+      // Hidden per-device id (see public/app.js's getDeviceId(), src/statsLog.js)
+      // — distinct from addedBy/avatar, which are self-reported display
+      // fields prone to name collisions. Used for stats attribution
+      // accuracy, not shown anywhere in the UI.
+      deviceId: deviceId ?? null,
       addedAt: Date.now(),
     };
     this.#items.push(item);

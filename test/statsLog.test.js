@@ -1,0 +1,127 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { StatsLog, loadStatsLog } = require('../src/statsLog');
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+async function tempLogPath() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-statslog-'));
+  return path.join(dir, 'nested', 'stats-log.jsonl');
+}
+
+function entry(overrides = {}) {
+  return {
+    songId: 'song-a',
+    title: 'Song A',
+    artist: 'Artist A',
+    duration: 180,
+    deviceId: 'device-1',
+    addedBy: 'alice',
+    startedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+test('recordPlay appends to both the in-memory array and the JSONL file', async () => {
+  const logPath = await tempLogPath();
+  const statsLog = new StatsLog([], logPath);
+  await statsLog.recordPlay(entry());
+  await statsLog.recordPlay(entry({ songId: 'song-b', title: 'Song B', artist: 'Artist B' }));
+
+  assert.equal(statsLog.getPartyStats().totalPlaysAllTime, 2);
+
+  const lines = (await fs.readFile(logPath, 'utf8')).trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(JSON.parse(lines[0]).songId, 'song-a');
+  assert.equal(JSON.parse(lines[1]).songId, 'song-b');
+});
+
+test('loadStatsLog returns [] for a missing file and skips corrupt lines', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-statslog-'));
+  const missingPath = path.join(dir, 'nope.jsonl');
+  assert.deepEqual(await loadStatsLog(missingPath), []);
+
+  const corruptPath = path.join(dir, 'corrupt.jsonl');
+  await fs.writeFile(corruptPath, '{"songId":"song-a"}\nnot json\n{"songId":"song-b"}\n', 'utf8');
+  const loaded = await loadStatsLog(corruptPath);
+  assert.deepEqual(loaded.map((e) => e.songId), ['song-a', 'song-b']);
+});
+
+test('getTopSongs ranks by play count within a rolling window, and null window means all-time', () => {
+  const now = Date.now();
+  const statsLog = new StatsLog([
+    entry({ songId: 'a', startedAt: now - 1 * DAY }),
+    entry({ songId: 'a', startedAt: now - 2 * DAY }),
+    entry({ songId: 'b', startedAt: now - 1 * DAY }),
+    entry({ songId: 'c', startedAt: now - 40 * DAY }), // outside a 7-day window
+  ]);
+
+  const week = statsLog.getTopSongs({ windowDays: 7, limit: 5 });
+  assert.deepEqual(week.map((s) => s.songId), ['a', 'b']);
+  assert.equal(week[0].count, 2);
+
+  const allTime = statsLog.getTopSongs({ windowDays: null, limit: 5 });
+  assert.deepEqual(allTime.map((s) => s.songId).sort(), ['a', 'b', 'c']);
+});
+
+test('getPartyStats computes totals, unique devices, and session-based aggregates', () => {
+  const now = Date.now();
+  const statsLog = new StatsLog([
+    entry({ songId: 'a', deviceId: 'd1', startedAt: now - 3 * HOUR }),
+    entry({ songId: 'b', deviceId: 'd1', startedAt: now - 3 * HOUR + 10 * 60 * 1000 }), // same session as above
+    entry({ songId: 'c', deviceId: 'd2', startedAt: now }), // a new session (>2h gap)
+  ]);
+
+  const stats = statsLog.getPartyStats();
+  assert.equal(stats.totalPlaysAllTime, 3);
+  assert.equal(stats.uniqueDevices, 2);
+  assert.equal(stats.longestSession, 2);
+  assert.equal(stats.avgSongsPerSession, 1.5); // 3 plays / 2 sessions
+  assert.ok(stats.mostActiveDay);
+  assert.ok(stats.busiestHour);
+});
+
+test('getPartyStats on an empty log returns zeroed/null aggregates, not a throw', () => {
+  const stats = new StatsLog().getPartyStats();
+  assert.equal(stats.totalPlaysAllTime, 0);
+  assert.equal(stats.uniqueDevices, 0);
+  assert.equal(stats.mostActiveDay, null);
+  assert.equal(stats.busiestHour, null);
+  assert.equal(stats.avgSongsPerSession, 0);
+  assert.equal(stats.longestSession, 0);
+});
+
+test('getPersonalStats scopes to one deviceId and returns a richer breakdown', () => {
+  const now = Date.now();
+  const statsLog = new StatsLog([
+    entry({ songId: 'a', artist: 'Artist A', deviceId: 'mine', startedAt: now - 2 * DAY, duration: 200 }),
+    entry({ songId: 'a', artist: 'Artist A', deviceId: 'mine', startedAt: now - 1 * DAY, duration: 200 }),
+    entry({ songId: 'b', artist: 'Artist B', deviceId: 'mine', startedAt: now, duration: 150 }),
+    entry({ songId: 'c', artist: 'Artist C', deviceId: 'someone-else', startedAt: now }),
+  ]);
+
+  const mine = statsLog.getPersonalStats('mine');
+  assert.equal(mine.totalSongs, 3);
+  assert.equal(mine.totalSeconds, 550);
+  assert.deepEqual(mine.topArtists[0], { artist: 'Artist A', count: 2 });
+  assert.equal(mine.mostSungSong.songId, 'a');
+  assert.equal(mine.mostSungSong.count, 2);
+  assert.equal(mine.firstSungAt, now - 2 * DAY);
+  assert.ok(mine.biggestNight);
+});
+
+test('getPersonalStats for a deviceId with no plays returns an empty-but-valid shape', () => {
+  const stats = new StatsLog().getPersonalStats('never-played');
+  assert.deepEqual(stats, {
+    totalSongs: 0,
+    totalSeconds: 0,
+    topArtists: [],
+    firstSungAt: null,
+    mostSungSong: null,
+    biggestNight: null,
+  });
+});

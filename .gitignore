@@ -21,6 +21,10 @@ build/
 tmp/
 .cache/
 
+# Persistent stats log (src/statsLog.js) — real party history, deliberately NOT
+# in .cache/ (that dir is documented as disposable/regenerated; this isn't).
+/data/
+
 # YouTube downloads landing here when MEDIA_DIR is unset/unmounted (see src/youtube.js)
 /karaoke_app-downloads/
 

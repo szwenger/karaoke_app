@@ -55,14 +55,36 @@ function fakeIdleOverlay() {
   return overlay;
 }
 
-function setup({ autoAdvance = true, idleScreenPath = null, idleOverlay = null } = {}) {
+function setup({ autoAdvance = true, idleScreenPath = null, idleOverlay = null, qrInfo, statsLog = null } = {}) {
   const mpv = fakeMpv();
   const queue = new Queue();
   const songIndex = new SongIndex(SONGS);
   const settings = new Settings();
   if (!autoAdvance) settings.update({ autoAdvance: false });
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay);
+  const orchestrator = new PlaybackOrchestrator(
+    mpv,
+    queue,
+    songIndex,
+    settings,
+    idleScreenPath,
+    idleOverlay,
+    qrInfo,
+    statsLog,
+  );
   return { mpv, queue, songIndex, settings, orchestrator };
+}
+
+// Mirrors StatsLog's public surface used by the orchestrator (see
+// src/statsLog.js) — these tests only care whether/when a play gets
+// recorded, not the real aggregation logic (covered by test/statsLog.test.js).
+function fakeStatsLog() {
+  return {
+    recorded: [],
+    recordPlay(entry) {
+      this.recorded.push(entry);
+      return Promise.resolve(entry);
+    },
+  };
 }
 
 test('adding to an empty queue auto-loads it when auto-advance is on (default)', async () => {
@@ -706,4 +728,43 @@ test('an mpv disconnect during an active intermission cancels it', async (t) => 
   await tickAndFlush(t, 15000);
 
   assert.equal(orchestrator.getState().nowPlaying, null, 'the disconnect reset state; the cancelled intermission never fired an advance');
+});
+
+// ---- Stats logging (src/statsLog.js) ----
+
+test('a song starting playback is recorded via statsLog.recordPlay when logServerStats is on (default)', async () => {
+  const statsLog = fakeStatsLog();
+  const { queue, orchestrator } = setup({ statsLog });
+  queue.add('song-a', 'alice', 'avatar-01.jfif', 'device-123');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(statsLog.recorded.length, 1);
+  assert.deepEqual(statsLog.recorded[0], {
+    songId: 'song-a',
+    title: 'Song A',
+    artist: 'Artist A',
+    duration: null,
+    deviceId: 'device-123',
+    addedBy: 'alice',
+    startedAt: orchestrator.getState().nowPlaying.startedAt,
+  });
+});
+
+test('nothing is recorded when logServerStats is off', async () => {
+  const statsLog = fakeStatsLog();
+  const { queue, settings, orchestrator } = setup({ statsLog });
+  settings.update({ logServerStats: false });
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+  assert.equal(statsLog.recorded.length, 0);
+});
+
+test('no statsLog wired at all is a safe no-op (default)', async () => {
+  const { queue, orchestrator } = setup();
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 });

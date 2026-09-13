@@ -42,6 +42,62 @@ test('ensureThumbnailExtracted returns null and does not throw when extraction f
   }
 });
 
+test('ensureThumbnailExtracted falls back to the video-frame stream with a seek when there is no cover art', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const calls = [];
+    const song = { id: 'no-cover', filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
+    const extract = async (filePath, streamIndex, outPath, opts) => {
+      calls.push([filePath, streamIndex, outPath, opts]);
+      await fs.writeFile(outPath, 'fake-jpg-bytes');
+      return true;
+    };
+
+    const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
+    assert.equal(result, getThumbnailCachePath('no-cover', dir));
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], ['/media/Song.mp4', 0, getThumbnailCachePath('no-cover', dir), { seekSeconds: 5 }]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted prefers cover art over the video-frame fallback when both are present', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const calls = [];
+    const song = { id: 'has-both', filePath: '/media/Song.mp4', thumbnailStreamIndex: 3, videoStreamIndex: 0 };
+    const extract = async (filePath, streamIndex, outPath, opts) => {
+      calls.push([streamIndex, opts]);
+      await fs.writeFile(outPath, 'fake-jpg-bytes');
+      return true;
+    };
+
+    await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
+    assert.deepEqual(calls[0], [3, { seekSeconds: null }]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted returns null without calling extract when neither cover art nor a video stream exists', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'audio-only', filePath: '/media/Song.m4a', thumbnailStreamIndex: null, videoStreamIndex: null };
+    let calls = 0;
+    const extract = async () => {
+      calls++;
+      return true;
+    };
+
+    const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
+    assert.equal(result, null);
+    assert.equal(calls, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('ensureThumbnailExtracted skips re-extraction if the cache file already exists', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {

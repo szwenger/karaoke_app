@@ -14,6 +14,7 @@ const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
+const { StatsLog, loadStatsLog } = require('./statsLog');
 const { loadConfig } = require('./config');
 const { MODE_PRESETS } = require('./modes');
 const { buildIdleScreen } = require('./idleScreen');
@@ -63,6 +64,29 @@ function enrichQueueSnapshot(snapshot, songIndex) {
   });
 }
 
+const RECOMMENDATION_LIMIT = 5;
+
+// Resolves stats-log top-song entries (songId/title/artist snapshotted at
+// play time) against the live SongIndex, so the response carries current,
+// full song records (id/hasThumbnail/etc. — same shape the frontend already
+// renders for search results) rather than a stale text snapshot. A songId
+// that no longer resolves (library rescanned, file removed) is just dropped,
+// same "drop what's gone, don't get stuck on it" convention as
+// PlaybackOrchestrator#tryAdvance.
+function resolveTopSongs(topSongs, songIndex) {
+  return topSongs.map((entry) => songIndex.getById(entry.songId)).filter(Boolean);
+}
+
+function pickRandomSongs(allSongs, limit) {
+  const pool = [...allSongs];
+  const picked = [];
+  while (pool.length > 0 && picked.length < limit) {
+    const index = Math.floor(Math.random() * pool.length);
+    picked.push(pool.splice(index, 1)[0]);
+  }
+  return picked;
+}
+
 // Generic "admin-gated only if a settings flag says so" middleware factory —
 // used for both queue controls (restrictQueueControlsToAdmin) and playback
 // controls (restrictPlaybackControlsToAdmin, play/pause/next). Both default
@@ -103,6 +127,7 @@ function createApp(
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
   ensureThumbnail = ensureThumbnailExtracted,
   youtubeDeps = {},
+  statsLog = new StatsLog(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -227,6 +252,21 @@ function createApp(
     res.json(songIndex.search(req.query.q));
   });
 
+  // Registered BEFORE the /api/songs/:id route below — Express matches in
+  // registration order, so "recommendations" would otherwise be swallowed as
+  // an :id lookup (404, since no real song has that id) and this route would
+  // never be reached. hot/bestOfAllTime are only included when they have at
+  // least one real qualifying play (see resolveTopSongs above) — an empty
+  // array rather than topping up with random filler, per explicit request:
+  // `random` alone covers a party with no stats yet. Frontend only renders a
+  // section that isn't empty.
+  app.get('/api/songs/recommendations', (req, res) => {
+    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: RECOMMENDATION_LIMIT }), songIndex);
+    const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: RECOMMENDATION_LIMIT }), songIndex);
+    const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
+    res.json({ hot, bestOfAllTime, random });
+  });
+
   app.get('/api/songs/:id', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
@@ -244,6 +284,25 @@ function createApp(
     if (!thumbPath) return res.status(404).end();
     res.sendFile(thumbPath);
   }));
+
+  // Public, same reasoning as GET /api/settings — showPartyStats only gates
+  // whether the frontend *renders* this data (see updatePartyStatsVisibility
+  // in public/app.js), not whether the route exists; matches how
+  // showQueueEta/showModeSelector etc. work (no route gating, see CLAUDE.md's
+  // Settings entry).
+  app.get('/api/stats/party', (req, res) => {
+    res.json(statsLog.getPartyStats());
+  });
+
+  // deviceId (see public/app.js's getDeviceId()) scopes this to one device's
+  // own history — there's no auth on it (same trust model as everything else
+  // in this app, see CLAUDE.md's Admin auth entry), but nothing links a
+  // deviceId back to a real identity either.
+  app.get('/api/stats/personal', (req, res) => {
+    const deviceId = String(req.query.deviceId || '');
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+    res.json(statsLog.getPersonalStats(deviceId));
+  });
 
   // Public preview as long as the feature isn't fully disabled — everyone can
   // search/preview YouTube results, only requireAdminForDownloads (below)
@@ -286,7 +345,7 @@ function createApp(
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
-    const { videoId, artist, title, addedBy, avatar } = req.body || {};
+    const { videoId, artist, title, addedBy, avatar, deviceId } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
@@ -337,7 +396,7 @@ function createApp(
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
-      const queueItem = queue.add(record.id, addedBy, avatar);
+      const queueItem = queue.add(record.id, addedBy, avatar, deviceId);
       res.status(201).json({ song: record, queueItem });
     } catch (err) {
       res.status(502).json({ error: err.message });
@@ -349,12 +408,14 @@ function createApp(
   });
 
   app.post('/api/queue', (req, res) => {
-    // addedBy/avatar are both optional — no guest-identity feature exists
-    // yet (see CLAUDE.md/docs/feedback.md 1.1), so a request with neither is
-    // still a perfectly valid queue add, not a validation error.
-    const { songId, addedBy, avatar } = req.body || {};
+    // addedBy/avatar/deviceId are all optional — no guest-identity feature
+    // exists yet (see CLAUDE.md/docs/feedback.md 1.1), so a request with none
+    // of them is still a perfectly valid queue add, not a validation error.
+    // deviceId (see public/app.js's getDeviceId()) is only used for stats
+    // attribution (src/statsLog.js), not displayed anywhere.
+    const { songId, addedBy, avatar, deviceId } = req.body || {};
     if (!songId) return res.status(400).json({ error: 'songId is required' });
-    res.status(201).json(queue.add(songId, addedBy, avatar));
+    res.status(201).json(queue.add(songId, addedBy, avatar, deviceId));
   });
 
   app.delete('/api/queue/:id', requireAdminForQueueControls, (req, res) => {
@@ -668,6 +729,9 @@ async function main() {
   installCrashSafetyNet();
   const queue = new Queue();
   const songIndex = await buildSongIndex();
+  // Loaded once at boot (see src/statsLog.js) — a missing/corrupt file
+  // resolves to [], same graceful-degradation convention as loadScanCache().
+  const statsLog = new StatsLog(await loadStatsLog());
   // Same warn-don't-fail shape as checkRubberbandSupport() below — a missing
   // yt-dlp just means the download-fallback feature quietly does nothing
   // (search resolves [], download resolves false) rather than crashing boot.
@@ -726,7 +790,7 @@ async function main() {
   const hasWifiQr = !!(config.wifiSsid && config.wifiPassword);
   const qrInfo = { hasAppQr: !!hostInfo.url, hasWifiQr, ssid: hasWifiQr ? config.wifiSsid : null };
 
-  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo);
+  const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo, statsLog);
   // Established on every (re)connect, not just once at boot, so the idle
   // screen also comes back if mpv's IPC connection ever drops and
   // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
@@ -743,7 +807,7 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 

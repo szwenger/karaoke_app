@@ -14,8 +14,9 @@ const { PlaybackController } = require('../src/playback');
 const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
+const { StatsLog } = require('../src/statsLog');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -28,7 +29,8 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedPlayback = playback ?? new PlaybackController(null);
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps);
+  const sharedStatsLog = statsLog ?? new StatsLog();
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -209,6 +211,10 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
+      allowHideThumbnailsToggle: false,
+      logServerStats: true,
+      showPartyStats: false,
+      showRecommendations: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -254,6 +260,10 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
+      allowHideThumbnailsToggle: false,
+      logServerStats: true,
+      showPartyStats: false,
+      showRecommendations: false,
     });
 
     ws.close();
@@ -577,6 +587,10 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
+      allowHideThumbnailsToggle: false,
+      logServerStats: true,
+      showPartyStats: false,
+      showRecommendations: false,
     };
 
     // GET /api/settings is public.
@@ -734,6 +748,80 @@ test('POST /api/playback/next returns a JSON 500 instead of hanging when orchest
     const res = await request(baseUrl, 'POST', '/api/playback/next');
     assert.equal(res.status, 500);
     assert.equal(res.json().error, 'internal server error');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/queue accepts and stores an optional deviceId', async () => {
+  const { server, baseUrl, queue } = await startServer();
+  try {
+    const res = await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a', deviceId: 'device-123' });
+    assert.equal(res.status, 201);
+    assert.equal(queue.snapshot()[0].deviceId, 'device-123');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/stats/party is public and returns real aggregates', async () => {
+  const statsLog = new StatsLog([
+    { songId: 'song-a', title: 'Song A', artist: 'Artist A', duration: 200, deviceId: 'd1', addedBy: null, startedAt: Date.now() },
+  ]);
+  const { server, baseUrl } = await startServer({ statsLog });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/stats/party');
+    assert.equal(res.status, 200);
+    assert.equal(res.json().totalPlaysAllTime, 1);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/stats/personal requires a deviceId and scopes to it', async () => {
+  const statsLog = new StatsLog([
+    { songId: 'song-a', title: 'Song A', artist: 'Artist A', duration: 200, deviceId: 'mine', addedBy: null, startedAt: Date.now() },
+    { songId: 'song-b', title: 'Song B', artist: 'Artist B', duration: 200, deviceId: 'someone-else', addedBy: null, startedAt: Date.now() },
+  ]);
+  const { server, baseUrl } = await startServer({ statsLog });
+  try {
+    const missing = await request(baseUrl, 'GET', '/api/stats/personal');
+    assert.equal(missing.status, 400);
+
+    const res = await request(baseUrl, 'GET', '/api/stats/personal?deviceId=mine');
+    assert.equal(res.status, 200);
+    assert.equal(res.json().totalSongs, 1);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/recommendations always returns random, and hot/bestOfAllTime only with real plays', async () => {
+  const songIndex = new SongIndex([
+    { id: 'song-a', title: 'Song A', artist: 'Artist A', hasThumbnail: false },
+    { id: 'song-b', title: 'Song B', artist: 'Artist B', hasThumbnail: false },
+  ]);
+  const { server: emptyServer, baseUrl: emptyBaseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(emptyBaseUrl, 'GET', '/api/songs/recommendations');
+    assert.equal(res.status, 200);
+    const body = res.json();
+    assert.deepEqual(body.hot, []);
+    assert.deepEqual(body.bestOfAllTime, []);
+    assert.ok(body.random.length > 0, 'random should always be populated');
+  } finally {
+    closeServer(emptyServer);
+  }
+
+  const statsLog = new StatsLog([
+    { songId: 'song-a', title: 'Song A', artist: 'Artist A', duration: 200, deviceId: 'd1', addedBy: null, startedAt: Date.now() },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex: new SongIndex(songIndex.getAll()), statsLog });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/recommendations');
+    const body = res.json();
+    assert.equal(body.hot[0].id, 'song-a');
+    assert.equal(body.bestOfAllTime[0].id, 'song-a');
   } finally {
     closeServer(server);
   }
