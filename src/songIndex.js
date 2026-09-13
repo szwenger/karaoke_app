@@ -38,10 +38,14 @@ function parseFilename(filePath) {
 // Real metadata source: ffprobe's format tags + duration, plus (via
 // -show_streams, same subprocess rather than a second one) whether the file
 // carries an embedded cover-art stream — detected by the standard
-// "attached_pic" disposition flag ffprobe reports for it. Resolves to null
-// (never rejects) on any failure so callers can fall back to filename
-// parsing uniformly, whether ffprobe is missing, errors, or the file just
-// has no tags.
+// "attached_pic" disposition flag ffprobe reports for it — and, separately,
+// its actual video stream (if any), used as a thumbnail fallback for files
+// with no cover art (see thumbnails.js). `metadata` is the complete raw tags
+// object as ffprobe returns it, unfiltered — not consumed by search/display
+// today, just carried through onto the song record for a future song-info
+// view (see CLAUDE.md). Resolves to null (never rejects) on any failure so
+// callers can fall back to filename parsing uniformly, whether ffprobe is
+// missing, errors, or the file just has no tags.
 function ffprobe(filePath) {
   return new Promise((resolve) => {
     execFile(
@@ -54,12 +58,16 @@ function ffprobe(filePath) {
           const parsed = JSON.parse(stdout);
           const tags = parsed.format?.tags || {};
           const rawDuration = parsed.format?.duration;
-          const attachedPic = (parsed.streams || []).find((s) => s.disposition?.attached_pic === 1);
+          const streams = parsed.streams || [];
+          const attachedPic = streams.find((s) => s.disposition?.attached_pic === 1);
+          const videoStream = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
           resolve({
             title: tags.title || tags.TITLE || null,
             artist: tags.artist || tags.ARTIST || null,
             duration: rawDuration ? Number(rawDuration) : null,
             thumbnailStreamIndex: attachedPic ? attachedPic.index : null,
+            videoStreamIndex: videoStream ? videoStream.index : null,
+            metadata: tags,
           });
         } catch {
           resolve(null);
@@ -97,8 +105,13 @@ async function buildSongRecord(mediaDir, filePath, probe) {
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
     duration: probed.duration ?? null,
-    hasThumbnail: probed.thumbnailStreamIndex != null,
+    // A thumbnail is available if there's embedded cover art OR a real video
+    // stream to grab a frame from (see thumbnails.js) — audio-only files
+    // (.m4a with no attached pic) are the only case where this stays false.
+    hasThumbnail: probed.thumbnailStreamIndex != null || probed.videoStreamIndex != null,
     thumbnailStreamIndex: probed.thumbnailStreamIndex ?? null,
+    videoStreamIndex: probed.videoStreamIndex ?? null,
+    metadata: probed.metadata ?? {},
   };
 }
 

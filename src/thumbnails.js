@@ -11,19 +11,29 @@ function getThumbnailCachePath(songId, cacheDir = THUMBNAIL_DIR) {
   return path.join(cacheDir, `${songId}.jpg`);
 }
 
-// Extracts the single embedded cover-art stream (found via songIndex.js's ffprobe,
-// disposition attached_pic=1) as a standalone jpg. Never rejects — resolves false on any
-// failure so callers can treat "no thumbnail" and "extraction failed" the same way.
-function extractThumbnail(filePath, streamIndex, outPath) {
+// Extracts a single frame as a standalone jpg — either the embedded cover-art stream
+// (found via songIndex.js's ffprobe, disposition attached_pic=1) or, as a fallback for
+// files with no cover art, a real frame from the video stream a few seconds in
+// (`seekSeconds` set). Never rejects — resolves false on any failure so callers can treat
+// "no thumbnail" and "extraction failed" the same way.
+function extractThumbnail(filePath, streamIndex, outPath, { seekSeconds } = {}) {
   return new Promise((resolve) => {
+    // -ss before -i is a fast (input-side) seek — fine here since we just want
+    // *a* representative frame, not an exact one.
+    const seekArgs = seekSeconds != null ? ['-ss', String(seekSeconds)] : [];
     execFile(
       'ffmpeg',
-      ['-y', '-i', filePath, '-map', `0:${streamIndex}`, '-frames:v', '1', outPath],
+      ['-y', ...seekArgs, '-i', filePath, '-map', `0:${streamIndex}`, '-frames:v', '1', outPath],
       { timeout: 10_000 },
       (err) => resolve(!err),
     );
   });
 }
+
+// A frame grabbed 5s in is a reasonable stand-in cover across typical karaoke videos —
+// early enough to still be cheap to seek to, late enough to usually be past a black/logo
+// intro frame.
+const FALLBACK_FRAME_SEEK_SECONDS = 5;
 
 // `extract` is injectable purely so tests can fake it without a real ffmpeg binary (same
 // pattern as scanMediaFolder's injectable `probe` in src/songIndex.js); `cacheDir` likewise,
@@ -37,8 +47,15 @@ async function ensureThumbnailExtracted(song, { extract = extractThumbnail, cach
   } catch {
     // not cached yet, fall through and extract
   }
+  // Embedded cover art wins when present; otherwise fall back to a real video
+  // frame (see songIndex.js's videoStreamIndex) rather than showing a placeholder.
+  const usingFallbackFrame = song.thumbnailStreamIndex == null;
+  const streamIndex = song.thumbnailStreamIndex ?? song.videoStreamIndex;
+  if (streamIndex == null) return null;
   await fs.mkdir(cacheDir, { recursive: true });
-  const ok = await extract(song.filePath, song.thumbnailStreamIndex, outPath);
+  const ok = await extract(song.filePath, streamIndex, outPath, {
+    seekSeconds: usingFallbackFrame ? FALLBACK_FRAME_SEEK_SECONDS : null,
+  });
   return ok ? outPath : null;
 }
 

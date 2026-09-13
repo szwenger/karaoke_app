@@ -17,6 +17,10 @@ const DEFAULT_STATE = {
   showQueueEta: false,
   showModeSelector: false,
   confirmDuplicateQueueAdd: false,
+  allowHideThumbnailsToggle: false,
+  logServerStats: true,
+  showPartyStats: false,
+  showRecommendations: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -114,6 +118,26 @@ test('confirmDuplicateQueueAdd defaults to false and can be turned on; rejects n
   const result = settings.update({ confirmDuplicateQueueAdd: true });
   assert.deepEqual(result, { ...DEFAULT_STATE, confirmDuplicateQueueAdd: true });
   assert.throws(() => settings.update({ confirmDuplicateQueueAdd: 'yes' }), RangeError);
+});
+
+test('allowHideThumbnailsToggle defaults to false and can be turned on; rejects non-boolean', () => {
+  const settings = new Settings();
+  assert.equal(settings.getState().allowHideThumbnailsToggle, false);
+  const result = settings.update({ allowHideThumbnailsToggle: true });
+  assert.deepEqual(result, { ...DEFAULT_STATE, allowHideThumbnailsToggle: true });
+  assert.throws(() => settings.update({ allowHideThumbnailsToggle: 'yes' }), RangeError);
+});
+
+test('logServerStats defaults to true, showPartyStats/showRecommendations default to false; all reject non-boolean', () => {
+  const settings = new Settings();
+  assert.equal(settings.getState().logServerStats, true);
+  assert.equal(settings.getState().showPartyStats, false);
+  assert.equal(settings.getState().showRecommendations, false);
+  const result = settings.update({ logServerStats: false, showPartyStats: true, showRecommendations: true });
+  assert.deepEqual(result, { ...DEFAULT_STATE, logServerStats: false, showPartyStats: true, showRecommendations: true });
+  assert.throws(() => settings.update({ logServerStats: 'yes' }), RangeError);
+  assert.throws(() => settings.update({ showPartyStats: 'yes' }), RangeError);
+  assert.throws(() => settings.update({ showRecommendations: 'yes' }), RangeError);
 });
 
 test('constructor applies valid overrides (e.g. from config.local.json\'s defaultSettings) on top of DEFAULTS', () => {

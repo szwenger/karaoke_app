@@ -218,6 +218,31 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="6" height="6" rx="1.6" /><rect x="14.5" y="3.5" width="6" height="6" rx="1.6" /><rect x="3.5" y="14.5" width="6" height="6" rx="1.6" /><path d="M14.5 15 h2.5 v2.5 M20.5 14.5 v6 h-6" /></svg>
           </button>
         </div>
+        <!-- Only shown when settings.allowHideThumbnailsToggle is on (see
+             updateHideThumbnailsRowVisibility() in app.js) — the choice
+             itself is stored locally and outlives that setting being
+             toggled off again. -->
+        <label class="switch-row" id="hide-thumbnails-row" hidden>
+          <span data-i18n="settings.hideThumbnailsPersonal">Hide song thumbnails on this device</span>
+          <input type="checkbox" id="hide-thumbnails-checkbox" />
+        </label>
+      </div>
+
+      <!-- Always visible, no toggle — a per-device view of the same shared
+           stats log (see src/statsLog.js), same "device-local convenience"
+           category as the theme/language pickers above. -->
+      <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.personalTitle">Your Stats</p>
+      <div class="account-queue-status">
+        <ul id="personal-stats-content"></ul>
+      </div>
+
+      <!-- Open to every viewer, only shown when settings.showPartyStats is on
+           (admin opt-in) — see updatePartyStatsVisibility() in app.js. -->
+      <div id="party-stats-section" hidden>
+        <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.partyTitle">Party Stats</p>
+        <div class="account-queue-status">
+          <ul id="party-stats-content"></ul>
+        </div>
       </div>
 
       <!-- Mode is pinned first and visually set apart (see CLAUDE.md's Settings
@@ -295,6 +320,10 @@
           <span data-i18n="settings.showThumbnail">Show song thumbnail in the now-playing bar</span>
           <input type="checkbox" id="show-thumbnail-checkbox" />
         </label>
+        <label class="switch-row">
+          <span data-i18n="settings.allowHideThumbnailsToggle">Let guests personally hide song thumbnails</span>
+          <input type="checkbox" id="allow-hide-thumbnails-checkbox" />
+        </label>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupIdleScreen">Idle Screen</p>
@@ -317,6 +346,22 @@
         <label class="switch-row">
           <span data-i18n="settings.restrictDownloads">Restrict YouTube downloads to admins only</span>
           <input type="checkbox" id="restrict-downloads-checkbox" />
+        </label>
+      </div>
+
+      <p class="settings-eyebrow admin-only" data-i18n="settings.groupStats">Stats &amp; Recommendations</p>
+      <div class="settings-group admin-only">
+        <label class="switch-row">
+          <span data-i18n="settings.logServerStats">Log plays for party stats</span>
+          <input type="checkbox" id="log-server-stats-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.showPartyStats">Show party stats to everyone</span>
+          <input type="checkbox" id="show-party-stats-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.showRecommendations">Show song recommendations on empty search</span>
+          <input type="checkbox" id="show-recommendations-checkbox" />
         </label>
       </div>
 
@@ -417,6 +462,24 @@
       <div id="search-empty" class="empty-state">
         <p id="search-empty-text" data-i18n="search.empty.initial">Start typing to search the song library.</p>
         <button type="button" id="youtube-search-prompt" class="youtube-search-prompt" hidden data-i18n="youtube.searchPrompt">Search YouTube?</button>
+        <!-- settings.showRecommendations (admin opt-in) — replaces the plain
+             empty-state text above when the search box is untouched. hot/best
+             only ever appear once real plays exist (see loadRecommendations()
+             in app.js); random is always populated. -->
+        <div id="search-recommendations" hidden>
+          <div id="reco-hot" hidden>
+            <p class="list-eyebrow" data-i18n="recommendations.hot">Hot this week</p>
+            <ul id="reco-hot-list" class="song-list"></ul>
+          </div>
+          <div id="reco-best" hidden>
+            <p class="list-eyebrow" data-i18n="recommendations.bestOfAllTime">Best of all time</p>
+            <ul id="reco-best-list" class="song-list"></ul>
+          </div>
+          <div id="reco-random" hidden>
+            <p class="list-eyebrow" data-i18n="recommendations.random">Try something new</p>
+            <ul id="reco-random-list" class="song-list"></ul>
+          </div>
+        </div>
       </div>
 
       <ul id="youtube-results" class="song-list" hidden></ul>

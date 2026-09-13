@@ -44,6 +44,7 @@ class PlaybackOrchestrator extends EventEmitter {
   #idleScreenPath;
   #idleOverlay;
   #qrInfo;
+  #statsLog;
   #nowPlaying = null;
   #skipRequested = false;
   #paused = false;
@@ -66,7 +67,19 @@ class PlaybackOrchestrator extends EventEmitter {
   // aren't visible to this class at all. Defaults to "one app QR, no WiFi
   // QR" — true for every caller (tests included) that predates this field
   // and doesn't pass it.
-  constructor(mpv, queue, songIndex, settings, idleScreenPath = null, idleOverlay = null, qrInfo = { hasAppQr: true, hasWifiQr: false, ssid: null }) {
+  constructor(
+    mpv,
+    queue,
+    songIndex,
+    settings,
+    idleScreenPath = null,
+    idleOverlay = null,
+    qrInfo = { hasAppQr: true, hasWifiQr: false, ssid: null },
+    // Null for every existing caller that predates this (tests included) —
+    // recording a play is then just skipped, same "optional dependency,
+    // degrade gracefully" shape as idleOverlay/idleScreenPath above.
+    statsLog = null,
+  ) {
     super();
     this.#mpv = mpv;
     this.#queue = queue;
@@ -75,6 +88,7 @@ class PlaybackOrchestrator extends EventEmitter {
     this.#idleScreenPath = idleScreenPath;
     this.#idleOverlay = idleOverlay;
     this.#qrInfo = qrInfo;
+    this.#statsLog = statsLog;
 
     this.#mpv?.on('event', (message) => this.#onMpvEvent(message));
     // A disconnect (see src/mpv.js/src/server.js — in practice this means
@@ -392,6 +406,7 @@ class PlaybackOrchestrator extends EventEmitter {
       // for the currently-playing row once it's no longer a real queue entry.
       addedBy: nextItem.addedBy ?? null,
       avatar: nextItem.avatar ?? null,
+      deviceId: nextItem.deviceId ?? null,
       // Only consumed by the desktop now-playing bar's seek readout (see
       // public/app.js) — the mobile bar has no room for it and ignores it.
       // Null for a file ffprobe couldn't determine a duration for; the
@@ -402,6 +417,25 @@ class PlaybackOrchestrator extends EventEmitter {
     this.#paused = false;
     this.#queue.remove(nextItem.id);
     this.#emitChange();
+
+    // A play counts the moment it starts (no completion threshold — matches
+    // how most streaming services count a "play"). Best-effort and
+    // fire-and-forget: a stats-log write failure must never block/undo an
+    // otherwise-successful song load, same philosophy as every other
+    // best-effort mpv call in this method.
+    if (this.#statsLog && this.#settings.getState().logServerStats) {
+      this.#statsLog
+        .recordPlay({
+          songId: song.id,
+          title: song.title,
+          artist: song.artist,
+          duration: song.duration ?? null,
+          deviceId: nextItem.deviceId ?? null,
+          addedBy: nextItem.addedBy ?? null,
+          startedAt: this.#nowPlaying.startedAt,
+        })
+        .catch(() => {});
+    }
 
     try {
       const result = await this.#mpv.sendCommand(['loadfile', song.filePath, 'replace']);

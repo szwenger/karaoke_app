@@ -1470,6 +1470,24 @@ body.downloads-visible .downloads-only {
   font-size: 0.85rem;
 }
 
+/* Recommendations (settings.showRecommendations) nest inside .empty-state,
+   which centers/shrinks its flex children by default — song rows need full
+   width and left-aligned text instead. */
+#search-recommendations {
+  align-self: stretch;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+/* See CLAUDE.md's frontend gotcha: a class with its own `display` needs an
+   explicit [hidden] override, since author CSS beats the UA's [hidden] rule. */
+#search-recommendations[hidden] {
+  display: none;
+}
+
 .playback-controls-only {
   display: none;
 }

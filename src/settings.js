@@ -84,6 +84,24 @@ const DEFAULTS = {
   // default so tap-to-add stays instant (docs/feedback.md 1.4); an admin
   // opts in to add the extra step.
   confirmDuplicateQueueAdd: false,
+  // Reveals a personal, per-device "hide song thumbnails" toggle (stored in
+  // that browser's own localStorage, see public/app.js) in the settings
+  // sheet's "This device" group — off by default, admin opt-in, same shape
+  // as showQueueEta. The personal choice itself is independent of this flag
+  // once made: toggling this off/on again doesn't reset it, it only shows or
+  // hides the control (explicit request — a guest shouldn't have to re-hide
+  // thumbnails every time an admin flips this).
+  allowHideThumbnailsToggle: false,
+  // Stats/recommendations (src/statsLog.js, docs/superpowers/specs — the
+  // 2026-09-13 metadata/stats design). logServerStats is a pure background
+  // logging switch (no UI surface of its own), so it defaults ON — unlike
+  // the two below, there's nothing to "reveal" by turning it on, and off
+  // means stats/recommendations just never accumulate data. showPartyStats/
+  // showRecommendations are new UI surfaces and default OFF, admin opt-in,
+  // same shape as showQueueEta/showModeSelector.
+  logServerStats: true,
+  showPartyStats: false,
+  showRecommendations: false,
 };
 
 const VALIDATORS = {
@@ -101,6 +119,10 @@ const VALIDATORS = {
   showQueueEta: (v) => typeof v === 'boolean',
   showModeSelector: (v) => typeof v === 'boolean',
   confirmDuplicateQueueAdd: (v) => typeof v === 'boolean',
+  allowHideThumbnailsToggle: (v) => typeof v === 'boolean',
+  logServerStats: (v) => typeof v === 'boolean',
+  showPartyStats: (v) => typeof v === 'boolean',
+  showRecommendations: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

@@ -1,0 +1,180 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+// Deliberately NOT in .cache/ (see .gitignore) — that directory is documented
+// as disposable/regenerated, and a party's play history isn't. Append-only
+// JSONL: one JSON object per real play, no read-modify-write per write.
+const DEFAULT_LOG_PATH = path.join(__dirname, '..', 'data', 'stats-log.jsonl');
+
+// A "session" is a run of plays with no gap longer than this between
+// consecutive songs — used for avgSongsPerSession/longestSession (party) and
+// biggestNight (personal). Rough proxy for "one night out", not exact.
+const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
+
+async function loadStatsLog(logPath = DEFAULT_LOG_PATH) {
+  let raw;
+  try {
+    raw = await fs.readFile(logPath, 'utf8');
+  } catch {
+    return []; // missing file, first run — start empty, never fatal
+  }
+  return raw
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return null; // a corrupt/truncated line (e.g. crash mid-write) — skip it, don't fail the whole load
+      }
+    })
+    .filter(Boolean);
+}
+
+function groupSessions(entriesSortedByTime) {
+  const sessions = [];
+  let current = [];
+  for (const entry of entriesSortedByTime) {
+    if (current.length === 0 || entry.startedAt - current[current.length - 1].startedAt <= SESSION_GAP_MS) {
+      current.push(entry);
+    } else {
+      sessions.push(current);
+      current = [entry];
+    }
+  }
+  if (current.length) sessions.push(current);
+  return sessions;
+}
+
+// Returns the [key, count] pair with the highest count, or null for an empty map.
+function topEntry(counts) {
+  let best = null;
+  for (const pair of counts) {
+    if (!best || pair[1] > best[1]) best = pair;
+  }
+  return best;
+}
+
+// In-memory array of play records, mirrored to an append-only JSONL file.
+// Aggregation (top-N, party/personal breakdowns) is a plain filter+count+sort
+// over the array, computed fresh per request — no incremental counters, no
+// cache invalidation. Fine at this app's real scale (a home party, hundreds
+// to low thousands of plays over months), same complexity tier as
+// src/scanCache.js.
+class StatsLog {
+  #entries;
+  #logPath;
+
+  constructor(entries = [], logPath = DEFAULT_LOG_PATH) {
+    this.#entries = entries;
+    this.#logPath = logPath;
+  }
+
+  // Called the moment a song actually starts playing (see
+  // PlaybackOrchestrator#tryAdvance) — starting counts as a play, no
+  // completion threshold (matches how most streaming services count one).
+  async recordPlay(entry) {
+    const record = {
+      songId: entry.songId,
+      title: entry.title ?? null,
+      artist: entry.artist ?? null,
+      duration: entry.duration ?? null,
+      deviceId: entry.deviceId ?? null,
+      addedBy: entry.addedBy ?? null,
+      startedAt: entry.startedAt ?? Date.now(),
+    };
+    this.#entries.push(record);
+    await fs.mkdir(path.dirname(this.#logPath), { recursive: true });
+    await fs.appendFile(this.#logPath, `${JSON.stringify(record)}\n`, 'utf8');
+    return record;
+  }
+
+  // `windowDays: null` means all-time (used for "best of all time").
+  getTopSongs({ windowDays = null, limit = 5 } = {}) {
+    const cutoff = windowDays ? Date.now() - windowDays * 24 * 60 * 60 * 1000 : null;
+    const counts = new Map();
+    for (const entry of this.#entries) {
+      if (cutoff !== null && entry.startedAt < cutoff) continue;
+      const existing = counts.get(entry.songId);
+      if (existing) existing.count += 1;
+      else counts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1 });
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit);
+  }
+
+  // Party-wide aggregates, viewable by everyone (settings.showPartyStats).
+  getPartyStats() {
+    const totalPlaysAllTime = this.#entries.length;
+    const uniqueDevices = new Set(this.#entries.map((e) => e.deviceId).filter(Boolean)).size;
+
+    const dayCounts = new Map();
+    const hourCounts = new Map();
+    for (const entry of this.#entries) {
+      const d = new Date(entry.startedAt);
+      const dayKey = d.toISOString().slice(0, 10);
+      dayCounts.set(dayKey, (dayCounts.get(dayKey) || 0) + 1);
+      hourCounts.set(d.getHours(), (hourCounts.get(d.getHours()) || 0) + 1);
+    }
+    const mostActiveDayEntry = topEntry(dayCounts);
+    const busiestHourEntry = topEntry(hourCounts);
+
+    const sessions = groupSessions([...this.#entries].sort((a, b) => a.startedAt - b.startedAt));
+    const longestSession = sessions.reduce((max, s) => Math.max(max, s.length), 0);
+    const avgSongsPerSession = sessions.length ? Math.round((totalPlaysAllTime / sessions.length) * 10) / 10 : 0;
+
+    return {
+      totalPlaysAllTime,
+      uniqueDevices,
+      mostActiveDay: mostActiveDayEntry ? { date: mostActiveDayEntry[0], count: mostActiveDayEntry[1] } : null,
+      busiestHour: busiestHourEntry ? { hour: busiestHourEntry[0], count: busiestHourEntry[1] } : null,
+      avgSongsPerSession,
+      longestSession,
+      topSongsWeek: this.getTopSongs({ windowDays: 7, limit: 5 }),
+      topSongsMonth: this.getTopSongs({ windowDays: 30, limit: 5 }),
+      topSongsYear: this.getTopSongs({ windowDays: 365, limit: 5 }),
+    };
+  }
+
+  // Personal, richer breakdown for one device (settings has no gate for this
+  // — it's always on, same category as the theme/language prefs it sits next
+  // to in the settings sheet's "This device" group).
+  getPersonalStats(deviceId) {
+    const mine = this.#entries.filter((e) => e.deviceId === deviceId).sort((a, b) => a.startedAt - b.startedAt);
+    if (mine.length === 0) {
+      return { totalSongs: 0, totalSeconds: 0, topArtists: [], firstSungAt: null, mostSungSong: null, biggestNight: null };
+    }
+
+    const totalSeconds = mine.reduce((sum, e) => sum + (e.duration || 0), 0);
+
+    const artistCounts = new Map();
+    const songCounts = new Map();
+    for (const entry of mine) {
+      if (entry.artist) artistCounts.set(entry.artist, (artistCounts.get(entry.artist) || 0) + 1);
+      const existing = songCounts.get(entry.songId);
+      if (existing) existing.count += 1;
+      else songCounts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1 });
+    }
+    const topArtists = [...artistCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([artist, count]) => ({ artist, count }));
+    const mostSungSong = [...songCounts.values()].sort((a, b) => b.count - a.count)[0] || null;
+
+    const sessions = groupSessions(mine);
+    const biggestNight = sessions.reduce((best, s) => {
+      if (best && s.length <= best.count) return best;
+      return { date: new Date(s[0].startedAt).toISOString().slice(0, 10), count: s.length };
+    }, null);
+
+    return {
+      totalSongs: mine.length,
+      totalSeconds,
+      topArtists,
+      firstSungAt: mine[0].startedAt,
+      mostSungSong,
+      biggestNight,
+    };
+  }
+}
+
+module.exports = { StatsLog, loadStatsLog, DEFAULT_LOG_PATH };
