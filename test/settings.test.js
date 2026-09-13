@@ -13,6 +13,7 @@ const DEFAULT_STATE = {
   installBannerEnabled: false,
   idleOverlayTemplate: 'rich',
   intermissionSeconds: 0,
+  singerIdentityDisplay: 'off',
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

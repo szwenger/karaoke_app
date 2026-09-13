@@ -25,6 +25,16 @@ This enables much better TV presentation and naturally supports permissions such
 
 No real account system is required.
 
+> **Partially implemented (2026-09-13):** the queue UI now shows `addedBy`/`avatar` next
+> to each queue item (`src/settings.js`'s `singerIdentityDisplay` — `'off'` default,
+> `'name'`/`'avatar'`/`'both'` when an admin turns it on), sourced from the account
+> picker (`public/app.js`'s `loadAccountProfile()`, see section 1.6) now actually wired
+> into `POST /api/queue`. Default is `'off'` specifically so an existing deployment's
+> queue looks unchanged until an admin opts in — see the section 6 note below on why.
+> Still missing from the original ask: no first-join nickname prompt (the account picker
+> is opt-in via the settings sheet, not a forced first-run step), and no
+> "remove my own song" permission built on top of it yet.
+
 ### 1.2 Add queue fairness
 
 A shared FIFO queue can easily be dominated by one enthusiastic guest.
@@ -577,6 +587,12 @@ Advanced granular permissions can remain available underneath the presets.
 > literally what "Non-stop Karaoke" means today — see `CLAUDE.md`'s Settings entry for the
 > mechanism and why this is a step toward the idea, not the whole preset system yet.
 > (2026-09-09)
+>
+> **Second instance (2026-09-13):** `singerIdentityDisplay: 'off'` (section 1.1) is the
+> same shape — the queue's original, identity-free look stays reachable as the literal
+> default, not something to reconstruct. Still no bundling/preset mechanism itself (this
+> section's own core ask) — whoever builds that should have a "classic" preset resolve to
+> `intermissionSeconds: 0` + `singerIdentityDisplay: 'off'` together, not reinvent either.
 
 ### 6.1 Persist admin state per device
 

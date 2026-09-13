@@ -1039,6 +1039,30 @@ body.downloads-visible .downloads-only {
   text-overflow: ellipsis;
 }
 
+.singer-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.15rem;
+}
+
+.singer-avatar {
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.singer-name {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .song-action {
   flex-shrink: 0;
   border: none;

@@ -254,6 +254,15 @@
           </label>
           <input id="intermission-slider" type="range" min="0" max="30" step="1" value="0" />
         </div>
+        <div class="settings-row">
+          <span data-i18n="settings.singerIdentityDisplay">Show who added each song</span>
+          <select id="singer-identity-select" class="settings-select">
+            <option value="off" data-i18n="settings.singerIdentityOff">Off</option>
+            <option value="name" data-i18n="settings.singerIdentityName">Name only</option>
+            <option value="avatar" data-i18n="settings.singerIdentityAvatar">Avatar only</option>
+            <option value="both" data-i18n="settings.singerIdentityBoth">Name + avatar</option>
+          </select>
+        </div>
       </div>
     </div>
   </div>
@@ -338,6 +347,7 @@
       <span class="now-playing-label" data-i18n="nowPlaying.label">Now Playing</span>
       <div id="now-playing-bar-title" class="now-playing-bar-title"></div>
       <div id="now-playing-bar-artist" class="now-playing-bar-artist"></div>
+      <div id="now-playing-bar-identity"></div>
     </div>
     <div class="now-playing-bar-controls playback-controls-only">
       <button type="button" id="playpause-button" class="icon-button" data-i18n-aria-label="nowPlaying.pause" aria-label="Pause"></button>

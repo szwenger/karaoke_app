@@ -330,7 +330,8 @@
       const btn = li.querySelector('[data-add]');
       if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
       try {
-        await api('POST', '/api/queue', { songId });
+        const profile = loadAccountProfile();
+        await api('POST', '/api/queue', { songId, addedBy: profile.name || null, avatar: profile.avatar });
         showToast(t('toast.addedToQueue'));
         flashAdded(btn);
       } catch (err) {
@@ -479,7 +480,14 @@
       error.hidden = true;
       downloadButton.textContent = t('youtube.downloading');
       try {
-        await api('POST', '/api/youtube/download', { videoId: result.videoId, artist, title });
+        const profile = loadAccountProfile();
+        await api('POST', '/api/youtube/download', {
+          videoId: result.videoId,
+          artist,
+          title,
+          addedBy: profile.name || null,
+          avatar: profile.avatar,
+        });
         modal.hidden = true;
         showToast(t('toast.downloadSuccess'));
       } catch (err) {
@@ -505,6 +513,25 @@
   // playing song shouldn't just disappear — it's shown as a highlighted row
   // at the top of the queue instead, with the same play/pause/skip controls
   // (gated by the same .playback-controls-only condition as the bar).
+  // Off by default (settings.singerIdentityDisplay === 'off') so the queue
+  // looks exactly as it did before this feature existed — see
+  // src/settings.js. When enabled, only ever shows fields the item actually
+  // has (a queue item added before a guest set a profile, or before this
+  // feature existed at all, just has no addedBy/avatar — same
+  // graceful-degradation shape as the idle overlay's own addedBy handling).
+  function singerIdentityHtml(item) {
+    const mode = state.settings.singerIdentityDisplay;
+    if (mode === 'off') return '';
+    const showAvatar = (mode === 'avatar' || mode === 'both') && item.avatar;
+    const showName = (mode === 'name' || mode === 'both') && item.addedBy;
+    if (!showAvatar && !showName) return '';
+    const avatarHtml = showAvatar
+      ? `<img class="singer-avatar" src="/assets/avatars/${encodeURIComponent(item.avatar)}" alt="" />`
+      : '';
+    const nameHtml = showName ? `<span class="singer-name">${escapeHtml(item.addedBy)}</span>` : '';
+    return `<div class="singer-identity">${avatarHtml}${nameHtml}</div>`;
+  }
+
   function renderNowPlayingQueueRow(song) {
     return `
       <li class="song-item now-playing-item">
@@ -513,6 +540,7 @@
           <span class="now-playing-item-label">${ICONS.playing}${escapeHtml(t('nowPlaying.label'))}</span>
           <div class="song-title">${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+          ${singerIdentityHtml(song)}
         </div>
         <div class="now-playing-item-controls playback-controls-only">
           <button type="button" class="icon-button" data-queue-playpause aria-label="${escapeHtml(t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'))}">${state.paused ? ICONS.play : ICONS.pause}</button>
@@ -538,6 +566,7 @@
         <div class="song-info">
           <div class="song-title">${escapeHtml(item.title)}</div>
           <div class="song-artist">${escapeHtml(item.artist || '')}</div>
+          ${singerIdentityHtml(item)}
         </div>
         <button type="button" class="song-action remove queue-controls-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">${ICONS.remove}</button>
       </li>`,
@@ -697,11 +726,13 @@
     if (!song) {
       skipButton.disabled = true;
       playPauseButton.disabled = true;
+      document.getElementById('now-playing-bar-identity').innerHTML = '';
       return;
     }
 
     titleEl.textContent = song.title;
     artistEl.textContent = song.artist || '';
+    document.getElementById('now-playing-bar-identity').innerHTML = singerIdentityHtml(song);
 
     const showThumb = state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail;
     thumb.hidden = !showThumb;
@@ -924,6 +955,7 @@
       document.getElementById(elementId).checked = state.settings[settingKey];
     }
     document.getElementById('idle-overlay-template-select').value = state.settings.idleOverlayTemplate;
+    document.getElementById('singer-identity-select').value = state.settings.singerIdentityDisplay;
     const intermissionSlider = document.getElementById('intermission-slider');
     if (document.activeElement !== intermissionSlider) intermissionSlider.value = String(state.settings.intermissionSeconds);
     document.getElementById('intermission-value').textContent = formatIntermission(state.settings.intermissionSeconds, t('settings.intermissionNonStop'));
@@ -959,6 +991,18 @@
         await api('POST', '/api/settings', { idleOverlayTemplate: desired });
       } catch (err) {
         templateSelect.value = previous;
+        showToast(err.message);
+      }
+    });
+
+    const singerIdentitySelect = document.getElementById('singer-identity-select');
+    singerIdentitySelect.addEventListener('change', async () => {
+      const desired = singerIdentitySelect.value;
+      const previous = state.settings.singerIdentityDisplay;
+      try {
+        await api('POST', '/api/settings', { singerIdentityDisplay: desired });
+      } catch (err) {
+        singerIdentitySelect.value = previous;
         showToast(err.message);
       }
     });

@@ -15,6 +15,16 @@ the authoritative design doc — read it in full before starting any implementat
 summary below exists so you don't have to re-read it on every task, but defer to `plan.md`
 itself if anything here goes stale.
 
+## When a feature request doesn't say whether it's config-toggleable
+
+Most guest/party-facing behavior in this app is gated by a `Settings` flag (see the
+Settings entry under Architecture below) rather than shipped as unconditional — it's the
+established convention, not the exception. If a feature request doesn't say whether the
+new behavior should be toggleable (via `Settings`/the admin panel, via
+`config.local.json`'s `defaultSettings`, or both), ask before building it as always-on —
+don't silently default to either always-on or "add a toggle" on your own judgment.
+(Explicit request, 2026-09-13.)
+
 ## Commands
 
 - `npm install` — install dependencies (`express`, `ws`, `fuse.js`, `sortablejs`, `qrcode`,

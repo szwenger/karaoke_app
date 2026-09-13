@@ -11,6 +11,7 @@
     "restrictDownloadsToAdmin": false,
     "installBannerEnabled": false,
     "idleOverlayTemplate": "rich",
-    "intermissionSeconds": 0
+    "intermissionSeconds": 0,
+    "singerIdentityDisplay": "off"
   }
 }
