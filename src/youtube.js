@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { log } = require('./log');
 
 // The YouTube-download fallback for songs missing from the local library:
 // search (metadata only, no download) -> admin/user picks one and confirms an
@@ -144,8 +145,8 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}
         // error, etc.) on stderr, so log it here — this is what shows up in
         // the console window launch.bat opens (un-minimize it to read it).
         if (err) {
-          console.error(`YouTube download failed for video ${videoId}:`, err.message);
-          if (stderr) console.error(stderr.trim());
+          log.error(`YouTube download failed for video ${videoId}:`, err.message);
+          if (stderr) log.error(stderr.trim());
         }
         resolve(!err);
       },

@@ -65,6 +65,10 @@ Example:
 
 This can be based on known media durations and does not need to be perfectly accurate.
 
+> **Implemented**, gated by `settings.showQueueEta` (default `false`, admin opt-in — same
+> shape as `singerIdentityDisplay`). See `updateQueueEtaUi()`/`computeMyQueueStatus()` in
+> `public/app.js`.
+
 ### 1.4 Make adding songs instantaneous
 
 Search results should support immediate tap-to-add:
@@ -730,7 +734,10 @@ in-app viewer for them anymore.
 > space). Whatever fixes this needs to be additive for desktop widths only — a wider layout,
 > more columns, whatever — without changing anything about how the phone-width experience
 > looks or behaves for joining guests, since that's the one this app is actually designed
-> around. Not investigated or implemented yet.
+> around.
+>
+> **Implemented**, via a `@media (min-width: 900px)` block in `public/styles.css` (commit
+> `32781e3`) — additive only, no changes below that breakpoint.
 
 ---
 
@@ -849,7 +856,12 @@ This gives useful social permissions without requiring accounts.
 ### P0 — Before release to strangers
 
 1. Real party-scale hardware test with ~10 phones.
-2. Connection loss/reconnection handling.
+2. Connection loss/reconnection handling — **substantially implemented 2026-09-13**: a
+   server heartbeat + client-side stale-connection watchdog now detects a socket that goes
+   silent without ever firing `'close'` (a WiFi drop that doesn't reset the TCP session) and
+   forces a reconnect, with jittered exponential backoff and a server-side dead-connection
+   reaper. See CLAUDE.md's "Reliability hardening" entry. Still not verified against real
+   hardware/a real flaky hotspot — that's what item 1 above still covers.
 3. Singer identity.
 4. Queue fairness.
 5. Duplicate detection.

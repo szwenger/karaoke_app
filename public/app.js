@@ -179,6 +179,11 @@
     lastSongs: [],
     lastYoutubeResults: [],
     connected: false,
+    // True from the moment a socket is opened up to its first 'open' event
+    // (or a scheduled retry waiting to fire) — drives the connection dot's
+    // subtle "connecting" breathing state, distinct from a steady
+    // connected/disconnected look.
+    connecting: false,
     isAdmin: false,
     adminToken: null,
     modes: [],
@@ -944,13 +949,34 @@
   // background/foreground cycle.
   let activeWs = null;
 
+  // Reconnect backoff: doubles on each consecutive failure (capped), reset
+  // to the base on a real 'open' — same shape as MpvClient's own backoff in
+  // src/mpv.js, reused here for the same reason (don't hammer a server
+  // that's actually down). A ~0-40% jitter on top avoids every phone in the
+  // room retrying on the exact same tick after a server restart.
+  const RECONNECT_BASE_DELAY_MS = 2000;
+  const RECONNECT_MAX_DELAY_MS = 15000;
+  let reconnectDelayMs = RECONNECT_BASE_DELAY_MS;
+
+  // The server broadcasts real state changes plus a plain {type:'heartbeat'}
+  // every ~15s (see HEARTBEAT_INTERVAL_MS in src/server.js) specifically so
+  // this can tell "quiet, nothing happening" apart from "the connection
+  // silently died" — a WiFi drop that never resets the TCP session fires no
+  // 'close' event at all, so the socket would otherwise sit at
+  // readyState === OPEN forever with nothing arriving. Updated on every
+  // message, not just heartbeats, so real traffic counts too.
+  const HEARTBEAT_STALE_MS = 35_000;
+  let lastMessageAt = 0;
+
   function updateConnectionDot() {
     const dot = document.getElementById('connection-dot');
     const pill = document.getElementById('connection-pill');
     const label = document.getElementById('connection-label');
     const text = t(state.connected ? 'connection.connected' : 'connection.disconnected');
+    const connecting = !state.connected && state.connecting;
     dot.classList.toggle('connected', state.connected);
     dot.classList.toggle('disconnected', !state.connected);
+    dot.classList.toggle('connecting', connecting);
     dot.title = text;
     // pill/label are only ever actually visible on desktop (see
     // styles.css's "Desktop browser layout" section) — kept in sync
@@ -958,6 +984,7 @@
     // viewport width here, and has no visible/functional effect on mobile.
     pill.classList.toggle('connected', state.connected);
     pill.classList.toggle('disconnected', !state.connected);
+    pill.classList.toggle('connecting', connecting);
     label.textContent = text;
   }
 
@@ -965,13 +992,19 @@
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}`);
     activeWs = ws;
+    state.connecting = true;
+    updateConnectionDot();
 
     ws.addEventListener('open', () => {
       state.connected = true;
+      state.connecting = false;
+      reconnectDelayMs = RECONNECT_BASE_DELAY_MS;
+      lastMessageAt = Date.now();
       updateConnectionDot();
     });
 
     ws.addEventListener('message', (event) => {
+      lastMessageAt = Date.now();
       const msg = JSON.parse(event.data);
       if (msg.type === 'queue') {
         state.queue = msg.queue;
@@ -1012,11 +1045,23 @@
     ws.addEventListener('close', () => {
       if (activeWs !== ws) return; // superseded by a newer connection already, e.g. a visibility-resume reconnect
       state.connected = false;
+      state.connecting = true; // a retry is about to be scheduled below
       updateConnectionDot();
-      setTimeout(connectWebSocket, 2000);
+      const jitter = Math.random() * 0.4 * reconnectDelayMs;
+      setTimeout(connectWebSocket, reconnectDelayMs + jitter);
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, RECONNECT_MAX_DELAY_MS);
     });
 
     ws.addEventListener('error', () => ws.close());
+  }
+
+  // Shared by the visibility resync and the stale-connection watchdog below —
+  // both need "open a fresh socket, then close whatever the old one was"
+  // rather than trusting a socket that might be a zombie.
+  function forceReconnect() {
+    const stale = activeWs;
+    connectWebSocket();
+    if (stale) stale.close();
   }
 
   // Mobile browsers can suspend a backgrounded tab's JS/timers (screen
@@ -1035,10 +1080,24 @@
   function initVisibilityResync() {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
-      const stale = activeWs;
-      connectWebSocket();
-      if (stale) stale.close();
+      forceReconnect();
     });
+  }
+
+  // Covers the other half of "zombie connection" that visibility resync
+  // above doesn't: a phone that's awake, on-screen, and its socket still
+  // reports readyState === OPEN, but the underlying WiFi link went quiet
+  // (dropped hotspot association, roaming hiccup — common in a crowded
+  // party) without ever delivering a 'close' or 'error' event. The server
+  // broadcasts something (a real state change, or the {type:'heartbeat'}
+  // keepalive — see the 'message' listener above) at least every ~15s;
+  // going twice that long with nothing arriving means the connection is
+  // almost certainly dead, so force a fresh one exactly like the visibility
+  // path already does.
+  function initConnectionWatchdog() {
+    setInterval(() => {
+      if (state.connected && Date.now() - lastMessageAt > HEARTBEAT_STALE_MS) forceReconnect();
+    }, 10_000);
   }
 
   // ---- Admin ----
@@ -2090,5 +2149,6 @@
     checkAdminSession();
     connectWebSocket();
     initVisibilityResync();
+    initConnectionWatchdog();
   });
 })();

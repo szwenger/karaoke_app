@@ -1,4 +1,5 @@
 const { EventEmitter } = require('node:events');
+const { log } = require('./log');
 
 // In-memory, like everything else in this app (see plan.md) — resets to
 // defaults on restart, no persistence needed.
@@ -120,7 +121,7 @@ class Settings extends EventEmitter {
         if (key in VALIDATORS && VALIDATORS[key](overrides[key])) {
           this.#state[key] = overrides[key];
         } else {
-          console.warn(`Settings: ignoring invalid defaultSettings override "${key}" from config.local.json`);
+          log.warn(`Settings: ignoring invalid defaultSettings override "${key}" from config.local.json`);
         }
       }
     }

@@ -462,6 +462,90 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   snapshot to all connected phones over WebSocket on every change (`{ type: 'queue',
   queue: [...] }`). REST surface: `GET/POST /api/queue`, `DELETE /api/queue/:id` (admin),
   `POST /api/queue/reorder` (admin).
+- **Reliability hardening** (2026-09-13, `src/log.js`/`src/server.js`/`src/mpv.js`/
+  `public/app.js`): a focused pass after a code-reading audit (not a live incident) found
+  several ways a single bad request/connection/mpv hiccup could take down the whole party,
+  inconsistent with this app's own extensive graceful-degradation convention everywhere
+  else. All fixed together:
+  - **`src/log.js`**: a small leveled (`warn`/`error` only — not `info`, that's still plain
+    `console.log`) logger, timestamped, writing to `logs/server.log` (gitignored) in
+    addition to the matching `console.*` call — covers a plain `npm start`/dev run the same
+    way `launch.bat`'s tray-redirected `%TEMP%` logs already cover a real launch. Flat
+    5MB-then-rotate-once, not real multi-generation rotation (this is warnings/errors only,
+    read by a human, not machine-parsed at scale). `createLogger(path)` is exported
+    separately from the default `log` singleton so tests can point it at a throwaway file
+    (see `test/log.test.js`) — same injectable-path convention as `scanCache.js`/
+    `thumbnails.js`. Existing `console.warn`/`console.error` call sites across `server.js`,
+    `settings.js`, `youtube.js`, and `idleOverlay.js` now go through it.
+  - **Unhandled `'error'` on WebSocket client sockets could crash the whole process** — a
+    plain Node `EventEmitter` throws if `'error'` has no listener, and `attachWebSocketServer`
+    registered `'close'` per connection but never `'error'`. One phone's socket resetting
+    (WiFi drop mid-write, etc.) would have taken down every connection and mpv control with
+    it. Fixed with `ws.on('error', (err) => log.warn(...))` right next to the existing
+    `'close'` handler — found by reading the code, not by reproducing a crash.
+  - **No global crash safety net**: `installCrashSafetyNet()` (called once, from `main()`
+    only — same main()-only/opt-in shape as `AdminAuth`'s `trustLoopback`, so no test
+    silently inherits it) registers `process.on('uncaughtException'/'unhandledRejection', ...)`
+    to log via `src/log.js` and keep the process running, rather than the Node default of
+    crashing outright. This is the same "degrade, don't crash" philosophy every other
+    subsystem here already follows (mpv spawn failure, missing yt-dlp, a failed scan, etc.),
+    extended to cover the case where *something else* wasn't as defensive as it should be.
+  - **Two async Express routes were missing try/catch**: `GET /api/songs/:id/thumbnail`
+    (`ensureThumbnailExtracted`'s unguarded `fs.mkdir` can genuinely throw — disk
+    full/permissions) and `POST /api/playback/next`. Express 4 doesn't forward a rejected
+    promise from an async handler to error middleware (fixed in Express 5, not what this app
+    is on) — this exact bug already bit `POST /api/youtube/download` once (see the
+    Test-writing gotcha section above) and was patched only at that one route. Root-cause
+    fix this time instead of a third one-off patch: a 3-line `asyncRoute(fn)` wrapper
+    (`(req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)`) applied to every
+    async route in `createApp` — including ones that already had their own try/catch, as a
+    forward-looking safety net — plus one catch-all Express error-handling middleware at the
+    end of `createApp` that responds with a JSON 500 instead of Express's default HTML error
+    page. `test/server.test.js` has regression tests for both previously-unwrapped routes
+    (inject a rejecting `ensureThumbnail`/`orchestrator.next()` and assert a 500 comes back
+    instead of the request hanging).
+  - **`MpvClient.sendCommand()` had no timeout**: if mpv or the IPC pipe wedges without the
+    socket actually closing (no `'close'` event, so `#rejectAllPending` never runs), every
+    pending command — including ones backing `POST /api/playback/speed`/`key`/`pause` —
+    hung forever with no recovery short of restarting mpv. Each command now rejects on its
+    own via a `commandTimeoutMs` option (default 5000, constructor-injectable like
+    `reconnectDelayMs`), clearing the pending-request map entry either way.
+  - **No dead-connection reaper on the WebSocket server**: a phone that vanishes without a
+    clean close (WiFi drop rather than a graceful tab close) never fires `'close'`, so it
+    lingered in `wss.clients` forever — inflating the idle overlay's "N connected" line (see
+    the idle-screen entry below) and leaking memory over a long party. Fixed with the
+    standard `ws` idle-connection pattern: each client gets `isAlive = true` plus a `'pong'`
+    listener that flips it back, and a shared interval pings everyone and `.terminate()`s
+    anyone who didn't respond since the last round.
+  - **Heartbeat broadcast, the other half of the same interval**: a plain
+    `{type: 'heartbeat', t}` broadcast every `HEARTBEAT_INTERVAL_MS` (15s, injectable via
+    `attachWebSocketServer`'s trailing options object for fast tests — see
+    `test/server.test.js`) is what actually lets the browser side detect a dead connection
+    at all — raw WebSocket ping/pong control frames are invisible to browser JS, so without
+    *some* application-level traffic arriving on a predictable cadence, a socket that goes
+    silent (readyState still `OPEN`, no `'close'`/`'error'` ever fires — a WiFi drop that
+    doesn't reset the TCP session, plausible on a crowded party hotspot) looks identical to
+    "nothing has changed in a while." `public/app.js` tracks `lastMessageAt` across *every*
+    message type (not just heartbeats — real broadcasts count too) and a watchdog interval
+    force-reconnects past `HEARTBEAT_STALE_MS` (35s, ~2 missed heartbeats) of silence, reusing
+    the same "open a fresh socket, then close whatever the old one was" `forceReconnect()`
+    helper the existing visibility-resume reconnect now also shares. This is a genuinely
+    different gap from that visibility-resume mechanism (see the Frontend section's "All
+    client state comes only from the WebSocket connection" entry below): that one covers a
+    *backgrounded* tab whose timers were suspended; this covers an *awake, foregrounded* tab
+    whose socket silently died.
+  - **Reconnect backoff, client-side**: the flat 2000ms retry on `'close'` is now exponential
+    (capped at 15000ms, reset to the base on a real `'open'`) with ~0-40% jitter on top — same
+    shape as `MpvClient`'s own backoff, reused here for the same reason (don't hammer a
+    server that's actually down, and don't have every phone in the room retry on the exact
+    same tick after a server restart).
+  - **Connection dot "connecting" state**: a third CSS class, `.connection-dot.connecting`
+    (and its desktop `.connection-pill` counterpart), distinct from the existing
+    `.connected`/`.disconnected` — a subtle opacity-only breathing `@keyframes` animation
+    (guarded by `prefers-reduced-motion: reduce`), active from socket creation until `'open'`
+    fires, covering both the very first connection and every reconnect attempt. Deliberately
+    minimal per explicit request — no color/scale change, no new text state (the
+    `connection.connected`/`connection.disconnected` i18n strings are unchanged).
 - **Race-safety** (implemented): `Queue.reorder()` takes the client's full ordered list of
   ids and rejects with `ConflictError` (→ HTTP 409) unless it's an exact permutation of the
   queue's *current* ids. A concurrent add/remove between the client's last fetch and its

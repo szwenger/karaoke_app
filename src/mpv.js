@@ -16,6 +16,7 @@ class MpvClient extends EventEmitter {
   #currentReconnectDelayMs;
   #reconnectTimer = null;
   #closed = true;
+  #commandTimeoutMs;
 
   // Backs off exponentially (capped) rather than retrying at a fixed
   // interval forever. Found via real use: with mpv not auto-launched yet
@@ -23,12 +24,19 @@ class MpvClient extends EventEmitter {
   // the console with "mpv IPC disconnected, retrying..." indefinitely for
   // anyone running the server without mpv already up — which is everyone
   // before Phase 5. Resets to the base delay on a successful connect.
-  constructor(ipcPath, { reconnectDelayMs = 2000, maxReconnectDelayMs = 30_000 } = {}) {
+  //
+  // commandTimeoutMs: a wedged mpv process or pipe (still connected — no
+  // 'close' event, so #rejectAllPending never runs) previously left every
+  // caller awaiting a response forever with no recovery short of restarting
+  // mpv — including HTTP requests like POST /api/playback/speed. Each
+  // command now rejects on its own if nothing comes back in time.
+  constructor(ipcPath, { reconnectDelayMs = 2000, maxReconnectDelayMs = 30_000, commandTimeoutMs = 5000 } = {}) {
     super();
     this.#path = ipcPath;
     this.#reconnectDelayMs = reconnectDelayMs;
     this.#maxReconnectDelayMs = maxReconnectDelayMs;
     this.#currentReconnectDelayMs = reconnectDelayMs;
+    this.#commandTimeoutMs = commandTimeoutMs;
   }
 
   connect() {
@@ -49,12 +57,26 @@ class MpvClient extends EventEmitter {
     const payload = JSON.stringify({ command, request_id: requestId }) + '\n';
     const socket = this.#socket;
     return new Promise((resolve, reject) => {
-      this.#pending.set(requestId, { resolve, reject });
-      socket.write(payload, (err) => {
-        if (err) {
-          this.#pending.delete(requestId);
+      const timer = setTimeout(() => {
+        this.#pending.delete(requestId);
+        reject(new Error(`mpv IPC command timed out after ${this.#commandTimeoutMs}ms: ${JSON.stringify(command)}`));
+      }, this.#commandTimeoutMs);
+      timer.unref?.();
+      this.#pending.set(requestId, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
           reject(err);
-        }
+        },
+      });
+      socket.write(payload, (err) => {
+        if (!err) return;
+        const pending = this.#pending.get(requestId);
+        this.#pending.delete(requestId);
+        (pending ? pending.reject : reject)(err);
       });
     });
   }

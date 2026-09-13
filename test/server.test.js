@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once, EventEmitter } = require('node:events');
+const { setTimeout: sleep } = require('node:timers/promises');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,7 +15,7 @@ const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -29,11 +30,11 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps);
   const server = http.createServer(app);
-  attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator);
+  const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
-  return { queue, songIndex: sharedSongIndex, server, baseUrl: `http://localhost:${port}`, wsUrl: `ws://localhost:${port}` };
+  return { queue, songIndex: sharedSongIndex, server, wss, baseUrl: `http://localhost:${port}`, wsUrl: `ws://localhost:${port}` };
 }
 
 function closeServer(server) {
@@ -317,6 +318,53 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
 
     ws.close();
     await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+// Lets the browser side (public/app.js) tell "quiet, nothing happening"
+// apart from "the connection silently died" — a WiFi drop that never resets
+// the TCP session fires no 'close'/'error' event at all, so with zero real
+// state changes the client would otherwise wait forever with nothing to
+// notice by. heartbeatIntervalMs is injectable (see attachWebSocketServer)
+// so this doesn't need to wait out the real ~15s cadence.
+test('WebSocket clients receive a periodic heartbeat broadcast', async () => {
+  const { server, wsUrl } = await startServer({ wsOptions: { heartbeatIntervalMs: 30 } });
+  try {
+    const ws = new WebSocket(wsUrl);
+    const inbox = collectMessages(ws);
+    await once(ws, 'open');
+    await inbox.waitFor(5); // the usual 4-message burst, plus at least one heartbeat
+    const heartbeat = inbox.messages.find((m) => m.type === 'heartbeat');
+    assert.ok(heartbeat, 'expected a {type: "heartbeat"} broadcast');
+    assert.equal(typeof heartbeat.t, 'number');
+    ws.close();
+    await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+// The server-side counterpart to the heartbeat above: a client that vanishes
+// without a clean close (WiFi drop, not a graceful tab close) never fires
+// 'close' on its own, so without this it would linger in wss.clients forever
+// — inflating the idle screen's "N connected" count and leaking memory over
+// a long party. ws.pause() (public API, not a private socket hack) stops the
+// client from processing anything the server sends it, including the ping
+// frame it would otherwise auto-reply to with a pong — simulating exactly
+// that kind of silent death.
+test('a WebSocket client that stops responding to pings gets pruned from wss.clients', async () => {
+  const { server, wss, wsUrl } = await startServer({ wsOptions: { heartbeatIntervalMs: 30 } });
+  try {
+    const ws = new WebSocket(wsUrl);
+    await once(ws, 'open');
+    assert.equal(wss.clients.size, 1);
+    ws.pause();
+    // Tick 1 (~30ms): server pings, the paused client never pongs back.
+    // Tick 2: server sees isAlive still false from tick 1 and terminates it.
+    await sleep(30 * 4);
+    assert.equal(wss.clients.size, 0);
   } finally {
     closeServer(server);
   }
@@ -650,6 +698,44 @@ test('GET /api/songs/:id/thumbnail serves the extracted file for a song that has
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Regression test for the asyncRoute() wrapper: before it existed, an async
+// route handler that rejected (Express 4 doesn't forward that to error
+// middleware on its own) left the request hanging forever with no response —
+// exactly this failure already happened for real on POST /api/youtube/download
+// (see CLAUDE.md's sixth Test-writing gotcha) via ensureThumbnailExtracted's
+// unguarded fs.mkdir. A test awaiting a genuinely hung response would itself
+// hang, so this instead asserts the positive: the request actually resolves,
+// with a JSON 500, rather than timing out.
+test('GET /api/songs/:id/thumbnail returns a JSON 500 instead of hanging when ensureThumbnail rejects', async () => {
+  const songIndex = new SongIndex([{ id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 }]);
+  const ensureThumbnail = async () => {
+    throw new Error('disk full');
+  };
+  const { server, baseUrl } = await startServer({ songIndex, ensureThumbnail });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/song-a/thumbnail');
+    assert.equal(res.status, 500);
+    assert.equal(res.json().error, 'internal server error');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/playback/next returns a JSON 500 instead of hanging when orchestrator.next() rejects', async () => {
+  const orchestrator = new PlaybackOrchestrator(null, new Queue(), new SongIndex(), new Settings());
+  orchestrator.next = async () => {
+    throw new Error('mpv wedged');
+  };
+  const { server, baseUrl } = await startServer({ orchestrator });
+  try {
+    const res = await request(baseUrl, 'POST', '/api/playback/next');
+    assert.equal(res.status, 500);
+    assert.equal(res.json().error, 'internal server error');
+  } finally {
+    closeServer(server);
   }
 });
 

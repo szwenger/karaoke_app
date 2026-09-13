@@ -30,8 +30,15 @@ const {
 const { lookupRecording } = require('./musicbrainz');
 const { lookupTrack: lookupYandexTrack } = require('./yandexMusic');
 const platform = require('../platform');
+const { log } = require('./log');
 
 const PORT = process.env.PORT || 3000;
+// Broadcast to every client at this cadence even when nothing else changed —
+// what lets the browser (public/app.js) tell "quiet, nothing happening" apart
+// from "the connection silently died" (a WiFi drop that never resets the TCP
+// session fires no 'close' event at all, so with zero traffic the client
+// would otherwise wait forever). See attachWebSocketServer() below.
+const HEARTBEAT_INTERVAL_MS = 15_000;
 
 // Queue items only store an opaque songId (see src/queue.js — it doesn't
 // know about songs on purpose). Clients need title/artist to display
@@ -68,6 +75,21 @@ function conditionalAdmin(adminAuth, settings, settingKey) {
   return (req, res, next) => {
     if (!settings.getState()[settingKey]) return next();
     return requireAdmin(req, res, next);
+  };
+}
+
+// Root-cause fix for a bug that already bit this app once (see the history on
+// POST /api/youtube/download below): Express 4 does not forward a rejected
+// promise from an async handler to error-handling middleware (fixed in
+// Express 5, not what this app is on) — an unhandled rejection inside one
+// means the request just hangs forever with no response at all, and in a
+// test that hang leaks the server's socket and keeps the whole `node --test`
+// process alive. That was patched at the one route it was found on; every
+// async handler below is now wrapped here instead, so a future one can't
+// reintroduce the same bug by simply forgetting a try/catch.
+function asyncRoute(handler) {
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
   };
 }
 
@@ -169,37 +191,37 @@ function createApp(
   // Open to everyone by default, admin-restrictable via restrictPlaybackControlsToAdmin
   // (see src/settings.js) — unlike speed/key below, which stay unconditionally
   // admin-only (that setting doesn't apply to them, wasn't part of the request).
-  app.post('/api/playback/next', requireAdminForPlaybackControls, async (req, res) => {
+  app.post('/api/playback/next', requireAdminForPlaybackControls, asyncRoute(async (req, res) => {
     await orchestrator.next();
     res.json(orchestrator.getState());
-  });
+  }));
 
-  app.post('/api/playback/pause', requireAdminForPlaybackControls, async (req, res) => {
+  app.post('/api/playback/pause', requireAdminForPlaybackControls, asyncRoute(async (req, res) => {
     try {
       res.json(await orchestrator.setPaused(req.body?.paused));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
     }
-  });
+  }));
 
-  app.post('/api/playback/speed', adminAuth.middleware(), async (req, res) => {
+  app.post('/api/playback/speed', adminAuth.middleware(), asyncRoute(async (req, res) => {
     try {
       res.json(await playback.setSpeed(Number(req.body?.speed)));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
     }
-  });
+  }));
 
-  app.post('/api/playback/key', adminAuth.middleware(), async (req, res) => {
+  app.post('/api/playback/key', adminAuth.middleware(), asyncRoute(async (req, res) => {
     try {
       res.json(await playback.setKey(Number(req.body?.semitones)));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
     }
-  });
+  }));
 
   app.get('/api/songs', (req, res) => {
     res.json(songIndex.search(req.query.q));
@@ -215,13 +237,13 @@ function createApp(
   // most files have no embedded cover art at all (see the Song index notes
   // in CLAUDE.md), so extracting eagerly for every song at scan time would
   // mostly be wasted work.
-  app.get('/api/songs/:id/thumbnail', async (req, res) => {
+  app.get('/api/songs/:id/thumbnail', asyncRoute(async (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song?.hasThumbnail) return res.status(404).end();
     const thumbPath = await ensureThumbnail(song);
     if (!thumbPath) return res.status(404).end();
     res.sendFile(thumbPath);
-  });
+  }));
 
   // Public preview as long as the feature isn't fully disabled — everyone can
   // search/preview YouTube results, only requireAdminForDownloads (below)
@@ -235,13 +257,13 @@ function createApp(
   // (found during real use: yt-dlp wasn't on PATH yet, so every search
   // silently resolved [] with zero feedback — looked exactly like the button
   // "not doing anything").
-  app.get('/api/youtube/search', requireYoutubeEnabled, async (req, res) => {
+  app.get('/api/youtube/search', requireYoutubeEnabled, asyncRoute(async (req, res) => {
     const [results, ytDlpAvailable] = await Promise.all([
       searchYoutubeImpl(req.query.q),
       checkYtDlpAvailableImpl(),
     ]);
     res.json({ results, ytDlpAvailable });
-  });
+  }));
 
   // Confirmed Artist/Songname from the frontend's confirm modal (see plan.md)
   // are what's actually saved as the filename and the song index's
@@ -263,7 +285,7 @@ function createApp(
   // other test finishing. Confirmed by reproducing it directly: a real
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
-  app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, async (req, res) => {
+  app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
     const { videoId, artist, title, addedBy, avatar } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
@@ -320,7 +342,7 @@ function createApp(
     } catch (err) {
       res.status(502).json({ error: err.message });
     }
-  });
+  }));
 
   app.get('/api/queue', (req, res) => {
     res.json(enrichQueueSnapshot(queue.snapshot(), songIndex));
@@ -352,6 +374,17 @@ function createApp(
     }
   });
 
+  // Last-resort net for anything asyncRoute() forwards (or a synchronous
+  // throw Express's own routing already catches, like the `reorder`
+  // re-throw above) — without this, an escaped error falls through to
+  // Express's default HTML error page instead of the JSON shape every other
+  // error response in this app already uses.
+  app.use((err, req, res, next) => {
+    log.error('Unhandled route error:', err);
+    if (res.headersSent) return next(err);
+    res.status(500).json({ error: 'internal server error' });
+  });
+
   return app;
 }
 
@@ -362,6 +395,10 @@ function attachWebSocketServer(
   playback = new PlaybackController(null),
   settings = new Settings(),
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
+  // Trailing options object, same injectable convention as createApp's
+  // `ensureThumbnail`/`youtubeDeps` — lets tests use a short interval
+  // instead of waiting out the real 15s cadence.
+  { heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS } = {},
 ) {
   const wss = new WebSocketServer({ server });
 
@@ -389,6 +426,22 @@ function attachWebSocketServer(
   };
 
   wss.on('connection', (ws) => {
+    // A ws client socket's 'error' event throws if nothing listens for it
+    // (plain EventEmitter behavior) — one phone's connection resetting
+    // (WiFi drop, etc.) would otherwise crash the entire process and take
+    // down every other connection and mpv control with it. 'close' always
+    // follows 'error' for a socket, so no extra cleanup is needed here.
+    ws.on('error', (err) => log.warn('WebSocket client error:', err.message));
+
+    // Standard `ws` idle-connection pattern: mark alive on every pong, and
+    // the interval below terminates anyone who didn't respond since the
+    // last ping. Without this, a phone that vanishes without a clean close
+    // (WiFi drop that never resets the TCP session, rather than a graceful
+    // tab close) lingers in wss.clients forever — inflating the idle
+    // screen's "N connected" count and leaking memory over a long party.
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+
     ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
     ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
     ws.send(JSON.stringify({ type: 'settings', ...settings.getState() }));
@@ -396,6 +449,27 @@ function attachWebSocketServer(
     notifyConnectedCount();
     ws.on('close', notifyConnectedCount);
   });
+
+  // Two jobs sharing one interval: (1) a raw ws ping/pong round-trip so dead
+  // sockets that never fire 'close' get pruned server-side (see isAlive
+  // above); (2) a plain `{type:'heartbeat'}` broadcast so the browser side
+  // (public/app.js), which cannot observe ping/pong control frames at all,
+  // has *something* arriving on a schedule to tell "quiet, nothing
+  // happening" apart from "the connection silently died" during an idle
+  // stretch with no real state changes to broadcast.
+  const heartbeatTimer = setInterval(() => {
+    for (const client of wss.clients) {
+      if (client.isAlive === false) {
+        client.terminate();
+        continue;
+      }
+      client.isAlive = false;
+      client.ping();
+    }
+    broadcast({ type: 'heartbeat', t: Date.now() });
+  }, heartbeatIntervalMs);
+  heartbeatTimer.unref();
+  server.on('close', () => clearInterval(heartbeatTimer));
 
   return wss;
 }
@@ -439,23 +513,23 @@ async function startMpv() {
     binaryPath = platform.getMpvBinaryPath();
     ipcPath = platform.getMpvIpcPath();
   } catch (err) {
-    console.warn('mpv not started:', err.message);
+    log.warn('mpv not started:', err.message);
     return { mpv: null, stopMpv: async () => {} };
   }
 
   try {
     const hasRubberband = await platform.checkRubberbandSupport();
     if (!hasRubberband) {
-      console.warn('mpv does not report rubberband support — key/pitch changes will not work.');
+      log.warn('mpv does not report rubberband support — key/pitch changes will not work.');
     }
   } catch (err) {
-    console.warn('Could not check mpv rubberband support:', err.message);
+    log.warn('Could not check mpv rubberband support:', err.message);
   }
 
   const mpv = new MpvClient(ipcPath);
   mpv.on('connect', () => console.log('mpv IPC connected'));
   mpv.on('disconnect', () => console.log('mpv IPC disconnected, retrying...'));
-  mpv.on('error', (err) => console.warn('mpv IPC error:', err.message));
+  mpv.on('error', (err) => log.warn('mpv IPC error:', err.message));
 
   let consecutiveRespawns = 0;
   let lastExitAt = 0;
@@ -476,17 +550,17 @@ async function startMpv() {
         consecutiveRespawns = now - lastExitAt < RESPAWN_COOLDOWN_MS ? consecutiveRespawns + 1 : 1;
         lastExitAt = now;
         if (consecutiveRespawns > MAX_CONSECUTIVE_RESPAWNS) {
-          console.error(
+          log.error(
             `mpv exited ${consecutiveRespawns} times in a row (code=${code}, signal=${signal}) — giving up on ` +
               'auto-respawn. Restart the server once the underlying issue is resolved.',
           );
           return;
         }
-        console.warn(`mpv process exited unexpectedly (code=${code}, signal=${signal}) — respawning...`);
+        log.warn(`mpv process exited unexpectedly (code=${code}, signal=${signal}) — respawning...`);
         launchMpvProcess().then(() => mpv.connect()); // connect() resets backoff to the base delay for a quick reconnect
       });
     } catch (err) {
-      console.warn(`Failed to start mpv (${err.message}) — will keep trying to connect in case one starts another way.`);
+      log.warn(`Failed to start mpv (${err.message}) — will keep trying to connect in case one starts another way.`);
     }
   }
 
@@ -526,7 +600,7 @@ async function startMpv() {
 async function buildSongIndex() {
   const mediaDir = process.env.MEDIA_DIR;
   if (!mediaDir) {
-    console.warn('MEDIA_DIR not set — starting with an empty song index.');
+    log.warn('MEDIA_DIR not set — starting with an empty song index.');
     return new SongIndex();
   }
   try {
@@ -565,12 +639,33 @@ async function buildSongIndex() {
     console.log(`Song index: found ${songs.length} song(s) in ${mediaDir}`);
     return new SongIndex(songs);
   } catch (err) {
-    console.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
+    log.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
     return new SongIndex();
   }
 }
 
+// Last-resort net for a real production boot only (see the trustLoopback
+// precedent above — main()-only, opt-in, risky-by-nature behavior stays out
+// of every test's default). This app's whole design already leans on
+// "degrade gracefully, never let one bad subsystem take down the rest" (mpv
+// spawn failure, missing yt-dlp, a failed scan, a WS client's own socket
+// error just above, etc.) — but that philosophy is only as good as its
+// weakest untested corner. Without this, literally any single uncaught
+// throw or unhandled rejection anywhere in the process (including inside a
+// dependency) crashes the whole server mid-party, taking down every
+// connection and mpv control with it. Logging and continuing is the right
+// trade for a LAN party app where staying up in a possibly-degraded state
+// beats a hard crash; it cannot undo whatever state the error left behind,
+// but every state-owning class here (Queue, Settings, PlaybackOrchestrator)
+// is a plain in-memory object that isn't left half-written by a throw
+// elsewhere in the process.
+function installCrashSafetyNet() {
+  process.on('uncaughtException', (err) => log.error('Uncaught exception (continuing):', err));
+  process.on('unhandledRejection', (reason) => log.error('Unhandled rejection (continuing):', reason));
+}
+
 async function main() {
+  installCrashSafetyNet();
   const queue = new Queue();
   const songIndex = await buildSongIndex();
   // Same warn-don't-fail shape as checkRubberbandSupport() below — a missing
@@ -578,7 +673,7 @@ async function main() {
   // (search resolves [], download resolves false) rather than crashing boot.
   const hasYtDlp = await checkYtDlpAvailable();
   if (!hasYtDlp) {
-    console.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
+    log.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
   }
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
@@ -612,7 +707,7 @@ async function main() {
     password: config.wifiPassword,
   });
   if (!idleScreenPath) {
-    console.warn('Could not generate the idle-screen video (ffmpeg missing/failed?) — mpv will show a blank screen when nothing is queued.');
+    log.warn('Could not generate the idle-screen video (ffmpeg missing/failed?) — mpv will show a blank screen when nothing is queued.');
   }
 
   // Live "up next" panel composited on top of the idle background via mpv's
@@ -655,7 +750,7 @@ async function main() {
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
     console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);
-    if (!hostInfo.url) console.warn('Could not determine a LAN IP — host display QR code will be unavailable.');
+    if (!hostInfo.url) log.warn('Could not determine a LAN IP — host display QR code will be unavailable.');
   });
 
   // Found live: there was no shutdown handling at all before this, so there
