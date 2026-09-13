@@ -1011,6 +1011,26 @@ body.is-admin .admin-only-hint {
   box-shadow: 0 0 0 4px rgba(194, 65, 60, 0.16);
 }
 
+/* Subtle "still trying" pulse while a socket is being (re)established —
+   distinct from the steady connected/disconnected dot so a guest can tell
+   "actively reconnecting" from "just lost." Kept very minimal (opacity only,
+   no scale/color change) per explicit request. */
+.connection-dot.connecting {
+  animation: connection-dot-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes connection-dot-breathe {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection-dot.connecting {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
 .tab-bar {
   display: flex;
   gap: 0.5rem;
@@ -1834,6 +1854,18 @@ body.now-playing-bar-visible .toast {
 
   .connection-pill.disconnected {
     background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+
+  /* The dot's own .connecting breathing animation (see above) already
+     applies here since it's nested inside the pill — this just gives the
+     pill/label a neutral tone instead of the connected green while a
+     (re)connect is in flight. */
+  .connection-pill.connecting {
+    background: color-mix(in srgb, var(--text-dim) 12%, transparent);
+  }
+
+  .connection-pill.connecting .connection-label {
+    color: var(--text-dim);
   }
 
   .connection-label {

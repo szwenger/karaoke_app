@@ -2,6 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { PNG } = require('pngjs');
 const { WIDTH, HEIGHT } = require('./idleOverlayTemplates');
+const { log } = require('./log');
 
 // Same directory the baked idle background/QR assets already live in (see
 // src/idleScreen.js) — gitignored, regenerated, not committed.
@@ -68,14 +69,14 @@ class IdleOverlay {
     try {
       ({ chromium } = require('playwright'));
     } catch {
-      console.warn('Idle overlay: "playwright" is not installed — the idle screen will show without the live "up next" panel.');
+      log.warn('Idle overlay: "playwright" is not installed — the idle screen will show without the live "up next" panel.');
       return null;
     }
     let browser;
     try {
       browser = await chromium.launch({ headless: true });
     } catch (err) {
-      console.warn(
+      log.warn(
         `Idle overlay: could not launch a headless browser (${err.message}) — is Chromium downloaded? ` +
           'The idle screen will show without the live "up next" panel.',
       );
@@ -86,7 +87,7 @@ class IdleOverlay {
       return new IdleOverlay(browser, page);
     } catch (err) {
       await browser.close().catch(() => {});
-      console.warn(`Idle overlay: could not open a browser page (${err.message}).`);
+      log.warn(`Idle overlay: could not open a browser page (${err.message}).`);
       return null;
     }
   }
@@ -123,7 +124,7 @@ class IdleOverlay {
       await mpv.sendCommand(['overlay-add', OVERLAY_ID, 0, 0, OVERLAY_BGRA_PATH, 0, 'bgra', WIDTH, HEIGHT, WIDTH * 4, dw, dh]);
       return true;
     } catch (err) {
-      console.warn(`Idle overlay: render failed (${err.message}).`);
+      log.warn(`Idle overlay: render failed (${err.message}).`);
       return false;
     }
   }
