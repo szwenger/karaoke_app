@@ -5,6 +5,8 @@
 I tried looking at the stats and recommendations and immedietly found a "bug": I booted with no Song library and turning on recommendations (obviously) shows nothing. Maybe we should implement a fallback info screen if there is no library with an info something like: No songs available, add a direcotry in settings or search to download from youtube" and only show the youtube addon, if the youtube fallback is actually toggled on. If you have questions about the implementation, ASK!
 
 Also: Personal Stats should be toggleable via admin panel too, not only the party stats (so user stats are hidden in the settings for them locally, again so they dont have as much visual noice) and the user should then have to open sub menu to view their and the party stats, to not have them clutter up the settings menu.
+
+And finally: I think you skipped/forgot making the connection indicator slightly breath while an active connection is established. 
 === END OF USER ADDED SECTION === 
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
