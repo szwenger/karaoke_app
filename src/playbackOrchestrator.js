@@ -387,6 +387,11 @@ class PlaybackOrchestrator extends EventEmitter {
       title: song.title,
       artist: song.artist,
       hasThumbnail: song.hasThumbnail,
+      // Carried over from the dequeued item so the queue UI's singer-identity
+      // display (settings.singerIdentityDisplay) still has something to show
+      // for the currently-playing row once it's no longer a real queue entry.
+      addedBy: nextItem.addedBy ?? null,
+      avatar: nextItem.avatar ?? null,
       // Only consumed by the desktop now-playing bar's seek readout (see
       // public/app.js) — the mobile bar has no room for it and ignores it.
       // Null for a file ffprobe couldn't determine a duration for; the

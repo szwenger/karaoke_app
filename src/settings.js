@@ -58,6 +58,13 @@ const DEFAULTS = {
   // of). Only takes effect when autoAdvance is also on and the queue
   // actually has a next song — see PlaybackOrchestrator's #startIntermission.
   intermissionSeconds: 0,
+  // Whether/how the queue UI shows who added each song (Queue.add's
+  // addedBy/avatar fields — see docs/feedback.md 1.1). 'off' (default)
+  // keeps the queue exactly as it looked before this feature existed; an
+  // admin opts in and picks which field(s) to show. Same
+  // classic-behavior-stays-reachable-as-one-named-default principle as
+  // intermissionSeconds: 0 above.
+  singerIdentityDisplay: 'off',
 };
 
 const VALIDATORS = {
@@ -71,6 +78,7 @@ const VALIDATORS = {
   installBannerEnabled: (v) => typeof v === 'boolean',
   idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
+  singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
 };
 
 class Settings extends EventEmitter {

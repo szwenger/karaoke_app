@@ -251,7 +251,7 @@ function createApp(
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, async (req, res) => {
-    const { videoId, artist, title } = req.body || {};
+    const { videoId, artist, title, addedBy, avatar } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
@@ -302,7 +302,7 @@ function createApp(
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
-      const queueItem = queue.add(record.id);
+      const queueItem = queue.add(record.id, addedBy, avatar);
       res.status(201).json({ song: record, queueItem });
     } catch (err) {
       res.status(502).json({ error: err.message });
