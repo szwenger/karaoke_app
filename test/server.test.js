@@ -729,16 +729,49 @@ test('POST /api/youtube/download is admin-gated only when restrictDownloadsToAdm
   }
 });
 
-test('POST /api/youtube/download responds 503 when mediaDir is not configured', async () => {
+test('POST /api/youtube/download falls back to a local downloads dir when mediaDir is unset', async () => {
   // Explicitly null, not undefined — a destructuring default only kicks in
   // for undefined, so an unset mediaDir here would otherwise silently fall
-  // through to this dev machine's own process.env.MEDIA_DIR.
-  const { server, baseUrl } = await startServer({ youtubeDeps: { mediaDir: null } });
+  // through to this dev machine's own process.env.MEDIA_DIR. resolveDownloadsRoot
+  // is stubbed to a temp dir so this test never touches the real repo's own
+  // fallback folder (see src/youtube.js's APP_LOCAL_MEDIA_ROOT).
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-fallback-'));
   try {
-    const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a', title: 't' });
-    assert.equal(res.status, 503);
+    const { server, baseUrl } = await startServer({
+      youtubeDeps: {
+        mediaDir: null,
+        resolveDownloadsRoot: async () => dir,
+        downloadYoutubeVideo: async (videoId, outPath) => {
+          await fs.writeFile(outPath, 'fake video data');
+          return true;
+        },
+        applyMetadataTags: async () => true,
+        lookupRecording: async () => null,
+        probe: async () => ({}),
+      },
+    });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      const files = await fs.readdir(path.join(dir, 'karaoke_app-downloads'));
+      assert.equal(files.length, 1);
+    } finally {
+      closeServer(server);
+    }
   } finally {
-    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveDownloadsRoot falls back to the app-local root when mediaDir is unset or unmounted', async () => {
+  const { resolveDownloadsRoot, APP_LOCAL_MEDIA_ROOT } = require('../src/youtube');
+  assert.equal(await resolveDownloadsRoot(null), APP_LOCAL_MEDIA_ROOT);
+  assert.equal(await resolveDownloadsRoot(path.join(os.tmpdir(), 'karaoke-definitely-not-mounted-xyz')), APP_LOCAL_MEDIA_ROOT);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-root-'));
+  try {
+    assert.equal(await resolveDownloadsRoot(dir), dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 

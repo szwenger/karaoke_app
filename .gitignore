@@ -21,6 +21,9 @@ build/
 tmp/
 .cache/
 
+# YouTube downloads landing here when MEDIA_DIR is unset/unmounted (see src/youtube.js)
+/karaoke_app-downloads/
+
 # Vendored/bundled binaries and scripts — fetched or copied per-machine
 # (mpv binaries, and public/vendor/ third-party JS copied from node_modules
 # by scripts/copy-vendor.js via postinstall), not committed

@@ -744,6 +744,19 @@ and the removal behavior, not just the removal behavior bolted onto an existing 
 
 This provides troubleshooting without turning the product into a file manager.
 
+> ⚠ **Watch for when this gets built (2026-09-13):** `src/youtube.js`'s
+> `resolveDownloadsRoot()` falls back to a downloads folder inside the app's own directory
+> (`APP_LOCAL_MEDIA_ROOT`, i.e. `karaoke_app-downloads/` at the repo root) whenever
+> `MEDIA_DIR` is unset or the drive it points at isn't currently mounted (found from a real
+> download attempt with the library flash drive unplugged — see the fix in
+> `src/server.js`'s `POST /api/youtube/download`). Those fallback downloads live **outside**
+> `MEDIA_DIR`, so a future rescan of the real library folder will never see them — they stay
+> searchable only for the rest of that server run (added directly via `songIndex.setSongs()`)
+> and vanish on restart. Whoever builds the rescan feature above should either (a) also scan
+> `APP_LOCAL_MEDIA_ROOT`'s downloads folder and merge its contents in, or (b) surface a
+> warning/banner when fallback downloads exist, so they don't just silently disappear the
+> next time the server restarts or the real library gets rescanned.
+
 ---
 
 ## 10. Party requests / moderation
