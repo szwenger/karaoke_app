@@ -246,6 +246,94 @@ code, .mono {
   object-fit: cover;
 }
 
+.account-toggle-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.position-badge {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.25rem;
+  min-width: 1.05rem;
+  height: 1.05rem;
+  padding: 0 0.2rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.05rem;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.position-badge[hidden] {
+  display: none;
+}
+
+.account-queue-status {
+  margin-bottom: 0.75rem;
+}
+
+.account-queue-status[hidden] {
+  display: none;
+}
+
+.account-queue-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.account-queue-status-head .settings-eyebrow {
+  margin: 0;
+}
+
+#account-queue-refresh {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+#account-queue-refresh.is-spinning svg {
+  animation: account-queue-refresh-spin 0.5s linear;
+}
+
+@keyframes account-queue-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.account-queue-status ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.account-queue-status li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm, 0.5rem);
+  font-size: 0.82rem;
+}
+
+.account-queue-status .position-label {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.account-queue-status .wait-label {
+  color: var(--text-dim);
+}
+
 /* Hidden from guests; shown once state.isAdmin is true (see app.js
    updateAdminUI, which toggles body.is-admin). */
 .admin-only {

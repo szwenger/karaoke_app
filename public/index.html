@@ -82,14 +82,21 @@
            (#account-modal) with no real account system behind it yet (see
            docs/feedback.md 1.6). Defaults to an illustrated silhouette until
            a real avatar is chosen from assets/avatars/. -->
-      <button type="button" id="account-toggle" data-i18n-aria-label="account.toggleAria" aria-label="Edit your name and avatar">
-        <svg id="account-avatar-default" viewBox="0 0 34 34" aria-hidden="true">
-          <ellipse cx="17" cy="42" rx="16" ry="14" fill="#2f4858" />
-          <circle cx="17" cy="12" r="8.5" fill="#e8c9a8" />
-          <path d="M8 10 a9 4.5 0 0 1 18 0 v2.5 h-18 z" fill="#4a3b32" />
-        </svg>
-        <img id="account-avatar-img" alt="" hidden />
-      </button>
+      <span class="account-toggle-wrap">
+        <button type="button" id="account-toggle" data-i18n-aria-label="account.toggleAria" aria-label="Edit your name and avatar">
+          <svg id="account-avatar-default" viewBox="0 0 34 34" aria-hidden="true">
+            <ellipse cx="17" cy="42" rx="16" ry="14" fill="#2f4858" />
+            <circle cx="17" cy="12" r="8.5" fill="#e8c9a8" />
+            <path d="M8 10 a9 4.5 0 0 1 18 0 v2.5 h-18 z" fill="#4a3b32" />
+          </svg>
+          <img id="account-avatar-img" alt="" hidden />
+        </button>
+        <!-- Position in queue, e.g. "2" — settings.showQueueEta-gated, see
+             updateQueueStatusUi() in app.js. Sits outside #account-toggle
+             itself since that button clips its content to a circle
+             (overflow: hidden), which would clip a corner badge too. -->
+        <span id="account-position-badge" class="position-badge" hidden></span>
+      </span>
     </div>
   </header>
 
@@ -263,6 +270,10 @@
             <option value="both" data-i18n="settings.singerIdentityBoth">Name + avatar</option>
           </select>
         </div>
+        <label class="switch-row">
+          <span data-i18n="settings.showQueueEta">Show guests their queue position/ETA</span>
+          <input type="checkbox" id="show-queue-eta-checkbox" />
+        </label>
       </div>
     </div>
   </div>
@@ -279,6 +290,17 @@
         <button type="button" id="account-close" class="icon-button settings-sheet-close" data-i18n-aria-label="settings.close" aria-label="Close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
         </button>
+      </div>
+      <div id="account-queue-status" class="account-queue-status" hidden>
+        <div class="account-queue-status-head">
+          <p class="settings-eyebrow" data-i18n="account.yourQueue">Your queue</p>
+          <button type="button" id="account-queue-refresh" class="icon-button" data-i18n-aria-label="account.refresh" aria-label="Refresh">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 11A8 8 0 1 0 18.5 16" /><path d="M20 5v6h-6" />
+            </svg>
+          </button>
+        </div>
+        <ul id="account-queue-status-list"></ul>
       </div>
       <label class="confirm-field-label" for="account-name-input" data-i18n="account.nameLabel">Display name</label>
       <input id="account-name-input" type="text" class="text-input" maxlength="24" autocomplete="off" data-i18n-placeholder="account.namePlaceholder" placeholder="Your name" />

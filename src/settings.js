@@ -65,6 +65,12 @@ const DEFAULTS = {
   // classic-behavior-stays-reachable-as-one-named-default principle as
   // intermissionSeconds: 0 above.
   singerIdentityDisplay: 'off',
+  // Lets a guest see their own queue position + a rough ETA (personal menu,
+  // see public/app.js's computeMyQueueStatus()) — off by default, admin
+  // opt-in, same shape as installBannerEnabled: it's new UI surface, not a
+  // classic behavior to preserve, so it doesn't get the open-by-default
+  // treatment restrictQueueControlsToAdmin etc. get.
+  showQueueEta: false,
 };
 
 const VALIDATORS = {
@@ -79,6 +85,7 @@ const VALIDATORS = {
   idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
+  showQueueEta: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
