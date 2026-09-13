@@ -310,9 +310,12 @@ function createApp(
   });
 
   app.post('/api/queue', (req, res) => {
-    const { songId, addedBy } = req.body || {};
+    // addedBy/avatar are both optional — no guest-identity feature exists
+    // yet (see CLAUDE.md/docs/feedback.md 1.1), so a request with neither is
+    // still a perfectly valid queue add, not a validation error.
+    const { songId, addedBy, avatar } = req.body || {};
     if (!songId) return res.status(400).json({ error: 'songId is required' });
-    res.status(201).json(queue.add(songId, addedBy));
+    res.status(201).json(queue.add(songId, addedBy, avatar));
   });
 
   app.delete('/api/queue/:id', requireAdminForQueueControls, (req, res) => {
