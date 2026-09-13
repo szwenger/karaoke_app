@@ -91,6 +91,8 @@
       installBannerEnabled: false,
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
+      singerIdentityDisplay: 'off',
+      showQueueEta: false,
     },
     nowPlaying: null,
     paused: false,
@@ -838,6 +840,7 @@
       if (msg.type === 'queue') {
         state.queue = msg.queue;
         renderQueue();
+        updateQueueEtaUi();
       } else if (msg.type === 'playback') {
         state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
@@ -859,11 +862,13 @@
         updateDownloadsVisibility();
         updateYoutubeVisibility();
         updateInstallBannerVisibility();
+        updateQueueEtaUi();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
         renderNowPlaying();
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
+        updateQueueEtaUi();
       }
     });
 
@@ -920,6 +925,61 @@
     renderSearchResults(state.lastSongs);
   }
 
+  // ---- Personal queue position/ETA (settings.showQueueEta, admin opt-in) ----
+  //
+  // Matches "mine" by profile display name against each queue item's
+  // addedBy (see Queue.add) — there's no real per-guest identity, just the
+  // same localStorage name/avatar the account picker already uses (see
+  // initAccountModal below), so two guests sharing a name would see each
+  // other's rows too. Acceptable: the whole singer-identity feature already
+  // has that same limitation, and there's no accounts system to do better
+  // (see CLAUDE.md's "explicitly out of scope").
+  const DEFAULT_SONG_SECONDS = 180; // ponytail: naive fallback for a song with no probed duration; revisit if ETAs look consistently off
+
+  function computeMyQueueStatus() {
+    const name = loadAccountProfile().name.trim();
+    if (!name) return [];
+    // ETA is only meaningful when the queue actually auto-advances on its
+    // own — with it off, the host advances manually and "time until you're
+    // up" has no real answer, so waitSeconds stays null (position still
+    // shows; see updateQueueEtaUi()).
+    const withEta = state.settings.autoAdvance;
+    const intermission = state.settings.intermissionSeconds || 0;
+    let wait = 0;
+    if (state.nowPlaying) {
+      const elapsed = (Date.now() - state.nowPlaying.startedAt) / 1000;
+      const remaining = (state.nowPlaying.duration ?? DEFAULT_SONG_SECONDS) - elapsed;
+      wait = Math.max(0, remaining) + intermission;
+    }
+    const mine = [];
+    state.queue.forEach((item, index) => {
+      if (item.addedBy === name) mine.push({ position: index + 1, waitSeconds: withEta ? wait : null });
+      wait += (item.duration ?? DEFAULT_SONG_SECONDS) + intermission;
+    });
+    return mine;
+  }
+
+  function updateQueueEtaUi() {
+    const mine = state.settings.showQueueEta ? computeMyQueueStatus() : [];
+    const badge = document.getElementById('account-position-badge');
+    badge.hidden = mine.length === 0;
+    if (mine.length > 0) badge.textContent = String(mine[0].position);
+
+    const section = document.getElementById('account-queue-status');
+    section.hidden = mine.length === 0;
+    if (mine.length === 0) return;
+    document.getElementById('account-queue-status-list').innerHTML = mine
+      .map((entry) => {
+        const positionText = t('account.positionLabel').replace('{n}', String(entry.position));
+        const waitText =
+          entry.waitSeconds == null
+            ? ''
+            : `<span class="wait-label">${escapeHtml(t('account.waitLabel').replace('{time}', formatDuration(entry.waitSeconds)))}</span>`;
+        return `<li><span class="position-label">${escapeHtml(positionText)}</span>${waitText}</li>`;
+      })
+      .join('');
+  }
+
   function updateAdminUI() {
     document.body.classList.toggle('is-admin', state.isAdmin);
     const pill = document.getElementById('settings-admin-pill');
@@ -948,6 +1008,7 @@
     'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
     'install-banner-enabled-checkbox': 'installBannerEnabled',
+    'show-queue-eta-checkbox': 'showQueueEta',
   };
 
   function updateAdminSettingsPanel() {
@@ -1297,6 +1358,7 @@
       nameInput.value = profile.name;
       selectedAvatar = profile.avatar;
       markSelected();
+      updateQueueEtaUi();
       modal.hidden = false;
     });
 
@@ -1305,6 +1367,15 @@
     }
     document.getElementById('account-close').addEventListener('click', close);
     document.getElementById('account-cancel').addEventListener('click', close);
+    // Position/ETA only recomputes on a queue/nowPlaying/settings WS event
+    // (see updateQueueEtaUi()) — this just re-runs the same math against the
+    // current clock, for whoever's staring at the sheet between events.
+    document.getElementById('account-queue-refresh').addEventListener('click', (e) => {
+      updateQueueEtaUi();
+      e.currentTarget.classList.remove('is-spinning');
+      void e.currentTarget.offsetWidth; // restart the CSS animation on repeat clicks
+      e.currentTarget.classList.add('is-spinning');
+    });
     modal.addEventListener('click', (e) => {
       if (e.target === modal) close();
     });
@@ -1319,6 +1390,7 @@
         // per-viewer convenience only; fine if it doesn't persist
       }
       updateHeaderAvatar(selectedAvatar);
+      updateQueueEtaUi(); // the saved name may now match/unmatch queue rows
       close();
     });
 
@@ -1583,6 +1655,7 @@
     updateConnectionDot();
     updateAdminUI();
     updateYoutubeVisibility();
+    updateQueueEtaUi();
     checkAdminSession();
     connectWebSocket();
     initVisibilityResync();

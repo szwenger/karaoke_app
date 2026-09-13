@@ -47,6 +47,10 @@ function enrichQueueSnapshot(snapshot, songIndex) {
       title: song ? song.title : item.songId,
       artist: song ? song.artist : null,
       hasThumbnail: Boolean(song?.hasThumbnail),
+      // Only consumed by the personal queue-position/ETA panel (see
+      // computeMyQueueStatus() in public/app.js) — null when ffprobe
+      // couldn't determine a duration, same as nowPlaying's own field.
+      duration: song?.duration ?? null,
     };
   });
 }

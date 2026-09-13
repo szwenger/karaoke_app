@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   idleOverlayTemplate: 'rich',
   intermissionSeconds: 0,
   singerIdentityDisplay: 'off',
+  showQueueEta: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
