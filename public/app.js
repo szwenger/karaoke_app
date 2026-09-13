@@ -36,6 +36,29 @@
     return song.artist ? `${song.artist} — ${song.title}` : song.title;
   }
 
+  // ---- Library-duplicate matching (docs/feedback.md 5.3) ----
+  //
+  // Deliberately an exact match after normalizing case/diacritics/punctuation
+  // rather than fuzzy scoring — the candidate list already comes from Fuse.js
+  // (see checkForDuplicate() below, which queries GET /api/songs?q=), so this
+  // just decides which of those candidates is really the same song. A fuzzy
+  // threshold here would risk flagging "Wonderwall (Acoustic)" as a duplicate
+  // of "Wonderwall", which isn't the failure mode this is guarding against.
+  function normalizeForMatch(str) {
+    return String(str ?? '')
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function findMatchingSong(songs, artist, title) {
+    const wantArtist = normalizeForMatch(artist);
+    const wantTitle = normalizeForMatch(title);
+    return songs.find((s) => normalizeForMatch(s.artist) === wantArtist && normalizeForMatch(s.title) === wantTitle) || null;
+  }
+
   // mm:ss, used by the desktop now-playing bar's seek readout (see
   // renderNowPlaying below) — the mobile bar has no room for it and never
   // calls this. Floors/clamps so a slightly-stale elapsed computation (the
@@ -126,6 +149,8 @@
       parseModeState,
       buildCustomizedSnapshot,
       filterKnownSettingsKeys,
+      normalizeForMatch,
+      findMatchingSong,
     };
     return;
   }
@@ -147,6 +172,7 @@
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
+      confirmDuplicateQueueAdd: false,
     },
     nowPlaying: null,
     paused: false,
@@ -389,14 +415,30 @@
       const btn = li.querySelector('[data-add]');
       if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
       try {
-        const profile = loadAccountProfile();
-        await api('POST', '/api/queue', { songId, addedBy: profile.name || null, avatar: profile.avatar });
+        const added = await queueSong(songId);
+        if (!added) return; // user declined the "already queued" confirm
         showToast(t('toast.addedToQueue'));
         flashAdded(btn);
       } catch (err) {
         showToast(err.message);
       }
     });
+  }
+
+  // Shared by local search tap-to-add and the YouTube modal's "use existing"
+  // button (see checkForDuplicate() below) — the only two places a raw
+  // songId gets added to the queue. Gated by settings.confirmDuplicateQueueAdd
+  // (default off, so tap-to-add stays instant per docs/feedback.md 1.4); an
+  // admin can opt in to ask first when the song's already queued. Returns
+  // false (nothing posted) if the user declines that confirm.
+  async function queueSong(songId) {
+    const alreadyQueued = state.queue.some((item) => item.songId === songId);
+    if (alreadyQueued && state.settings.confirmDuplicateQueueAdd && !window.confirm(t('queue.confirmDuplicateAdd'))) {
+      return false;
+    }
+    const profile = loadAccountProfile();
+    await api('POST', '/api/queue', { songId, addedBy: profile.name || null, avatar: profile.avatar });
+    return true;
   }
 
   // Brief per-button confirmation on top of the toast (which is easy to
@@ -515,16 +557,53 @@
     const error = document.getElementById('youtube-confirm-error');
     const downloadButton = document.getElementById('youtube-confirm-download');
     const cancelButton = document.getElementById('youtube-confirm-cancel');
+    const duplicateNotice = document.getElementById('youtube-confirm-duplicate');
+    const duplicateText = document.getElementById('youtube-confirm-duplicate-text');
+    const useExistingButton = document.getElementById('youtube-confirm-use-existing');
 
     const guess = splitYoutubeTitle(result.title);
     thumb.src = result.thumbnailUrl || '';
     artistInput.value = guess.artist;
     titleInput.value = guess.title;
     error.hidden = true;
+    duplicateNotice.hidden = true;
+    useExistingButton.onclick = null;
     downloadButton.disabled = false;
     cancelButton.disabled = false;
     downloadButton.textContent = t('youtube.downloadButton');
     modal.hidden = false;
+
+    // Library-duplicate check (docs/feedback.md 5.3), informational only —
+    // doesn't block Download. Checked once, off the initial title guess
+    // (rather than re-checking on every keystroke in the editable fields
+    // below) since this is a hint, not a guarantee.
+    checkForDuplicate(guess.artist, guess.title);
+
+    async function checkForDuplicate(artist, title) {
+      if (!artist || !title) return;
+      let songs;
+      try {
+        songs = await api('GET', `/api/songs?q=${encodeURIComponent(`${artist} ${title}`)}`);
+      } catch {
+        return; // best-effort — a failed lookup just means no warning shown
+      }
+      const match = findMatchingSong(songs, artist, title);
+      if (!match) return;
+      duplicateText.textContent = `${t('youtube.alreadyInLibrary')} ${songLabel(match)}`;
+      duplicateNotice.hidden = false;
+      useExistingButton.onclick = async () => {
+        try {
+          const added = await queueSong(match.id);
+          if (added) {
+            modal.hidden = true;
+            showToast(t('toast.addedToQueue'));
+          }
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+        }
+      };
+    }
 
     async function download() {
       const artist = artistInput.value.trim();
@@ -1068,6 +1147,7 @@
     'install-banner-enabled-checkbox': 'installBannerEnabled',
     'show-queue-eta-checkbox': 'showQueueEta',
     'show-mode-selector-checkbox': 'showModeSelector',
+    'confirm-duplicate-queue-add-checkbox': 'confirmDuplicateQueueAdd',
   };
 
   function updateAdminSettingsPanel() {

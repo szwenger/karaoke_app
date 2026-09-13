@@ -504,6 +504,29 @@ Offer:
 - Queue anyway
 - Cancel
 
+> **Implemented (2026-09-13), split into two independent checks rather than
+> one:**
+>
+> - **Already-in-queue** (local search tap-to-add, and the YouTube modal's
+>   "use existing" button below): gated by a new `confirmDuplicateQueueAdd`
+>   setting (`src/settings.js`, default `false`) — off means re-adding an
+>   already-queued song stays instant, no dialog, per section 1.4's "avoid
+>   unnecessary confirmation screens"; an admin can opt in, which pops a
+>   native `window.confirm()` (no custom modal needed for a plain yes/no
+>   gate) before adding. `queueSong()` in `public/app.js` is the one shared
+>   codepath both add-to-queue entry points go through.
+> - **Already-in-library** (YouTube search specifically — the one with a real
+>   cost, a wasted download): always on, not gated by a setting, since it's
+>   informational rather than an extra confirmation step. When the download
+>   confirm modal opens, `checkForDuplicate()` queries the existing
+>   `GET /api/songs?q=` (Fuse.js-backed) with the guessed artist/title and, on
+>   an exact match after normalizing case/punctuation/diacritics
+>   (`findMatchingSong()`/`normalizeForMatch()`), shows an inline "You already
+>   have this in your library" notice with a **Queue existing instead**
+>   button — Download still works normally alongside it, this never blocks.
+>   Checked once, off the initial title guess, not re-run as the artist/title
+>   fields are edited.
+
 The library should also prevent the same downloaded track from being imported multiple times.
 
 ### 5.4 Make imported metadata editable

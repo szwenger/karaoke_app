@@ -141,6 +141,13 @@
       <input id="youtube-confirm-artist" type="text" class="text-input" autocomplete="off" />
       <label class="confirm-field-label" for="youtube-confirm-title" data-i18n="youtube.songnameLabel">Song name</label>
       <input id="youtube-confirm-title" type="text" class="text-input" autocomplete="off" />
+      <!-- Library-duplicate check (docs/feedback.md 5.3) — informational, not
+           blocking: Download still works normally alongside it. See
+           checkForDuplicate() in app.js. -->
+      <div id="youtube-confirm-duplicate" class="modal-notice" hidden>
+        <p id="youtube-confirm-duplicate-text"></p>
+        <button type="button" id="youtube-confirm-use-existing" class="modal-notice-action" data-i18n="youtube.useExisting">Queue existing instead</button>
+      </div>
       <p id="youtube-confirm-error" class="modal-error" hidden></p>
       <div class="modal-actions">
         <button type="button" id="youtube-confirm-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
@@ -252,6 +259,10 @@
         <label class="switch-row">
           <span data-i18n="settings.showQueueEta">Show guests their queue position/ETA</span>
           <input type="checkbox" id="show-queue-eta-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.confirmDuplicateQueueAdd">Ask before re-adding an already-queued song</span>
+          <input type="checkbox" id="confirm-duplicate-queue-add-checkbox" />
         </label>
       </div>
 

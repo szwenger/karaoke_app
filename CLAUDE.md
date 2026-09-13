@@ -1062,6 +1062,17 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     just an un-updated assertion. Lesson: an exact `assert.deepEqual(...)` against a whole
     settings-state object anywhere in the suite must be updated in the same change that adds
     a new setting key, or a failure there can masquerade as something far scarier than it is.
+  - **Duplicate detection** (2026-09-13, `docs/feedback.md` 5.3): two independent checks,
+    frontend-only (`public/app.js`), no new routes. Already-in-queue (search tap-to-add, and
+    the "use existing" button below) is gated by `confirmDuplicateQueueAdd`
+    (`src/settings.js`, default `false`) and goes through one shared `queueSong()` — off
+    keeps tap-to-add instant, on pops a native `window.confirm()`. Already-in-library
+    (YouTube download confirm modal only, always on — this one guards a real cost, a wasted
+    download) queries the existing `GET /api/songs?q=` and does an exact match after
+    normalizing case/punctuation/diacritics (`findMatchingSong()`/`normalizeForMatch()`,
+    deliberately not fuzzy — the candidate list is already Fuse-narrowed) against the
+    guessed artist/title; a match shows an inline, non-blocking notice with a "Queue
+    existing instead" button. See `docs/feedback.md` 5.3 for the full writeup.
 - **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
   `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
   skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →
