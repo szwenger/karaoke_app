@@ -71,6 +71,12 @@ const DEFAULTS = {
   // classic behavior to preserve, so it doesn't get the open-by-default
   // treatment restrictQueueControlsToAdmin etc. get.
   showQueueEta: false,
+  // Gates the pre-launch Mode Selector (see src/modes.js) — off by default,
+  // explicit request: opening the browser must behave exactly as it does
+  // today unless an admin opts in. Deliberately excluded from every mode
+  // preset's own `settings` object (see modes.js's MODE_SETTINGS_KEYS) so
+  // applying a preset can never silently turn this back off.
+  showModeSelector: false,
 };
 
 const VALIDATORS = {
@@ -86,6 +92,7 @@ const VALIDATORS = {
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
   showQueueEta: (v) => typeof v === 'boolean',
+  showModeSelector: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
@@ -134,4 +141,7 @@ class Settings extends EventEmitter {
   }
 }
 
-module.exports = { Settings };
+// Exported so src/modes.js can build the "Non-Stop Karaoke" preset directly
+// from these values instead of duplicating them — the preset can never drift
+// from the app's actual defaults this way.
+module.exports = { Settings, DEFAULTS };

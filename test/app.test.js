@@ -3,7 +3,16 @@ const assert = require('node:assert/strict');
 // public/app.js detects `typeof document === 'undefined'` and exports its
 // pure helpers via module.exports in that case (no DOM/browser needed) —
 // this is the one part of the frontend testable without a real browser.
-const { escapeHtml, formatSpeed, formatKey, formatIntermission, songLabel } = require('../public/app.js');
+const {
+  escapeHtml,
+  formatSpeed,
+  formatKey,
+  formatIntermission,
+  songLabel,
+  parseModeState,
+  buildCustomizedSnapshot,
+  filterKnownSettingsKeys,
+} = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
   assert.equal(escapeHtml(`<script>alert("hi")</script>`), '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;');
@@ -39,4 +48,41 @@ test('formatIntermission spells out the non-stop case at 0, otherwise a plain se
 test('songLabel combines artist and title, or falls back to title alone', () => {
   assert.equal(songLabel({ title: 'Take On Me', artist: 'a-ha' }), 'a-ha — Take On Me');
   assert.equal(songLabel({ title: 'Some Compilation', artist: null }), 'Some Compilation');
+});
+
+test('parseModeState: missing/empty localStorage value resolves to "nothing chosen yet"', () => {
+  assert.deepEqual(parseModeState(null), { selectedModeId: null, customizedSettings: null });
+  assert.deepEqual(parseModeState(''), { selectedModeId: null, customizedSettings: null });
+});
+
+test('parseModeState: corrupted/invalid JSON never throws, falls back safely', () => {
+  assert.deepEqual(parseModeState('not json'), { selectedModeId: null, customizedSettings: null });
+  assert.deepEqual(parseModeState('42'), { selectedModeId: null, customizedSettings: null });
+  assert.deepEqual(parseModeState('null'), { selectedModeId: null, customizedSettings: null });
+  assert.deepEqual(parseModeState('{"selectedModeId": 5, "customizedSettings": "nope"}'), {
+    selectedModeId: null,
+    customizedSettings: null,
+  });
+});
+
+test('parseModeState: round-trips a real, valid persisted blob', () => {
+  const raw = JSON.stringify({ selectedModeId: 'customized', customizedSettings: { autoAdvance: false } });
+  assert.deepEqual(parseModeState(raw), { selectedModeId: 'customized', customizedSettings: { autoAdvance: false } });
+});
+
+test('buildCustomizedSnapshot strips showModeSelector (a meta flag, not a mode-relevant setting)', () => {
+  const snapshot = buildCustomizedSnapshot({ autoAdvance: true, showModeSelector: true, intermissionSeconds: 5 });
+  assert.deepEqual(snapshot, { autoAdvance: true, intermissionSeconds: 5 });
+});
+
+test('filterKnownSettingsKeys drops keys the running server no longer recognizes', () => {
+  const filtered = filterKnownSettingsKeys(
+    { autoAdvance: false, retiredSetting: true },
+    ['autoAdvance', 'intermissionSeconds'],
+  );
+  assert.deepEqual(filtered, { autoAdvance: false });
+});
+
+test('filterKnownSettingsKeys handles a missing/null snapshot safely', () => {
+  assert.deepEqual(filterKnownSettingsKeys(null, ['autoAdvance']), {});
 });

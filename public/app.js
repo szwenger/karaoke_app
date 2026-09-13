@@ -48,6 +48,49 @@
     return `${m}:${String(sec).padStart(2, '0')}`;
   }
 
+  // ---- Mode-preset pure helpers (see src/modes.js and the "---- Modes
+  // ----" section far below, which is the only place these are called from)
+
+  // Parses the persisted { selectedModeId, customizedSettings } blob —
+  // missing key, corrupted JSON, or a value of the wrong shape all safely
+  // resolve to "nothing chosen yet" rather than ever blocking the app from
+  // starting (same graceful-degradation convention as src/config.js's
+  // loadConfig()).
+  function parseModeState(raw) {
+    const empty = { selectedModeId: null, customizedSettings: null };
+    if (!raw) return empty;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return empty;
+    }
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      selectedModeId: typeof parsed.selectedModeId === 'string' ? parsed.selectedModeId : null,
+      customizedSettings:
+        parsed.customizedSettings && typeof parsed.customizedSettings === 'object' ? parsed.customizedSettings : null,
+    };
+  }
+
+  // The live settings state minus showModeSelector (a meta/startup flag, not
+  // a party-behavior setting — see src/modes.js's MODE_SETTINGS_KEYS, which
+  // this mirrors on the client so the two never need to be kept in sync by
+  // hand).
+  function buildCustomizedSnapshot(settingsState) {
+    const { showModeSelector, ...rest } = settingsState;
+    return rest;
+  }
+
+  // Drops any key a persisted Customized snapshot might carry that the
+  // currently-running server doesn't recognize (e.g. a setting removed in a
+  // later version) — applying it as-is would otherwise 400 on an "unknown
+  // setting" instead of just quietly not restoring that one field.
+  function filterKnownSettingsKeys(snapshot, knownKeys) {
+    const known = new Set(knownKeys);
+    return Object.fromEntries(Object.entries(snapshot || {}).filter(([key]) => known.has(key)));
+  }
+
   // Inline SVG (currentColor-filled, so theme/CSS color rules apply for
   // free) instead of emoji glyphs for the transport controls — emoji glyph
   // rendering/sizing is inconsistent across platforms and looked
@@ -73,7 +116,17 @@
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
-    module.exports = { escapeHtml, formatSpeed, formatKey, formatIntermission, formatDuration, songLabel };
+    module.exports = {
+      escapeHtml,
+      formatSpeed,
+      formatKey,
+      formatIntermission,
+      formatDuration,
+      songLabel,
+      parseModeState,
+      buildCustomizedSnapshot,
+      filterKnownSettingsKeys,
+    };
     return;
   }
 
@@ -93,6 +146,7 @@
       intermissionSeconds: 0,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
+      showModeSelector: false,
     },
     nowPlaying: null,
     paused: false,
@@ -101,6 +155,9 @@
     connected: false,
     isAdmin: false,
     adminToken: null,
+    modes: [],
+    modesLoaded: false,
+    modeState: { selectedModeId: null, customizedSettings: null },
   };
 
   // Gates every desktop-only JS behavior below (keyboard shortcuts, the
@@ -863,6 +920,7 @@
         updateYoutubeVisibility();
         updateInstallBannerVisibility();
         updateQueueEtaUi();
+        maybeOpenModesAtStartup();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
@@ -1009,6 +1067,7 @@
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
     'install-banner-enabled-checkbox': 'installBannerEnabled',
     'show-queue-eta-checkbox': 'showQueueEta',
+    'show-mode-selector-checkbox': 'showModeSelector',
   };
 
   function updateAdminSettingsPanel() {
@@ -1029,7 +1088,7 @@
       checkbox.addEventListener('change', async () => {
         const desired = checkbox.checked;
         try {
-          await api('POST', '/api/settings', { [settingKey]: desired });
+          await patchSettings({ [settingKey]: desired });
           // No local state update here — the server broadcasts the change
           // back over WebSocket (to this client too), which is what actually
           // updates state.settings and re-renders. Keeps a single source of
@@ -1049,7 +1108,7 @@
       const desired = templateSelect.value;
       const previous = state.settings.idleOverlayTemplate;
       try {
-        await api('POST', '/api/settings', { idleOverlayTemplate: desired });
+        await patchSettings({ idleOverlayTemplate: desired });
       } catch (err) {
         templateSelect.value = previous;
         showToast(err.message);
@@ -1061,7 +1120,7 @@
       const desired = singerIdentitySelect.value;
       const previous = state.settings.singerIdentityDisplay;
       try {
-        await api('POST', '/api/settings', { singerIdentityDisplay: desired });
+        await patchSettings({ singerIdentityDisplay: desired });
       } catch (err) {
         singerIdentitySelect.value = previous;
         showToast(err.message);
@@ -1080,13 +1139,297 @@
       const desired = Number(intermissionSlider.value);
       const previous = state.settings.intermissionSeconds;
       try {
-        await api('POST', '/api/settings', { intermissionSeconds: desired });
+        await patchSettings({ intermissionSeconds: desired });
       } catch (err) {
         intermissionSlider.value = String(previous);
         document.getElementById('intermission-value').textContent = formatIntermission(previous, t('settings.intermissionNonStop'));
         showToast(err.message);
       }
     });
+  }
+
+  // ---- Modes (see src/modes.js and CLAUDE.md's Settings entry) ----
+  //
+  // Modes are presets for the one shared, admin-gated Settings state (see
+  // src/settings.js) — not a separate per-viewer settings system. Selecting
+  // a preset POSTs its values through the exact same /api/settings write
+  // path the customizer above already uses; presets themselves are never
+  // mutated (src/modes.js only ever hands out plain data). "Customized" is
+  // the one mode that isn't server data — it's tracked per-device in
+  // localStorage, same convention as the theme/language/profile pickers
+  // elsewhere in this file, and is kept in sync automatically: every edit
+  // made through the customizer above now flows through patchSettings()
+  // (used by all four handlers in initAdminSettings()), which is what flips
+  // the active mode to 'customized' and snapshots the result.
+
+  const MODE_STATE_KEY = 'karaoke.modeState';
+
+  function loadModeState() {
+    try {
+      return parseModeState(localStorage.getItem(MODE_STATE_KEY));
+    } catch {
+      return parseModeState(null); // private mode, blocked site data, etc.
+    }
+  }
+
+  function saveModeState(modeState) {
+    try {
+      localStorage.setItem(MODE_STATE_KEY, JSON.stringify(modeState));
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+  }
+
+  function setSelectedMode(modeId, customizedSettings) {
+    state.modeState = {
+      selectedModeId: modeId,
+      customizedSettings: customizedSettings !== undefined ? customizedSettings : state.modeState.customizedSettings,
+    };
+    saveModeState(state.modeState);
+    updateCurrentModeLabel();
+  }
+
+  // Small indicator next to the "Manage modes" button in the settings sheet
+  // — shows which mode/Customized is currently active without opening the
+  // modal. Preset names need state.modes loaded, so this is a best-effort
+  // render: it shows what it already knows (blank until the first fetch).
+  function updateCurrentModeLabel() {
+    const el = document.getElementById('settings-current-mode');
+    if (!el) return;
+    const id = state.modeState.selectedModeId;
+    if (!id) {
+      el.textContent = '';
+    } else if (id === 'customized') {
+      el.textContent = t('modes.customized.name');
+    } else {
+      const mode = state.modes.find((m) => m.id === id);
+      el.textContent = mode ? t(mode.nameKey) : '';
+    }
+  }
+
+  // The one path every settings-customizer edit above now goes through
+  // instead of calling api() directly. Any successful edit means the live
+  // settings no longer match whichever preset was active, so it
+  // unconditionally becomes "Customized" — see CLAUDE.md: "selecting a
+  // preset should NOT mutate the preset itself... only the Customized
+  // configuration should be updated."
+  async function patchSettings(partial) {
+    const result = await api('POST', '/api/settings', partial);
+    setSelectedMode('customized', buildCustomizedSnapshot(result));
+    return result;
+  }
+
+  // Static preset list rarely changes mid-session, so this is fetched once
+  // and cached — same lazy-on-first-open convention as the QR modal's own
+  // display-info fetch (initQrModal above), just also memoized since
+  // GET /api/modes has nothing per-viewer in it to go stale.
+  async function fetchModes() {
+    if (!state.modesLoaded) {
+      state.modes = await api('GET', '/api/modes');
+      state.modesLoaded = true;
+    }
+    return state.modes;
+  }
+
+  // Appends the client-only "Customized" pseudo-mode to the server's preset
+  // list — see the section comment above for why it isn't server data.
+  function allModeCards() {
+    return [
+      ...state.modes,
+      {
+        id: 'customized',
+        nameKey: 'modes.customized.name',
+        descriptionKey: 'modes.customized.description',
+        settings: state.modeState.customizedSettings,
+      },
+    ];
+  }
+
+  // A handful of representative rows shown on each mode card — not every
+  // setting a mode carries (a dozen-row wall of flags would bury what
+  // actually distinguishes one mode from another); each formatter reuses an
+  // existing settings-sheet i18n key rather than inventing new copy.
+  const MODE_SUMMARY_ROWS = [
+    ['autoAdvance', 'settings.autoAdvance', (v) => t(v ? 'modes.on' : 'modes.off')],
+    ['intermissionSeconds', 'settings.intermissionSeconds', (v) => formatIntermission(v, t('settings.intermissionNonStop'))],
+    ['restrictQueueControlsToAdmin', 'settings.restrictQueueControls', (v) => t(v ? 'modes.on' : 'modes.off')],
+    [
+      'singerIdentityDisplay',
+      'settings.singerIdentityDisplay',
+      (v) => t(`settings.singerIdentity${v.charAt(0).toUpperCase()}${v.slice(1)}`),
+    ],
+  ];
+
+  function renderModeCard(mode) {
+    const isActive = state.modeState.selectedModeId === mode.id;
+    const rows = mode.settings
+      ? MODE_SUMMARY_ROWS.filter(([key]) => key in mode.settings)
+          .map(([key, labelKey, format]) => `<li><span>${escapeHtml(t(labelKey))}</span><span>${escapeHtml(format(mode.settings[key]))}</span></li>`)
+          .join('')
+      : '';
+    const showReset = mode.id === 'customized' && mode.settings;
+    return `
+      <li class="mode-card${isActive ? ' is-active' : ''}" data-mode-id="${mode.id}">
+        <div class="mode-card-head">
+          <span class="mode-card-name">${escapeHtml(t(mode.nameKey))}</span>
+          ${isActive ? `<span class="mode-card-badge">${escapeHtml(t('modes.active'))}</span>` : ''}
+        </div>
+        <p class="mode-card-description">${escapeHtml(t(mode.descriptionKey))}</p>
+        ${rows ? `<ul class="mode-card-settings">${rows}</ul>` : ''}
+        <div class="mode-card-actions">
+          <button type="button" class="modal-button primary admin-only" data-mode-select="${mode.id}">${escapeHtml(t('modes.select'))}</button>
+          ${showReset ? `<button type="button" class="modal-button secondary admin-only" data-mode-reset="${mode.id}">${escapeHtml(t('modes.reset'))}</button>` : ''}
+        </div>
+        <p class="mode-card-hint admin-only-hint">${escapeHtml(t('modes.adminOnlyHint'))}</p>
+      </li>`;
+  }
+
+  function renderModesCarousel() {
+    const cards = allModeCards();
+    document.getElementById('modes-carousel').innerHTML = cards.map(renderModeCard).join('');
+    document.getElementById('modes-dots').innerHTML = cards
+      .map((mode, i) => `<button type="button" data-dot-index="${i}" aria-label="${escapeHtml(t(mode.nameKey))}"></button>`)
+      .join('');
+    updateModesDots();
+  }
+
+  // Rect-based (not offsetLeft-based — offsetLeft is relative to whichever
+  // ancestor happens to be positioned, which isn't reliably the carousel
+  // itself) nearest-card lookup, used both to highlight the active dot while
+  // scrolling and to know where prev/next should move from.
+  function currentModeIndex(carousel) {
+    const carouselLeft = carousel.getBoundingClientRect().left;
+    let closest = 0;
+    let closestDist = Infinity;
+    [...carousel.children].forEach((el, i) => {
+      const dist = Math.abs(el.getBoundingClientRect().left - carouselLeft);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closest = i;
+      }
+    });
+    return closest;
+  }
+
+  function updateModesDots() {
+    const carousel = document.getElementById('modes-carousel');
+    const index = carousel.children.length ? currentModeIndex(carousel) : 0;
+    [...document.getElementById('modes-dots').children].forEach((dot, i) => dot.classList.toggle('is-active', i === index));
+  }
+
+  function scrollModesTo(index) {
+    const target = document.getElementById('modes-carousel').children[index];
+    if (target) target.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }
+
+  // Applies a mode's settings through the existing customizer's own write
+  // path (a plain /api/settings PATCH) — this is the only place other than
+  // patchSettings() above that changes live settings, and unlike
+  // patchSettings() it sets selectedModeId to the mode's own id, not
+  // 'customized' (selecting a preset must not immediately look like an
+  // unsaved edit). Non-admins never reach this — see the admin-only class on
+  // the button that calls it.
+  async function applyMode(modeId) {
+    const mode = allModeCards().find((m) => m.id === modeId);
+    if (!mode) return;
+    try {
+      if (modeId === 'customized') {
+        // Nothing stored yet (first time Customized is picked, with no prior
+        // edits) — nothing to apply, just mark it active.
+        if (mode.settings) {
+          const knownKeys = Object.keys(state.settings).filter((k) => k !== 'showModeSelector');
+          await api('POST', '/api/settings', filterKnownSettingsKeys(mode.settings, knownKeys));
+        }
+      } else {
+        await api('POST', '/api/settings', mode.settings);
+      }
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    setSelectedMode(modeId);
+    showToast(t('modes.appliedToast'));
+    renderModesCarousel();
+    closeModesModal();
+  }
+
+  // "Falls back cleanly to the selected/default preset behavior" — the
+  // first registered preset acts as that default by construction (see
+  // src/modes.js: Non-Stop Karaoke is listed first because it IS the app's
+  // classic/default behavior), so this never hardcodes a preset id.
+  async function resetCustomized() {
+    state.modeState.customizedSettings = null;
+    saveModeState(state.modeState);
+    const fallback = state.modes[0];
+    if (fallback) await applyMode(fallback.id);
+    else renderModesCarousel();
+  }
+
+  async function openModesModal() {
+    try {
+      await fetchModes();
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    renderModesCarousel();
+    document.getElementById('modes-modal').hidden = false;
+  }
+
+  function closeModesModal() {
+    document.getElementById('modes-modal').hidden = true;
+  }
+
+  function initModesModal() {
+    const modal = document.getElementById('modes-modal');
+    const carousel = document.getElementById('modes-carousel');
+
+    document.getElementById('settings-manage-modes').addEventListener('click', () => {
+      closeSettingsSheet();
+      openModesModal();
+    });
+    document.getElementById('modes-close').addEventListener('click', closeModesModal);
+    document.getElementById('modes-continue').addEventListener('click', closeModesModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModesModal();
+    });
+    document.getElementById('modes-prev').addEventListener('click', () => {
+      scrollModesTo(Math.max(0, currentModeIndex(carousel) - 1));
+    });
+    document.getElementById('modes-next').addEventListener('click', () => {
+      scrollModesTo(Math.min(carousel.children.length - 1, currentModeIndex(carousel) + 1));
+    });
+    document.getElementById('modes-dots').addEventListener('click', (e) => {
+      const dot = e.target.closest('[data-dot-index]');
+      if (dot) scrollModesTo(Number(dot.dataset.dotIndex));
+    });
+    let scrollTimer;
+    carousel.addEventListener('scroll', () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(updateModesDots, 100);
+    });
+    carousel.addEventListener('click', (e) => {
+      const selectBtn = e.target.closest('[data-mode-select]');
+      const resetBtn = e.target.closest('[data-mode-reset]');
+      if (selectBtn) applyMode(selectBtn.dataset.modeSelect);
+      else if (resetBtn) resetCustomized();
+    });
+  }
+
+  // Shown once per page load, right after the first real settings snapshot
+  // arrives (see connectWebSocket()'s 'settings' handler below) — not on
+  // every WebSocket reconnect (initVisibilityResync() re-triggers the whole
+  // four-message burst on every tab refocus), which would otherwise pop
+  // this up constantly. A guest with no authority to change party-wide
+  // settings still sees it (same "opening the app shows it" behavior the
+  // flag promises for everyone) but only gets a Continue button — see the
+  // admin-only class on each card's Select/Reset buttons.
+  let modesStartupChecked = false;
+  async function maybeOpenModesAtStartup() {
+    if (modesStartupChecked) return;
+    modesStartupChecked = true;
+    if (!state.settings.showModeSelector) return;
+    await openModesModal();
   }
 
   // Tokens don't survive a server restart (see src/auth.js) — a token in
@@ -1276,6 +1619,10 @@
 
   function openSettingsSheet() {
     document.getElementById('settings-modal').hidden = false;
+    updateCurrentModeLabel();
+    // Preset names need state.modes loaded — cheap/memoized, and only
+    // admins ever see the row this backfills (it's inside .admin-only).
+    if (state.isAdmin) fetchModes().then(updateCurrentModeLabel).catch(() => {});
   }
   function closeSettingsSheet() {
     document.getElementById('settings-modal').hidden = true;
@@ -1585,6 +1932,7 @@
       updateConnectionDot();
       updateAdminUI();
       updateInstallBannerText();
+      updateCurrentModeLabel();
     });
   }
 
@@ -1634,6 +1982,8 @@
   // ---- Init ----
 
   document.addEventListener('DOMContentLoaded', () => {
+    state.modeState = loadModeState();
+    updateCurrentModeLabel();
     window.i18n.applyTranslations();
     initTheme();
     initLanguage();
@@ -1647,6 +1997,7 @@
     initAccountModal();
     initAdmin();
     initAdminSettings();
+    initModesModal();
     initQrModal();
     initInstallBanner();
     initDesktopShortcuts();
