@@ -206,6 +206,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       intermissionSeconds: 0,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
+      showModeSelector: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -249,10 +250,29 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       intermissionSeconds: 0,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
+      showModeSelector: false,
     });
 
     ws.close();
     await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/modes is public and returns the preset list', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const res = await request(baseUrl, 'GET', '/api/modes');
+    assert.equal(res.status, 200);
+    const modes = res.json();
+    assert.ok(Array.isArray(modes));
+    assert.ok(modes.some((m) => m.id === 'non-stop-karaoke'));
+    for (const mode of modes) {
+      assert.equal(typeof mode.id, 'string');
+      assert.equal(typeof mode.nameKey, 'string');
+      assert.equal(typeof mode.settings, 'object');
+    }
   } finally {
     closeServer(server);
   }
@@ -505,6 +525,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       intermissionSeconds: 0,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
+      showModeSelector: false,
     };
 
     // GET /api/settings is public.

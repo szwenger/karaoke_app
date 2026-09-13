@@ -446,6 +446,18 @@ body.queue-controls-visible .queue-controls-only {
   margin-bottom: 1.1rem;
 }
 
+/* Mode is pinned first and marked as the "most important" setting (see
+   CLAUDE.md's Settings entry) — same .settings-eyebrow/.settings-group
+   components as every other group, just an accent tint/border modifier. */
+.mode-eyebrow {
+  color: var(--accent);
+}
+
+.mode-group {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
 .settings-group:last-of-type {
   margin-bottom: 0;
 }
@@ -491,6 +503,15 @@ body.queue-controls-visible .queue-controls-only {
 
 .settings-row-value.accent {
   color: var(--accent);
+}
+
+/* Wraps the current-mode indicator + the "Manage modes" button so the row
+   still reads as a plain two-child flex row (label, value) even though the
+   value side is now two elements. */
+.settings-row-value-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* #lang-select is a real, functional <select> (no JS change needed) styled
@@ -769,6 +790,145 @@ body.queue-controls-visible .queue-controls-only {
   background: var(--surface-2);
   color: var(--text);
   box-shadow: none;
+}
+
+/* ---- Mode Selector / Mode Management carousel (see src/modes.js, app.js's
+   initModesModal()) — native CSS scroll-snap, no carousel library: swipeable
+   on touch, click-navigable via the prev/next arrows on any device. */
+.modes-carousel-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.modes-carousel {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0.1rem;
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.modes-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.mode-card {
+  flex: 0 0 88%;
+  scroll-snap-align: center;
+  background: var(--bg);
+  border-radius: 1.125rem;
+  padding: 1.1rem;
+  box-shadow: inset 0 0 0 1px rgba(60, 48, 30, 0.08);
+}
+
+.mode-card.is-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.mode-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.2rem;
+}
+
+.mode-card-name {
+  font-family: Unbounded, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.mode-card-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(107, 79, 208, 0.12);
+  border-radius: 999px;
+  padding: 0.2rem 0.55rem;
+  white-space: nowrap;
+}
+
+.mode-card-description {
+  font-size: 0.82rem;
+  color: var(--text-dim);
+  margin: 0 0 0.75rem;
+}
+
+.mode-card-settings {
+  list-style: none;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mode-card-settings li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+
+.mode-card-settings li span:last-child {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+
+.mode-card-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.mode-card-hint {
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  margin: 0;
+}
+
+/* Inverse of .admin-only (see styles.css line ~339) — shown only to guests,
+   who have no authority to apply a mode (Settings is one shared,
+   admin-gated state, see CLAUDE.md); an admin sees the Select/Reset buttons
+   instead, via .admin-only on those. */
+.admin-only-hint {
+  display: revert;
+}
+
+body.is-admin .admin-only-hint {
+  display: none;
+}
+
+.modes-nav {
+  flex-shrink: 0;
+}
+
+.modes-dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0.2rem;
+}
+
+.modes-dots button {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.modes-dots button.is-active {
+  background: var(--accent);
+  width: 1.1rem;
 }
 
 #qr-image {
@@ -1737,6 +1897,33 @@ body.now-playing-bar-visible .toast {
 
   #settings-modal .settings-sheet-handle {
     display: none; /* a drawer, not a bottom sheet — nothing to swipe down */
+  }
+
+  /* ---- Mode Selector/Management: a centered dialog on desktop instead of a
+     bottom sheet, wide enough to show a whole card without edge-cropping —
+     the same scroll-snap carousel still works via mouse-wheel/trackpad or
+     the prev/next arrows, "desktop navigation UI" per the mode-comparison
+     requirement. ---- */
+  #modes-modal {
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(30, 24, 14, 0.55);
+  }
+
+  #modes-modal .settings-sheet {
+    width: 640px;
+    max-width: 90vw;
+    max-height: 85vh;
+    border-radius: var(--radius-sheet);
+  }
+
+  #modes-modal .settings-sheet-handle {
+    display: none; /* centered dialog, not a bottom sheet */
+  }
+
+  #modes-modal .mode-card {
+    flex-basis: 92%;
   }
 
   /* ---- Personal settings: a 360px popover anchored under the avatar,

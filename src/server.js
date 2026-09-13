@@ -15,6 +15,7 @@ const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { loadConfig } = require('./config');
+const { MODE_PRESETS } = require('./modes');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -130,6 +131,14 @@ function createApp(
   // decide whether to show its own queue controls); only admins can change it.
   app.get('/api/settings', (req, res) => {
     res.json(settings.getState());
+  });
+
+  // Public, same reasoning as GET /api/settings above: a guest viewing the
+  // startup Mode Selector (see public/app.js, gated by settings.showModeSelector)
+  // needs to see the mode list even without being an admin — only actually
+  // *applying* one requires admin, via the existing POST /api/settings below.
+  app.get('/api/modes', (req, res) => {
+    res.json(MODE_PRESETS);
   });
 
   app.post('/api/settings', adminAuth.middleware(), (req, res) => {

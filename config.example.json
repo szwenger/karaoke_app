@@ -12,6 +12,7 @@
     "installBannerEnabled": false,
     "idleOverlayTemplate": "rich",
     "intermissionSeconds": 0,
-    "singerIdentityDisplay": "off"
+    "singerIdentityDisplay": "off",
+    "showModeSelector": false
   }
 }
