@@ -102,10 +102,16 @@ test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async
 test('POST /api/queue adds an item, GET reflects it', async () => {
   const { server, baseUrl } = await startServer();
   try {
-    const postRes = await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a', addedBy: 'alice' });
+    const postRes = await request(baseUrl, 'POST', '/api/queue', {
+      songId: 'song-a',
+      addedBy: 'alice',
+      avatar: 'avatar-01.jfif',
+    });
     assert.equal(postRes.status, 201);
     const created = postRes.json();
     assert.equal(created.songId, 'song-a');
+    assert.equal(created.addedBy, 'alice');
+    assert.equal(created.avatar, 'avatar-01.jfif');
 
     const getRes = await request(baseUrl, 'GET', '/api/queue');
     const snapshot = getRes.json();

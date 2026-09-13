@@ -11,8 +11,14 @@ class ConflictError extends Error {}
 class Queue extends EventEmitter {
   #items = [];
 
-  add(songId, addedBy) {
-    const item = { id: crypto.randomUUID(), songId, addedBy: addedBy ?? null, addedAt: Date.now() };
+  add(songId, addedBy, avatar) {
+    const item = {
+      id: crypto.randomUUID(),
+      songId,
+      addedBy: addedBy ?? null,
+      avatar: avatar ?? null,
+      addedAt: Date.now(),
+    };
     this.#items.push(item);
     this.#emitChange();
     return item;

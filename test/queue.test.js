@@ -14,6 +14,17 @@ test('add appends in FIFO order and emits change', () => {
   assert.deepEqual(events, [1, 2]);
 });
 
+test('add stores an optional avatar alongside addedBy, both defaulting to null', () => {
+  const queue = new Queue();
+  const withIdentity = queue.add('song-a', 'alice', 'avatar-01.jfif');
+  const withoutIdentity = queue.add('song-b');
+
+  assert.equal(withIdentity.addedBy, 'alice');
+  assert.equal(withIdentity.avatar, 'avatar-01.jfif');
+  assert.equal(withoutIdentity.addedBy, null);
+  assert.equal(withoutIdentity.avatar, null);
+});
+
 test('remove drops the item and returns false for unknown id', () => {
   const queue = new Queue();
   const a = queue.add('song-a');
