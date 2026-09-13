@@ -12,8 +12,32 @@ const { execFile } = require('node:child_process');
 
 const DOWNLOADS_DIRNAME = 'karaoke_app-downloads';
 
+// Fallback root when MEDIA_DIR is unset or the drive it points at isn't
+// actually mounted right now (e.g. a USB library drive unplugged) — found via
+// a real download attempt in exactly that state, which failed with
+// `ENOENT ... mkdir '\\?'` from trying to create a folder on a nonexistent
+// drive. `getDownloadsDir()` is applied to this the same way as a real
+// MEDIA_DIR, so the download still lands in a `karaoke_app-downloads`
+// subfolder, just inside the app's own directory instead of the library.
+const APP_LOCAL_MEDIA_ROOT = path.join(__dirname, '..');
+
 function getDownloadsDir(mediaDir) {
   return path.join(mediaDir, DOWNLOADS_DIRNAME);
+}
+
+// Never throws — resolves to `mediaDir` itself when it's set and actually
+// reachable, otherwise APP_LOCAL_MEDIA_ROOT. Downloads always need somewhere
+// to land regardless of whether the configured library is currently present.
+async function resolveDownloadsRoot(mediaDir) {
+  if (mediaDir) {
+    try {
+      await fs.access(mediaDir);
+      return mediaDir;
+    } catch {
+      // drive not mounted — fall through to the local fallback
+    }
+  }
+  return APP_LOCAL_MEDIA_ROOT;
 }
 
 // Boot-time-only, same warn-don't-fail shape as platform.checkRubberbandSupport()
@@ -159,7 +183,9 @@ async function applyMetadataTags(filePath, tags, { execFileImpl = execFile } = {
 
 module.exports = {
   DOWNLOADS_DIRNAME,
+  APP_LOCAL_MEDIA_ROOT,
   getDownloadsDir,
+  resolveDownloadsRoot,
   checkYtDlpAvailable,
   searchYoutube,
   parseSearchLine,

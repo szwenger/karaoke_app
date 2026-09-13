@@ -23,6 +23,7 @@ const {
   downloadYoutubeVideo,
   applyMetadataTags,
   getDownloadsDir,
+  resolveDownloadsRoot,
   sanitizeFilenameComponent,
 } = require('./youtube');
 const { lookupRecording } = require('./musicbrainz');
@@ -86,6 +87,7 @@ function createApp(
     lookupRecording: lookupRecordingImpl = lookupRecording,
     lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
+    resolveDownloadsRoot: resolveDownloadsRootImpl = resolveDownloadsRoot,
     probe = ffprobe,
     mediaDir = process.env.MEDIA_DIR,
   } = youtubeDeps;
@@ -253,12 +255,14 @@ function createApp(
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
-    if (!mediaDir) {
-      return res.status(503).json({ error: 'MEDIA_DIR is not configured' });
-    }
-
     try {
-      const downloadsDir = getDownloadsDir(mediaDir);
+      // MEDIA_DIR unset, or pointing at a drive that isn't actually mounted
+      // right now (e.g. a USB library drive unplugged) — falls back to a
+      // folder inside the app's own directory rather than failing the
+      // download outright. Found via a real download attempt in exactly
+      // this state, which failed with `ENOENT ... mkdir '\\?'`.
+      const effectiveMediaDir = await resolveDownloadsRootImpl(mediaDir);
+      const downloadsDir = getDownloadsDir(effectiveMediaDir);
       await fs.mkdir(downloadsDir, { recursive: true });
       const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
       const outPath = path.join(downloadsDir, filename);
@@ -296,7 +300,7 @@ function createApp(
       const tags = { artist, title, album: null, date: null, ...enrichmentTags };
       await applyMetadataTagsImpl(outPath, tags).catch(() => {});
 
-      const record = await buildSongRecord(mediaDir, outPath, probe);
+      const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
       const queueItem = queue.add(record.id);
       res.status(201).json({ song: record, queueItem });
