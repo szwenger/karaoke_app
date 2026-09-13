@@ -77,6 +77,12 @@ const DEFAULTS = {
   // preset's own `settings` object (see modes.js's MODE_SETTINGS_KEYS) so
   // applying a preset can never silently turn this back off.
   showModeSelector: false,
+  // Whether re-adding a song that's already in the queue asks for
+  // confirmation first (see queueSong() in public/app.js, shared by local
+  // search tap-to-add and the YouTube modal's "use existing" button). Off by
+  // default so tap-to-add stays instant (docs/feedback.md 1.4); an admin
+  // opts in to add the extra step.
+  confirmDuplicateQueueAdd: false,
 };
 
 const VALIDATORS = {
@@ -93,6 +99,7 @@ const VALIDATORS = {
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
   showQueueEta: (v) => typeof v === 'boolean',
   showModeSelector: (v) => typeof v === 'boolean',
+  confirmDuplicateQueueAdd: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

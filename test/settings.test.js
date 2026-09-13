@@ -16,6 +16,7 @@ const DEFAULT_STATE = {
   singerIdentityDisplay: 'off',
   showQueueEta: false,
   showModeSelector: false,
+  confirmDuplicateQueueAdd: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -105,6 +106,14 @@ test('showModeSelector defaults to false and can be turned on; rejects non-boole
   const result = settings.update({ showModeSelector: true });
   assert.deepEqual(result, { ...DEFAULT_STATE, showModeSelector: true });
   assert.throws(() => settings.update({ showModeSelector: 'yes' }), RangeError);
+});
+
+test('confirmDuplicateQueueAdd defaults to false and can be turned on; rejects non-boolean', () => {
+  const settings = new Settings();
+  assert.equal(settings.getState().confirmDuplicateQueueAdd, false);
+  const result = settings.update({ confirmDuplicateQueueAdd: true });
+  assert.deepEqual(result, { ...DEFAULT_STATE, confirmDuplicateQueueAdd: true });
+  assert.throws(() => settings.update({ confirmDuplicateQueueAdd: 'yes' }), RangeError);
 });
 
 test('constructor applies valid overrides (e.g. from config.local.json\'s defaultSettings) on top of DEFAULTS', () => {

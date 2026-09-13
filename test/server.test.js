@@ -207,6 +207,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
+      confirmDuplicateQueueAdd: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -251,6 +252,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
+      confirmDuplicateQueueAdd: false,
     });
 
     ws.close();
@@ -526,6 +528,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
+      confirmDuplicateQueueAdd: false,
     };
 
     // GET /api/settings is public.

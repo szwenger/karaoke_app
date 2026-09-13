@@ -12,6 +12,8 @@ const {
   parseModeState,
   buildCustomizedSnapshot,
   filterKnownSettingsKeys,
+  normalizeForMatch,
+  findMatchingSong,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -85,4 +87,21 @@ test('filterKnownSettingsKeys drops keys the running server no longer recognizes
 
 test('filterKnownSettingsKeys handles a missing/null snapshot safely', () => {
   assert.deepEqual(filterKnownSettingsKeys(null, ['autoAdvance']), {});
+});
+
+test('normalizeForMatch ignores case, punctuation, and diacritics', () => {
+  assert.equal(normalizeForMatch('Mr. Brightside!'), 'mr brightside');
+  assert.equal(normalizeForMatch('Café del Mar'), 'cafe del mar');
+  assert.equal(normalizeForMatch(null), '');
+});
+
+test('findMatchingSong requires both artist and title to match after normalizing', () => {
+  const songs = [
+    { id: 'a', artist: 'The Killers', title: 'Mr. Brightside' },
+    { id: 'b', artist: 'The Killers', title: 'Somebody Told Me' },
+  ];
+  assert.equal(findMatchingSong(songs, 'the killers', 'MR BRIGHTSIDE')?.id, 'a');
+  assert.equal(findMatchingSong(songs, 'The Killers', 'Mr. Brightside (Acoustic)'), null);
+  assert.equal(findMatchingSong(songs, 'Someone Else', 'Mr. Brightside'), null);
+  assert.equal(findMatchingSong([], 'The Killers', 'Mr. Brightside'), null);
 });
