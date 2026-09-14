@@ -2556,6 +2556,7 @@
     initQrModal();
     initInstallBanner();
     initDesktopShortcuts();
+    document.getElementById('app-brand-reload').addEventListener('click', () => location.reload());
     renderSearchResults([]);
     refreshLibrarySize();
     renderNowPlaying();

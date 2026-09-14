@@ -44,10 +44,11 @@
 </head>
 <body>
   <header class="app-header">
-    <div class="app-brand">
+    <button type="button" id="app-brand-reload" class="app-brand" aria-label="Reload page">
       <!-- Reuses public/icons/icon.svg's exact mic geometry (rect + arc +
            two lines) at header-badge size, per the Warm Room design spec —
-           no emoji anywhere in this redesign. -->
+           no emoji anywhere in this redesign. Also doubles as a reload/
+           reconnect button (tap to refresh stale content). -->
       <span class="app-mark" aria-hidden="true">
         <svg width="17" height="17" viewBox="0 0 512 512" fill="none">
           <rect x="216" y="96" width="80" height="160" rx="40" fill="currentColor" />
@@ -57,7 +58,7 @@
         </svg>
       </span>
       <h1 data-i18n="app.title">Karaoke Queue</h1>
-    </div>
+    </button>
     <div class="header-right">
       <!-- On desktop (see styles.css's "Desktop browser layout" section) this
            becomes a labelled pill — there's width for the word on a laptop,
