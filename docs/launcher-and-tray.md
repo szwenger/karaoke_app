@@ -1,0 +1,118 @@
+# Launcher / tray details
+
+Background for `launch.bat`, `scripts/launch-tray-hidden.vbs`, `scripts/tray.ps1`. Moved
+out of CLAUDE.md to save tokens — read this before touching any of those three files.
+
+## launch.bat
+
+Windows double-click launcher: first run opens a native folder picker (WinForms
+`FolderBrowserDialog` via `powershell.exe -STA`) to set `MEDIA_DIR`, persisted via `setx`;
+falls back to a typed `set /p` prompt if the dialog is cancelled or PowerShell isn't
+reachable. **Not verified end-to-end** — sandboxed tool environments have no interactive
+window station for the modal dialog to render into (`ShowDialog()` blocks forever there,
+confirmed by hanging it deliberately). The batch-side capture/normalization logic *was*
+verified directly. If you touch this again, get the user to confirm the dialog itself still
+opens on a real double-click.
+
+Also seeds `config.local.json` from `config.example.json` on first run (holds
+`wifiSsid`/`wifiPassword` for the idle screen's WiFi-join QR — manual because there's no
+clean scriptable way to read Windows Mobile Hotspot's SSID/password back out).
+
+**cmd.exe quirks found here, relevant to any future multi-prompt `.bat` work:**
+- `if defined VAR` treats an empty-but-set variable as NOT defined.
+- `set /p` reading from redirected/piped stdin only captures input for the *first* prompt
+  in a script — every subsequent one gets empty. Not reproducible with a real interactive
+  console, just piped/test input.
+- A `MEDIA_DIR` ending in `\` breaks `setx MEDIA_DIR "!MEDIA_DIR!"` — Windows argument
+  parsing treats the backslash-before-quote as an escape, corrupting the persisted value
+  and breaking `if "%MEDIA_DIR%"=="" (` as a *parse-time* error on every later launch
+  (window closes instantly, no `pause`). Fixed by using `if not defined MEDIA_DIR` (no
+  string comparison at all) and stripping a trailing backslash / normalizing a bare drive
+  letter to a trailing forward slash before it reaches `setx`. Don't reintroduce either
+  pattern.
+
+Hands off to `scripts/launch-tray-hidden.vbs` and exits immediately — not run from
+`npm`/`node` directly.
+
+## scripts/launch-tray-hidden.vbs
+
+Exists solely to launch `tray.ps1` with genuinely zero visible window (`WScript.Shell.Run(cmd,
+0, False)`). `powershell.exe -WindowStyle Hidden` alone still produced a brief real visible
+flash on this dev machine before the style took effect — confirmed by real user report, not
+docs.
+
+**Side effect worth knowing**: this launch method gives the hidden PowerShell process *no
+console at all* (unlike `Start-Process -WindowStyle Hidden`, which still allocates a hidden
+one) — see the `$ProgressPreference` bug below.
+
+## scripts/tray.ps1
+
+Hidden PowerShell process hosting a system-tray `NotifyIcon` for the session. Starts
+`node src/server.js` directly, waits for `http://localhost:<port>/`, opens the
+control-center tab. Menu: **Open control center**, **Show admin PIN** (reads
+`GET /api/admin/display-info` over loopback), **Open config file**, **Quit**.
+
+Quit posts a real `WM_CLOSE` to the server's console `hwnd` (falling back to
+`Stop-Process -Force` after 8s) — this is what `src/server.js`'s `SIGHUP` handler turns into
+a clean `stopMpv()` + `server.close()` shutdown. Force-killing outright would orphan mpv.
+
+### Bugs found via real launches (all fixed)
+
+1. **`MainWindowHandle` stayed zero for the plain console app** — a console window belongs to
+   the console subsystem, not the process's own thread. Fixed with genuinely-hidden creation
+   (`Start-Process -WindowStyle Hidden`) + `AttachConsole(pid)` + `GetConsoleWindow()` +
+   `FreeConsole()` (inline P/Invoke) to find the handle after the fact, regardless of whether
+   it was ever visible. Confirmed live: `AttachConsole` found a real handle, `ShowWindow`/
+   `PostMessage WM_CLOSE` both worked and triggered the process's real `SIGHUP` handler.
+
+2. **Tray icon didn't exist until the readiness poll finished** (up to 5 min) — the whole
+   start/poll sequence ran synchronously before `Application.Run()`. Fixed by restructuring
+   around one `Timer` (2s) that only ticks once the message loop is running; the icon is
+   created and made visible immediately after starting node. Same timer's tick handler
+   detects a post-boot crash.
+
+3. **Server crashing partway through boot was invisible** — no output redirection meant a
+   crash left zero diagnostics. Fixed with `-RedirectStandardOutput`/`-RedirectStandardError`
+   to `%TEMP%\karaoke-server-stdout.log`/`-stderr.log` (overwritten each launch). Confirmed
+   against a real decoy process that throws after 3s: detected within one tick, balloon shown,
+   stderr log had the real stack trace. Side effect: `$serverProc.ExitCode` reads back blank
+   whenever redirection is on (confirmed side-by-side) — the tray message omits the "(exit
+   code N)" parenthetical rather than show a misleading blank one.
+
+4. **Root cause of the original "no tray icon, no browser" report**: `Invoke-WebRequest`'s
+   default `Write-Progress` queries console output-buffer info — with no console at all (see
+   the `.vbs` note above), this throws on every attempt, silently (empty `catch {}`). Fixed
+   with `$ProgressPreference = 'SilentlyContinue'` near the top of the file. Confirmed live:
+   identical decoy setup started working within one tick once this line was added. This was
+   very likely what earlier pre-`AttachConsole` reports were also hitting.
+
+**Console/log-viewer menu item tried and abandoned three times** — shelved as a backlog item
+(see `docs/feedback.md`) rather than re-attempted blind, since this class of real Windows
+GUI z-order/focus bug against a real fullscreen mpv window can't be reproduced from a
+sandboxed environment:
+1. "Show console" (reveal the real hwnd) — closing it silently killed the whole app (that
+   hwnd IS the shutdown-wired console), and it showed empty anyway since redirection means
+   nothing is ever written to that console's own screen buffer.
+2. "Show console output" (WinForms live-tailer of the redirected log files) — never
+   appeared; root-caused to a quit-time null-ref race (`Application.Exit()` nulls the
+   textbox reference in `FormClosed` before a queued `Timer` tick fires) — fixed in
+   isolation, plus added `$form.TopMost` on a theory it rendered behind mpv's fullscreen.
+3. Still never appeared on a real launch even with both fixes — removed entirely rather than
+   guess further. `$ServerStdoutLog`/`$ServerStderrLog` are still written every launch; open
+   them by hand (e.g. Notepad) for now.
+
+**Standing rule for any tray-only UI**: it must have some fallback the user can reach even if
+the tray icon itself fails to appear — found the hard way when a missing icon left no way to
+stop mpv's auto-respawn short of Task Manager. Meaningfully mitigated (not eliminated) by
+fix #2 above.
+
+**Verified this round** (real decoy processes through the exact real `wscript` → hidden
+`powershell.exe` → `Start-Process node -WindowStyle Hidden` chain, never real `src/server.js`
+— see the mpv process entry in CLAUDE.md for why): icon appears in <1s and stays responsive;
+simulated mid-boot crash detected/logged/balloon-reported within one tick; real listening
+decoy HTTP server detected as ready, browser opened, "Running" balloon shown. **Not
+re-verified this round** (already confirmed live earlier): `AttachConsole`/`ShowWindow`/
+`PostMessage WM_CLOSE`→`SIGHUP`. **Still genuinely unverified**: a live end-to-end run of
+`launch.bat` against the real server/mpv/library — confirm before fully trusting this
+feature; `%TEMP%\karaoke-tray.log` plus the two `karaoke-server-std{out,err}.log` files make
+it diagnosable without another guessing round if something's still wrong.
