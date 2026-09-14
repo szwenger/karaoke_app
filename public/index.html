@@ -228,21 +228,15 @@
         </label>
       </div>
 
-      <!-- Always visible, no toggle — a per-device view of the same shared
-           stats log (see src/statsLog.js), same "device-local convenience"
-           category as the theme/language pickers above. -->
-      <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.personalTitle">Your Stats</p>
-      <div class="account-queue-status">
-        <ul id="personal-stats-content"></ul>
-      </div>
-
-      <!-- Open to every viewer, only shown when settings.showPartyStats is on
-           (admin opt-in) — see updatePartyStatsVisibility() in app.js. -->
-      <div id="party-stats-section" hidden>
-        <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.partyTitle">Party Stats</p>
-        <div class="account-queue-status">
-          <ul id="party-stats-content"></ul>
-        </div>
+      <!-- Row only shown when settings.showPersonalStats or showPartyStats is
+           on (see updateStatsRowVisibility() in app.js) — opens #stats-modal
+           instead of showing either panel inline, so a party that doesn't
+           want either surface sees nothing extra here at all. -->
+      <div class="settings-row" id="stats-row" hidden>
+        <span data-i18n="stats.rowLabel">Stats</span>
+        <button type="button" id="settings-open-stats" class="settings-row-value accent" data-i18n-aria-label="stats.rowLabel" aria-label="Stats">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20V10M12 20V4M18 20v-7" /></svg>
+        </button>
       </div>
 
       <!-- Mode is pinned first and visually set apart (see CLAUDE.md's Settings
@@ -360,6 +354,10 @@
           <input type="checkbox" id="show-party-stats-checkbox" />
         </label>
         <label class="switch-row">
+          <span data-i18n="settings.showPersonalStats">Show personal stats to guests</span>
+          <input type="checkbox" id="show-personal-stats-checkbox" />
+        </label>
+        <label class="switch-row">
           <span data-i18n="settings.showRecommendations">Show song recommendations on empty search</span>
           <input type="checkbox" id="show-recommendations-checkbox" />
         </label>
@@ -406,6 +404,35 @@
       <div id="modes-dots" class="modes-dots"></div>
       <div class="modal-actions">
         <button type="button" id="modes-continue" class="modal-button secondary" data-i18n="modes.continue">Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stats submenu — pulled out of the main settings sheet (see the
+       #stats-row entry point above) so a party with neither panel enabled
+       sees no stats-related clutter at all. Personal (settings.showPersonalStats)
+       and party (settings.showPartyStats) sections are independently hidden,
+       each loaded fresh on open — see openStatsModal() in app.js. -->
+  <div id="stats-modal" class="modal-overlay sheet-overlay" hidden>
+    <div class="settings-sheet">
+      <div class="settings-sheet-handle"></div>
+      <div class="settings-sheet-head">
+        <h2 data-i18n="stats.rowLabel">Stats</h2>
+        <button type="button" id="stats-close" class="icon-button settings-sheet-close" data-i18n-aria-label="settings.close" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
+        </button>
+      </div>
+      <div id="personal-stats-section" hidden>
+        <p class="settings-eyebrow" data-i18n="stats.personalTitle">Your Stats</p>
+        <div class="account-queue-status">
+          <ul id="personal-stats-content"></ul>
+        </div>
+      </div>
+      <div id="party-stats-section" hidden>
+        <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.partyTitle">Party Stats</p>
+        <div class="account-queue-status">
+          <ul id="party-stats-content"></ul>
+        </div>
       </div>
     </div>
   </div>
@@ -460,6 +487,14 @@
       </label>
       <ul id="search-results" class="song-list"></ul>
       <div id="search-empty" class="empty-state">
+        <!-- Shown instead of everything else in this container when the
+             library has zero songs at all (state.librarySize === 0, see
+             refreshLibrarySize() in app.js) — a blank recommendations panel
+             and "no results" text are both misleading in that case. The
+             YouTube hint line only shows when the fallback itself is enabled
+             (settings.youtubeDownloadsEnabled) — see renderSearchResults(). -->
+        <p id="search-empty-no-library" data-i18n="search.empty.noLibrary" hidden>No songs in your library yet.</p>
+        <p id="search-empty-no-library-youtube-hint" data-i18n="search.empty.noLibraryYoutubeHint" hidden>Search above to download one from YouTube.</p>
         <p id="search-empty-text" data-i18n="search.empty.initial">Start typing to search the song library.</p>
         <button type="button" id="youtube-search-prompt" class="youtube-search-prompt" hidden data-i18n="youtube.searchPrompt">Search YouTube?</button>
         <!-- settings.showRecommendations (admin opt-in) — replaces the plain

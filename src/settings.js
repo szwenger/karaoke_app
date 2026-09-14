@@ -102,6 +102,11 @@ const DEFAULTS = {
   logServerStats: true,
   showPartyStats: false,
   showRecommendations: false,
+  // Same shape as showPartyStats — admin opt-in, off by default — but gates
+  // the per-device "Your Stats" panel instead. Explicit request: personal
+  // stats used to be always-on/unconditional, which cluttered the settings
+  // sheet for a party where the admin doesn't want that surface at all.
+  showPersonalStats: false,
 };
 
 const VALIDATORS = {
@@ -123,6 +128,7 @@ const VALIDATORS = {
   logServerStats: (v) => typeof v === 'boolean',
   showPartyStats: (v) => typeof v === 'boolean',
   showRecommendations: (v) => typeof v === 'boolean',
+  showPersonalStats: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
