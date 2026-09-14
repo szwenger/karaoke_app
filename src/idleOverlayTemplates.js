@@ -44,18 +44,47 @@ function escapeHtml(str) {
 // hand-copied pixel offset in each file eventually would. `qr` defaults to
 // "one app QR, centered" — the common case, and what every existing caller
 // that doesn't know about WiFi/dual-QR configuration already gets for free.
+const CAPTION_GAP_ABOVE_CARD = 46; // vertical space a caption label needs above its card
+
+function qrCaptionTop(pos, layout) {
+  return pos.y - layout.padding - CAPTION_GAP_ABOVE_CARD;
+}
+
 function renderQrCaptions(qr = {}) {
   const { hasAppQr = true, hasWifiQr = false, ssid = null } = qr;
   const layout = computeQrLayout({ hasAppQr, hasWifiQr });
   const caption = (pos, text) => {
     const centerX = pos.x + layout.size / 2;
-    const cardTop = pos.y - layout.padding; // sit above the rounded card (src/qrCard.js), not just the raw QR
-    return `<p class="qr-caption" style="left:${centerX}px; top:${cardTop - 46}px;">${text}</p>`;
+    return `<p class="qr-caption" style="left:${centerX}px; top:${qrCaptionTop(pos, layout)}px;">${text}</p>`;
   };
   const parts = [];
   if (layout.app) parts.push(caption(layout.app, 'Scan to join'));
   if (layout.wifi) parts.push(caption(layout.wifi, ssid ? `Join WiFi &ldquo;${escapeHtml(ssid)}&rdquo;` : 'Join WiFi'));
   return parts.join('');
+}
+
+// Dual-QR layout puts the app QR at bottom-LEFT (see computeQrLayout in
+// idleScreen.js) — the same x-range as this panel (x:96-796). A long queue
+// list previously had no bound and could grow tall enough to run into
+// whatever sat below it (that's the exact bug that pushed QR codes into the
+// right-hand column in the first place). Rather than guess a "safe" item
+// count, cap the panel's own CSS height to whatever's actually clear above
+// the app QR's caption, computed from the one shared layout function — a
+// hard `overflow:hidden` backstop, not just a smaller list, so this can
+// never visually collide even if a future font/copy change makes the panel
+// taller than expected.
+// ponytail: overflow:hidden silently clips extra queue rows instead of
+// scrolling/paginating them — fine here, the panel already shows the most
+// important row (next up) first; revisit if a real request wants every
+// truncated row visible on the dual-QR corners layout specifically.
+function panelHeightCapStyle(qr = {}) {
+  const { hasAppQr = true, hasWifiQr = false } = qr;
+  if (!(hasAppQr && hasWifiQr)) return '';
+  const layout = computeQrLayout({ hasAppQr, hasWifiQr });
+  const panelTop = 140; // must match .panel{top} below
+  const gap = 24;
+  const maxHeight = qrCaptionTop(layout.app, layout) - panelTop - gap;
+  return `.panel{ max-height:${maxHeight}px; overflow:hidden; }`;
 }
 
 // Shared page skeleton: transparent body (composited over the real mpv
@@ -110,6 +139,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     .queue .who{ font-weight:700; color:${COLORS.text}; }
     .queue .what{ color:${COLORS.textFaint}; }
     .empty{ font-family:'Unbounded',sans-serif; font-weight:600; font-size:34px; color:${COLORS.textDim}; }
+    ${panelHeightCapStyle(qr)}
   `;
 
   const pill = `<div class="pill"><span class="dot"></span>${connectedCount} connected</div>`;
@@ -159,6 +189,7 @@ function renderMinimalOverlayHtml({ connectedCount, upcoming, qr }) {
     .list li:first-child{ font-size:34px; font-weight:700; }
     .count{ position:absolute; top:40px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textFaint}; }
     .empty{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.textFaint}; }
+    ${panelHeightCapStyle(qr)}
   `;
 
   const count = `<div class="count">${connectedCount} connected</div>`;
