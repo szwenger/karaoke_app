@@ -37,6 +37,17 @@ class Queue extends EventEmitter {
     return true;
   }
 
+  // Drops queued items whose song no longer exists in the library (e.g. a
+  // rescan found the backing file gone) — same "drop what's gone" convention
+  // PlaybackOrchestrator#tryAdvance already uses at play time, applied here
+  // so a stale entry doesn't just sit in the queue until someone taps it and
+  // hits a 404.
+  pruneMissingSongs(validSongIds) {
+    const before = this.#items.length;
+    this.#items = this.#items.filter((item) => validSongIds.has(item.songId));
+    if (this.#items.length !== before) this.#emitChange();
+  }
+
   reorder(orderedIds) {
     const currentIds = this.#items.map((item) => item.id);
     const sameSet =

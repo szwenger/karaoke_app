@@ -320,6 +320,17 @@ This is especially valuable if the system later supports multiple singers, duets
 > `CLAUDE.md`'s idle-screen entry ("Resize-safe overlay" / "Modern, minimalist QR
 > presentation") for the mechanism and verification.
 
+### 2.4.2 Reposition/space out the idle-screen QR codes — hard to scan
+
+> **High priority, from the project owner (2026-09-14):** with both the app and WiFi QR
+> codes showing (the dual-QR stacked layout, see `computeQrLayout()` in
+> `src/idleScreen.js`), scanning is difficult because the two codes sit too close
+> together — a phone camera framing one code often catches the other in the same shot.
+> Not implemented yet — needs `QR_GAP_DUAL` (currently 40px between cards) increased
+> and/or the two cards laid out with clearer separation (e.g. side-by-side instead of
+> stacked, or each with its own more isolated region), verified against a real phone
+> camera/scanner, not just measured in pixels.
+
 ### 2.4.1 Bigger QR code on the intermission screen specifically
 
 > **Item for later, from the project owner:** once the intermission screen (see 2.4 above)
@@ -774,6 +785,15 @@ Include:
 - Rescan library
 - Last scan time
 - Basic indexing errors
+
+> **Implemented (2026-09-14):** `POST /api/library/rescan` (admin-gated, `src/server.js`)
+> re-walks `MEDIA_DIR`, replaces the song index wholesale with the fresh scan, and prunes
+> any queue entry whose song is no longer in it (`Queue.pruneMissingSongs()`). Wired to a
+> new **Rescan library** tray-menu item (`scripts/tray.ps1`), calling the route over
+> loopback with no PIN needed (same `trustLoopback` path the host's own control-center tab
+> already gets). No diagnostics UI (song counts by error type, "last scan time" in the
+> admin panel) yet — just the rescan action itself and the prune-on-rescan behavior 9.1
+> asked for.
 
 ### 9.1 Rescan should prune, not just add
 
