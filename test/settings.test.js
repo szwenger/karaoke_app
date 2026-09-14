@@ -22,6 +22,8 @@ const DEFAULT_STATE = {
   showPartyStats: false,
   showRecommendations: false,
   showPersonalStats: false,
+  requireSingerIdentity: false,
+  allowRemoveOwnSong: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

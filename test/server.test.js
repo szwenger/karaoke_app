@@ -216,6 +216,8 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showPartyStats: false,
       showRecommendations: false,
       showPersonalStats: false,
+      requireSingerIdentity: false,
+      allowRemoveOwnSong: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -266,6 +268,8 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showPartyStats: false,
       showRecommendations: false,
       showPersonalStats: false,
+      requireSingerIdentity: false,
+      allowRemoveOwnSong: false,
     });
 
     ws.close();
@@ -594,6 +598,8 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showPartyStats: false,
       showRecommendations: false,
       showPersonalStats: false,
+      requireSingerIdentity: false,
+      allowRemoveOwnSong: false,
     };
 
     // GET /api/settings is public.
@@ -621,6 +627,37 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
     // Invalid setting value is rejected.
     const badValue = await request(baseUrl, 'POST', '/api/settings', { restrictQueueControlsToAdmin: 'yes' }, { token });
     assert.equal(badValue.status, 400);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('settings.allowRemoveOwnSong lets a guest remove a queue item whose deviceId matches their own, bypassing restrictQueueControlsToAdmin', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const settings = new Settings({ restrictQueueControlsToAdmin: true, allowRemoveOwnSong: true });
+  const { server, baseUrl } = await startServer({ adminAuth, settings });
+  try {
+    const mine = (await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a', deviceId: 'device-mine' })).json();
+    const theirs = (await request(baseUrl, 'POST', '/api/queue', { songId: 'song-b', deviceId: 'device-theirs' })).json();
+
+    // No matching deviceId at all: falls through to the normal admin gate, still 401.
+    const noDeviceId = await request(baseUrl, 'DELETE', `/api/queue/${mine.id}`);
+    assert.equal(noDeviceId.status, 401);
+
+    // Wrong deviceId: also falls through to the admin gate, still 401.
+    const wrongDeviceId = await request(baseUrl, 'DELETE', `/api/queue/${mine.id}`, { deviceId: 'device-theirs' });
+    assert.equal(wrongDeviceId.status, 401);
+
+    // Matching deviceId: bypasses the admin gate entirely, no token needed.
+    const ownRemoval = await request(baseUrl, 'DELETE', `/api/queue/${mine.id}`, { deviceId: 'device-mine' });
+    assert.equal(ownRemoval.status, 204);
+
+    // Someone else's item still needs admin auth even with the setting on.
+    const otherRemovalNoToken = await request(baseUrl, 'DELETE', `/api/queue/${theirs.id}`, { deviceId: 'device-mine' });
+    assert.equal(otherRemovalNoToken.status, 401);
+    const otherRemovalWithToken = await request(baseUrl, 'DELETE', `/api/queue/${theirs.id}`, undefined, { token });
+    assert.equal(otherRemovalWithToken.status, 204);
   } finally {
     closeServer(server);
   }

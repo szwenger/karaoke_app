@@ -35,6 +35,24 @@ No real account system is required.
 > is opt-in via the settings sheet, not a forced first-run step), and no
 > "remove my own song" permission built on top of it yet.
 
+> **Both remaining pieces implemented (2026-09-14):** `settings.requireSingerIdentity`
+> (default off, config- and admin-settings-toggleable) forces the account modal on first
+> join — it won't close until a name is saved, and `queueSong()` (`public/app.js`)
+> refuses to add a song until one exists, so this is now a real "must have a name to
+> queue" mode when an admin turns it on. `settings.allowRemoveOwnSong` (default off, same
+> toggle shape) lets a guest remove a queue item whose `deviceId` matches their own,
+> bypassing `restrictQueueControlsToAdmin` — `DELETE /api/queue/:id` checks it
+> server-side via the new `Queue.get(id)`.
+>
+> **Known gap, left as a deliberate scope cut, not an oversight:** `requireSingerIdentity`
+> is enforced client-side only — `POST /api/queue` itself doesn't check for a name. This
+> matches every other "party rule" setting in this app (no real auth boundary exists at
+> all, see CLAUDE.md's Admin auth entry), but it does mean a guest hitting the API
+> directly (not through the webapp UI) can still queue anonymously even with the setting
+> on. Worth a server-side check too if this ever needs to be a hard requirement rather
+> than a UI nudge — not done now since it wasn't asked for and this app has never
+> enforced anything else at the API layer either.
+
 ### 1.2 Add queue fairness
 
 A shared FIFO queue can easily be dominated by one enthusiastic guest.
@@ -331,6 +349,14 @@ This is especially valuable if the system later supports multiple singers, duets
 > stacked, or each with its own more isolated region), verified against a real phone
 > camera/scanner, not just measured in pixels.
 
+> **Implemented:** `computeQrLayout()` (`src/idleScreen.js`) no longer stacks the two
+> cards close together at all — the app QR now sits at the bottom-left corner
+> (`QR_SIDE_MARGIN`) and the WiFi QR at the bottom-right (`WIDTH - QR_SIDE_MARGIN -
+> ...`), opposite corners of the screen instead of a vertical stack. `QR_GAP_DUAL` is
+> gone from the code entirely — there's no shared edge between the two cards left to
+> space out. Not re-verified against a real phone camera per the original ask; worth
+> a real scan test before calling the "hard to scan" complaint fully closed.
+
 ### 2.4.1 Bigger QR code on the intermission screen specifically
 
 > **Item for later, from the project owner:** once the intermission screen (see 2.4 above)
@@ -422,9 +448,21 @@ Barbie Girl
 
 This can make the system easier to use without requiring users to know exactly what they want.
 
+> **Implemented (found on doc audit, 2026-09-14):** `GET /api/songs/recommendations`
+> (`src/server.js`) returns a `hot` list — top plays by `StatsLog`, last 7 days — resolved
+> back against the live `SongIndex`, gated by `settings.showRecommendations` (default
+> `false`, admin opt-in). Shown in the search tab's empty state alongside `bestOfAllTime`/
+> `random` (see 4.4 below) rather than as a separate "Popular tonight" surface, but
+> functionally the same ask. See CLAUDE.md's Stats & recommendations entry.
+
 ### 4.4 Consider a random/surprise mode
 
 A "Surprise me" action could pick a random suitable song from the library.
+
+> **Implemented (found on doc audit, 2026-09-14):** the same `GET /api/songs/recommendations`
+> response's `random` list (`pickRandomSongs()`) does this — a few uniformly random picks
+> from the whole library, shown whenever the library has any songs at all (unlike `hot`/
+> `bestOfAllTime`, which need real play history first). Same `showRecommendations` gate.
 
 ---
 
@@ -632,6 +670,20 @@ Advanced granular permissions can remain available underneath the presets.
 > section's own core ask) — whoever builds that should have a "classic" preset resolve to
 > `intermissionSeconds: 0` + `singerIdentityDisplay: 'off'` together, not reinvent either.
 
+> **Bundling mechanism now exists, one preset only (found on doc audit, 2026-09-14):**
+> `src/modes.js` (`MODE_PRESETS`) is real, data-only infrastructure for exactly this —
+> each entry bundles a full settings object under one named/described id, applied wholesale
+> via a startup "Mode Selector" (gated by `settings.showModeSelector`, default off;
+> `GET /api/modes` in `src/server.js` serves the list, `public/app.js` shows it at load
+> when the setting's on). Only one preset is defined so far, `'non-stop-karaoke'`, built by
+> picking every `DEFAULTS` key except the meta `showModeSelector` flag itself (so selecting
+> a preset can never silently turn the selector back off) — this is the "classic" preset the
+> two notes above asked for, already resolving to the real defaults
+> (`intermissionSeconds: 0`, `singerIdentityDisplay: 'off'`, etc.) by construction rather
+> than hand-duplicated. **Not done yet:** the actual Party/Controlled/DJ presets from this
+> section's original table — the mechanism to add them is built, the presets themselves
+> aren't.
+
 ### 6.1 Persist admin state per device
 
 The host laptop should automatically be an admin.
@@ -645,10 +697,17 @@ A trusted admin phone could enter the PIN once and remain admin until the sessio
 
 > **Fixed (2026-09-12):** see section 1.10 above for the mechanism — `AdminAuth`'s new
 > `trustLoopback` option, enabled only for a real boot in `main()`. The host laptop's own
-> control-center tab is now automatically admin, no PIN step. A trusted admin *phone*
-> remaining admin for the whole session (the second half of this section's original ask) is
-> still not implemented — that's a different mechanism (phones aren't on loopback), left for
-> a future pass.
+> control-center tab is now automatically admin, no PIN step.
+
+> **Second half was already true, corrected on doc audit (2026-09-14):** a trusted admin
+> phone entering the PIN once *does* already remain admin for the whole session — this
+> predates the loopback fix above, from Phase 4. `AdminAuth`'s tokens (`src/auth.js`) have
+> no expiry at all, only invalidating on a server restart or `regenerate()`; the frontend
+> caches its token in `localStorage` and re-validates it via `GET /api/admin/session` on
+> every load (`checkAdminSession()`, `public/app.js`). So a phone that logs in stays admin
+> across reloads/reconnects for as long as the server process runs — exactly what this
+> section originally asked for. No separate mechanism needed, and none was built; this
+> entry was just never checked off.
 
 ---
 

@@ -107,6 +107,18 @@ const DEFAULTS = {
   // stats used to be always-on/unconditional, which cluttered the settings
   // sheet for a party where the admin doesn't want that surface at all.
   showPersonalStats: false,
+  // Guest identity (docs/feedback.md 1.1) — two independent flags, same
+  // open-by-default-except-new-surface split used everywhere else in this
+  // file. requireSingerIdentity forces the account-name modal on first join
+  // (see public/app.js's initAccountModal "required mode") before it's just
+  // an opt-in settings-sheet picker; off by default so an existing party's
+  // flow is unchanged unless an admin turns it on. allowRemoveOwnSong lets a
+  // guest remove a queue item whose deviceId matches their own device
+  // (src/queue.js's Queue.get/deviceId), regardless of
+  // restrictQueueControlsToAdmin — off by default, since it's new exposure,
+  // not classic behavior to preserve.
+  requireSingerIdentity: false,
+  allowRemoveOwnSong: false,
 };
 
 const VALIDATORS = {
@@ -129,6 +141,8 @@ const VALIDATORS = {
   showPartyStats: (v) => typeof v === 'boolean',
   showRecommendations: (v) => typeof v === 'boolean',
   showPersonalStats: (v) => typeof v === 'boolean',
+  requireSingerIdentity: (v) => typeof v === 'boolean',
+  allowRemoveOwnSong: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

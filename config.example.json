@@ -13,6 +13,8 @@
     "idleOverlayTemplate": "rich",
     "intermissionSeconds": 0,
     "singerIdentityDisplay": "off",
-    "showModeSelector": false
+    "showModeSelector": false,
+    "requireSingerIdentity": false,
+    "allowRemoveOwnSong": false
   }
 }
