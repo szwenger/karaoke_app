@@ -2050,6 +2050,23 @@
     return `<li><span class="position-label">${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></li>`;
   }
 
+  // Wraps a set of stat rows (<li> strings, already-escaped) as one settings-group
+  // category, matching the admin settings sheet's own group/eyebrow look — so a
+  // category header reads as a section title, never as just another stat row.
+  function statsGroupHtml(title, rowsHtml) {
+    if (!rowsHtml) return '';
+    return `<div class="settings-group"><p class="settings-eyebrow">${escapeHtml(title)}</p><ul>${rowsHtml}</ul></div>`;
+  }
+
+  // A song list's own "This week"/"This month" label sits as a plain dim
+  // subheading above its row list, not as a row itself — the bug this fixes
+  // was a header <li> visually identical to the song rows under it.
+  function statsSongListHtml(subheading, songs) {
+    if (songs.length === 0) return '';
+    const rows = songs.map((s) => statsRowHtml(`${s.title}${s.artist ? ` — ${s.artist}` : ''}`, String(s.count))).join('');
+    return `<p class="stats-subheading">${escapeHtml(subheading)}</p><ul>${rows}</ul>`;
+  }
+
   // Drives both the settings-sheet entry row (hidden entirely when neither
   // panel is enabled, so a party using neither sees no stats clutter at all)
   // and the two independently-gated sections inside #stats-modal.
@@ -2081,21 +2098,22 @@
     } catch {
       return; // best-effort — a stats fetch failure shouldn't block the settings sheet
     }
-    const topSongsHtml = (label, songs) =>
-      songs.length === 0
-        ? ''
-        : `<li class="stats-top-group"><span class="position-label">${escapeHtml(label)}</span></li>` +
-          songs.map((s) => statsRowHtml(`${s.title}${s.artist ? ` — ${s.artist}` : ''}`, String(s.count))).join('');
-    document.getElementById('party-stats-content').innerHTML = [
-      statsRowHtml(t('stats.totalPlays'), String(stats.totalPlaysAllTime)),
-      statsRowHtml(t('stats.uniqueSingers'), String(stats.uniqueDevices)),
+    const overviewRows = [statsRowHtml(t('stats.totalPlays'), String(stats.totalPlaysAllTime)), statsRowHtml(t('stats.uniqueSingers'), String(stats.uniqueDevices))].join('');
+    const activityRows = [
       stats.mostActiveDay ? statsRowHtml(t('stats.mostActiveDay'), `${stats.mostActiveDay.date} (${stats.mostActiveDay.count})`) : '',
       stats.busiestHour ? statsRowHtml(t('stats.busiestHour'), `${stats.busiestHour.hour}:00 (${stats.busiestHour.count})`) : '',
       statsRowHtml(t('stats.avgPerSession'), String(stats.avgSongsPerSession)),
       statsRowHtml(t('stats.longestSession'), String(stats.longestSession)),
-      topSongsHtml(t('stats.topWeek'), stats.topSongsWeek),
-      topSongsHtml(t('stats.topMonth'), stats.topSongsMonth),
-      topSongsHtml(t('stats.topYear'), stats.topSongsYear),
+    ].join('');
+    const topSongsHtml = [
+      statsSongListHtml(t('stats.topWeek'), stats.topSongsWeek),
+      statsSongListHtml(t('stats.topMonth'), stats.topSongsMonth),
+      statsSongListHtml(t('stats.topYear'), stats.topSongsYear),
+    ].join('');
+    document.getElementById('party-stats-content').innerHTML = [
+      statsGroupHtml(t('stats.overviewGroup'), overviewRows),
+      statsGroupHtml(t('stats.activityGroup'), activityRows),
+      topSongsHtml ? `<div class="settings-group">${topSongsHtml}</div>` : '',
     ].join('');
   }
 
@@ -2110,10 +2128,10 @@
       return; // best-effort, see loadPartyStats above
     }
     if (stats.totalSongs === 0) {
-      container.innerHTML = statsRowHtml(t('stats.personalEmpty'), '');
+      container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), statsRowHtml(t('stats.personalEmpty'), ''));
       return;
     }
-    container.innerHTML = [
+    const rows = [
       statsRowHtml(t('stats.totalSongs'), String(stats.totalSongs)),
       statsRowHtml(t('stats.totalTime'), formatDuration(stats.totalSeconds)),
       stats.mostSungSong ? statsRowHtml(t('stats.mostSung'), `${stats.mostSungSong.title} (${stats.mostSungSong.count})`) : '',
@@ -2121,6 +2139,7 @@
       stats.biggestNight ? statsRowHtml(t('stats.biggestNight'), `${stats.biggestNight.date} (${stats.biggestNight.count})`) : '',
       stats.topArtists.length ? statsRowHtml(t('stats.topArtists'), stats.topArtists.map((a) => a.artist).join(', ')) : '',
     ].join('');
+    container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), rows);
   }
 
   // ---- Install banner ("Add to Home Screen") ----
