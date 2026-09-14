@@ -51,8 +51,20 @@ const AMBIENT_TONES_HZ = [130.81, 164.81, 196.0]; // C3, E3, G3
 const QR_COLUMN_X = 1280;
 const QR_COLUMN_WIDTH = 560;
 const QR_SIZE_SINGLE = 420; // only one of app/WiFi QR present — the common case
-const QR_SIZE_DUAL = 360; // both present — stacked vertically, slightly smaller to fit comfortably
-const QR_GAP_DUAL = 40; // gap between the two cards, not the raw QR content
+
+// Dual-QR case (both app + WiFi configured): opposite bottom corners, not
+// stacked in the right column — a real phone camera framing one code often
+// caught the other in the same shot when they sat 40px apart (see
+// docs/feedback.md 2.4.2). Bottom-left DOES sit in the same x-range as the
+// "up next" text panel (idleOverlayTemplates.js, x:96-796) — the exact
+// collision this file's right-hand column was originally built to avoid
+// (see the QR_COLUMN_X comment below) — so idleOverlayTemplates.js caps the
+// panel's own height (`.panel{max-height}`) to whatever's clear above the
+// app QR's caption, computed from this same layout, rather than trusting
+// the panel to just stay short.
+const QR_SIZE_DUAL = 400;
+const QR_BOTTOM_MARGIN = 64; // gap from the card's outer edge to the screen edge
+const QR_SIDE_MARGIN = 96; // matches the panel's own left margin / the pill's right margin
 // A soft, flat rounded card behind each QR (see src/qrCard.js) — replaced a
 // bare QR PNG blitted straight onto the video, which read as "generic," per
 // explicit feedback. Off-white to match the overlay panel's own `--text`
@@ -81,10 +93,10 @@ function computeQrLayout({ hasAppQr, hasWifiQr }) {
   const centerX = (size) => QR_COLUMN_X + Math.round((QR_COLUMN_WIDTH - cardSize(size)) / 2) + QR_CARD_PADDING;
   if (hasAppQr && hasWifiQr) {
     const size = QR_SIZE_DUAL;
-    const totalCardHeight = cardSize(size) * 2 + QR_GAP_DUAL;
-    const top = Math.round((HEIGHT - totalCardHeight) / 2) + QR_CARD_PADDING;
-    const x = centerX(size);
-    return { size, padding: QR_CARD_PADDING, app: { x, y: top }, wifi: { x, y: top + cardSize(size) + QR_GAP_DUAL } };
+    const y = HEIGHT - QR_BOTTOM_MARGIN - cardSize(size) + QR_CARD_PADDING;
+    const appX = QR_SIDE_MARGIN + QR_CARD_PADDING;
+    const wifiX = WIDTH - QR_SIDE_MARGIN - cardSize(size) + QR_CARD_PADDING;
+    return { size, padding: QR_CARD_PADDING, app: { x: appX, y }, wifi: { x: wifiX, y } };
   }
   const size = QR_SIZE_SINGLE;
   const x = centerX(size);

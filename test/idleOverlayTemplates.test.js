@@ -108,16 +108,20 @@ test('renderQrCaptions escapes the ssid', () => {
   assert.match(html, /&lt;script&gt;/);
 });
 
-test('both templates include QR captions positioned in the reserved right-hand column, clear of the panel', () => {
+test('both templates include QR captions, and cap the panel height so it stays clear of the bottom-left QR', () => {
   for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
     const html = render({ connectedCount: 0, upcoming: [], qr: { hasAppQr: true, hasWifiQr: true, ssid: 'PartyHotspot' } });
     assert.match(html, /qr-caption/);
     assert.match(html, /Join WiFi/);
-    // The panel itself sits left of x=780 (max-width:700 from left:96) — the
-    // QR column starts at x=1280 (see src/idleScreen.js's QR_COLUMN_X) — so
-    // every qr-caption's left offset must clear that gap.
-    for (const leftPx of [...html.matchAll(/qr-caption" style="left:(\d+)px/g)].map((m) => Number(m[1]))) {
-      assert.ok(leftPx > 780, `qr-caption at x=${leftPx} is not clear of the panel`);
-    }
+    // Dual-QR layout puts the app QR at bottom-left, the same x-range the
+    // panel occupies (see src/idleScreen.js's computeQrLayout and this
+    // file's panelHeightCapStyle) — so instead of a horizontal clearance
+    // check, the panel must carry a max-height/overflow:hidden bound.
+    assert.match(html, /\.panel\{\s*max-height:\d+px;\s*overflow:hidden;\s*\}/);
   }
+});
+
+test('single-QR templates do not cap the panel height (no bottom-left collision risk)', () => {
+  const html = renderRichOverlayHtml({ connectedCount: 0, upcoming: [], qr: { hasAppQr: true, hasWifiQr: false } });
+  assert.doesNotMatch(html, /\.panel\{\s*max-height/);
 });

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { buildIdleScreen, buildComposeArgs, computeQrLayout, BACKGROUND_VIDEO_PATH, QR_COLUMN_X, QR_COLUMN_WIDTH } = require('../src/idleScreen');
+const { buildIdleScreen, buildComposeArgs, computeQrLayout, BACKGROUND_VIDEO_PATH, QR_COLUMN_X, QR_COLUMN_WIDTH, WIDTH, HEIGHT } = require('../src/idleScreen');
 
 // `runner` is injected everywhere below (same pattern as thumbnails.js's injectable
 // `extract`/songIndex.js's injectable `probe`) so none of this depends on a real ffmpeg
@@ -28,13 +28,20 @@ test('computeQrLayout centers a single QR (plus its card padding) within the res
   assert.ok(cardLeft >= QR_COLUMN_X && cardRight <= QR_COLUMN_X + QR_COLUMN_WIDTH);
 });
 
-test('computeQrLayout stacks both QR cards vertically, non-overlapping, when both are present', () => {
+test('computeQrLayout places both QR cards at opposite bottom corners, non-overlapping, when both are present', () => {
   const layout = computeQrLayout({ hasAppQr: true, hasWifiQr: true });
   assert.ok(layout.app);
   assert.ok(layout.wifi);
+  const appCardLeft = layout.app.x - layout.padding;
+  const appCardRight = layout.app.x + layout.size + layout.padding;
+  const wifiCardLeft = layout.wifi.x - layout.padding;
+  const wifiCardRight = layout.wifi.x + layout.size + layout.padding;
+  assert.ok(appCardRight <= wifiCardLeft, 'the app (left) QR card must not overlap the WiFi (right) QR card');
+  assert.ok(appCardLeft >= 0 && wifiCardRight <= WIDTH, 'both cards must stay within the screen');
   const appCardBottom = layout.app.y + layout.size + layout.padding;
-  const wifiCardTop = layout.wifi.y - layout.padding;
-  assert.ok(appCardBottom <= wifiCardTop, 'the app QR card must not overlap the WiFi QR card below it');
+  const wifiCardBottom = layout.wifi.y + layout.size + layout.padding;
+  assert.ok(appCardBottom <= HEIGHT && wifiCardBottom <= HEIGHT, 'both cards must stay above the screen bottom edge');
+  assert.equal(layout.app.y, layout.wifi.y, 'both cards are bottom-aligned to each other');
 });
 
 test('buildComposeArgs overlays a card then the QR on top of it, at the computed layout position', () => {
