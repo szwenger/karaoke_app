@@ -30,7 +30,10 @@ to `plan.md` if anything here goes stale.
   `MpvClient` is using — it knocks the first connection off and kills the mpv process. See
   `docs/mpv-notes.md`.
 - Don't give a CSS class an explicit `display` if it's also toggled via DOM `hidden` —
-  author CSS beats the UA `[hidden]` rule. See `docs/frontend-notes.md`.
+  author CSS beats the UA `[hidden]` rule. Sharper variant: `el.hidden = true` on an inline
+  `<svg>` doesn't reflect to the `hidden` attribute at all in Chromium/Firefox, so
+  `[hidden]`-based CSS never fires for svg elements regardless — drive svg visibility via a
+  class instead. See `docs/frontend-notes.md`.
 
 ## Commands
 

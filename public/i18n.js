@@ -35,7 +35,7 @@
       'host.noNetwork':
         "Could not detect a network address. Connect phones to this host's network, then open this server's address manually.",
       'admin.unlock': 'Admin',
-      'admin.logout': 'Admin ✓ (tap to log out)',
+      'admin.confirmLogout': 'Log out of admin mode?',
       'admin.pinPromptTitle': 'Enter Admin PIN',
       'admin.pinHelperText': 'Find it on the TV, under the QR code.',
       'admin.pinPlaceholder': 'PIN',
@@ -198,7 +198,7 @@
       'host.noNetwork':
         'Netzwerkadresse konnte nicht ermittelt werden. Verbinden Sie Telefone mit dem Netzwerk dieses Hosts und öffnen Sie dann die Adresse dieses Servers manuell.',
       'admin.unlock': 'Admin',
-      'admin.logout': 'Admin ✓ (zum Abmelden tippen)',
+      'admin.confirmLogout': 'Admin-Modus verlassen?',
       'admin.pinPromptTitle': 'Admin-PIN eingeben',
       'admin.pinHelperText': 'Zu finden auf dem Fernseher, unter dem QR-Code.',
       'admin.pinPlaceholder': 'PIN',
@@ -361,7 +361,7 @@
       'host.noNetwork':
         'Не удалось определить сетевой адрес. Подключите телефоны к сети этого хоста, затем откройте адрес сервера вручную.',
       'admin.unlock': 'Админ',
-      'admin.logout': 'Админ ✓ (нажмите для выхода)',
+      'admin.confirmLogout': 'Выйти из режима администратора?',
       'admin.pinPromptTitle': 'Введите PIN администратора',
       'admin.pinHelperText': 'Найдите его на экране телевизора, под QR-кодом.',
       'admin.pinPlaceholder': 'PIN',

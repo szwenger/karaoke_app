@@ -12,6 +12,17 @@ explicit `.your-class[hidden]{display:none}` override. Recurred for `.modal-over
 `.now-playing-bar`, `.host-qr-row`/`.host-qr-block`, `.song-list`, `.empty-state` — check
 for this whenever a `display`-setting class gets toggled the same way.
 
+**Sibling trap, `<svg>` specifically:** setting `el.hidden = true` on an inline `<svg>`
+updates the JS-visible IDL property but Chromium/Firefox never reflect it back to the actual
+`hidden` *content attribute* the way they do for normal HTML elements — so `[hidden]`-based
+CSS (including the override above) never matches and the icon stays visibly unchanged no
+matter what the property says. Caught on the admin pill's lock/unlock icon swap
+(2026-09-14): `getElementById(...).hidden = state.isAdmin` ran fine and the class toggle
+right next to it worked, but the icon itself never moved — `hasAttribute('hidden')` after
+the assignment was still `false`. Don't drive an `<svg>`'s visibility through `.hidden` at
+all; toggle a class on an ancestor and let CSS target the icon by id/class instead (see
+`.admin-pill.is-admin #admin-pill-icon-locked/unlocked` in `styles.css`).
+
 ## Now-playing bar
 
 Persistent `#now-playing-bar`, sibling of `<main>` (visible on every tab). Driven by

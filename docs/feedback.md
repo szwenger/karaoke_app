@@ -222,6 +222,16 @@ right after a successful login, so the admin lands back in the sheet (now showin
 admin-only "Party rules" section) instead of the home screen. The logout branch is
 untouched — it still just closes the sheet, same as before.
 
+> **Logout branch fixed too (2026-09-14).** The admin pill was reworked (real request, not a
+> tracked item originally): fixed text (`"Admin"`) with a lock/unlock icon showing state
+> instead of the old `textContent` swap to `"Admin ✓ (tap to log out)"`, and logging out now
+> goes through the existing `confirmDialog()` (same "are you sure?" used for mode switches /
+> turning off stats logging) instead of logging out on a single tap. First pass wrongly
+> carried over `closeSettingsSheet()` into the logout branch too, recreating this exact bug
+> for logout; fixed by leaving the sheet open and letting `#confirm-modal` stack on top of it
+> (it already has a higher z-index for exactly this, see `docs/frontend-notes.md`) — same
+> "stay in the sheet" outcome as the login fix above, without a close/reopen round-trip.
+
 ### 1.10 Automatic admin mode for the host machine — not implemented yet
 
 > **High priority, from the project owner (2026-09-12):** asked whether the host laptop's own

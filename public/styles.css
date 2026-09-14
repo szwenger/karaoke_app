@@ -410,6 +410,9 @@ body.queue-controls-visible .queue-controls-only {
 }
 
 .admin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
   font-size: 0.625rem;
@@ -422,6 +425,26 @@ body.queue-controls-visible .queue-controls-only {
   padding: 0.4rem 0.6rem;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.admin-pill-icon {
+  flex-shrink: 0;
+}
+
+/* Icon state is driven by the .is-admin class on the pill, not the `hidden`
+   attribute/property — on an <svg>, `el.hidden = true` sets the IDL property
+   but Chromium/Firefox don't reflect it back to the `hidden` content
+   attribute, so [hidden]-based CSS never matches and the icon never hides. */
+#admin-pill-icon-unlocked {
+  display: none;
+}
+
+.admin-pill.is-admin #admin-pill-icon-locked {
+  display: none;
+}
+
+.admin-pill.is-admin #admin-pill-icon-unlocked {
+  display: block;
 }
 
 .admin-pill.is-admin {

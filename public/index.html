@@ -212,8 +212,15 @@
       <div class="settings-sheet-head">
         <h2 data-i18n="settings.title">Settings</h2>
         <!-- Same role the old header "Admin" button played: tap to open the
-             PIN modal when logged out, tap to log out when already admin. -->
-        <button type="button" id="settings-admin-pill" class="admin-pill" data-i18n="admin.unlock">Admin</button>
+             PIN modal when logged out, tap to confirm-and-log-out when
+             already admin. Label text stays "Admin" in both states — only
+             the lock icon and the pill tint change — instead of the old
+             text swap that crammed the state into the button's own label. -->
+        <button type="button" id="settings-admin-pill" class="admin-pill">
+          <svg id="admin-pill-icon-locked" class="admin-pill-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+          <svg id="admin-pill-icon-unlocked" class="admin-pill-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.6-1.8" /></svg>
+          <span data-i18n="admin.unlock">Admin</span>
+        </button>
         <button type="button" id="settings-close" class="icon-button settings-sheet-close" data-i18n-aria-label="settings.close" aria-label="Close settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
         </button>
