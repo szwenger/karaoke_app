@@ -1065,6 +1065,7 @@ body.is-admin .admin-only-hint {
 }
 
 .connection-dot {
+  position: relative;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
@@ -1082,6 +1083,22 @@ body.is-admin .admin-only-hint {
   box-shadow: 0 0 0 4px rgba(194, 65, 60, 0.16);
 }
 
+/* Radar-ping ring while actively connected — a live, expanding-fade ring
+   reads unambiguously as "alive" at a glance, unlike a plain static dot. */
+.connection-dot.connected::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--ok);
+  animation: connection-dot-ping 4s ease-out infinite;
+}
+
+@keyframes connection-dot-ping {
+  0% { transform: scale(1); opacity: 0.6; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
 /* Subtle "still trying" pulse while a socket is being (re)established —
    distinct from the steady connected/disconnected dot so a guest can tell
    "actively reconnecting" from "just lost." Kept very minimal (opacity only,
@@ -1096,6 +1113,11 @@ body.is-admin .admin-only-hint {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .connection-dot.connected::after {
+    animation: none;
+    display: none;
+  }
+
   .connection-dot.connecting {
     animation: none;
     opacity: 0.7;
