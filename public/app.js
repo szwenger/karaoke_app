@@ -541,6 +541,14 @@
   // admin can opt in to ask first when the song's already queued. Returns
   // false (nothing posted) if the user declines that confirm.
   async function queueSong(songId) {
+    // Belt-and-suspenders alongside the forced modal itself (settings.requireSingerIdentity,
+    // see accountModalController above) — re-forces it here too in case a
+    // guest somehow reached the add action without it (e.g. a very fast
+    // click before the first 'settings' broadcast landed).
+    if (state.settings.requireSingerIdentity && !loadAccountProfile().name) {
+      accountModalController.forceOpenIfRequired?.();
+      return false;
+    }
     const alreadyQueued = state.queue.some((item) => item.songId === songId);
     if (alreadyQueued && state.settings.confirmDuplicateQueueAdd && !window.confirm(t('queue.confirmDuplicateAdd'))) {
       return false;
@@ -808,8 +816,16 @@
 
     const dragHandleDots = '<span><i></i><i></i></span>'.repeat(3);
     list.innerHTML = nowPlayingRowHtml + state.queue
-      .map(
-        (item) => `
+      .map((item) => {
+        // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md
+        // 1.1): a guest whose deviceId matches this item's own deviceId can
+        // always remove it, regardless of restrictQueueControlsToAdmin — so
+        // this button drops the queue-controls-only class (which is what
+        // restrictQueueControlsToAdmin actually hides via CSS) rather than
+        // being gated by it, for this one row only.
+        const isOwnSong = Boolean(state.settings.allowRemoveOwnSong && item.deviceId && item.deviceId === getDeviceId());
+        const removeButtonClass = isOwnSong ? 'song-action remove' : 'song-action remove queue-controls-only';
+        return `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
         <span class="drag-handle queue-controls-only" aria-hidden="true">${dragHandleDots}</span>
         ${songThumbHtml({ id: item.songId, hasThumbnail: item.hasThumbnail })}
@@ -818,9 +834,9 @@
           <div class="song-artist">${escapeHtml(item.artist || '')}</div>
           ${singerIdentityHtml(item)}
         </div>
-        <button type="button" class="song-action remove queue-controls-only" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">${ICONS.remove}</button>
-      </li>`,
-      )
+        <button type="button" class="${removeButtonClass}" data-remove="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('action.removeFromQueue'))}">${ICONS.remove}</button>
+      </li>`;
+      })
       .join('');
 
     empty.hidden = state.queue.length > 0 || showNowPlayingRow;
@@ -898,9 +914,11 @@
     document.getElementById('queue-list').addEventListener('click', async (e) => {
       const removeId = e.target?.dataset?.remove;
       if (removeId) {
-        if (!queueControlsVisible()) return;
+        const item = state.queue.find((i) => i.id === removeId);
+        const isOwnSong = Boolean(state.settings.allowRemoveOwnSong && item?.deviceId && item.deviceId === getDeviceId());
+        if (!queueControlsVisible() && !isOwnSong) return;
         try {
-          await api('DELETE', `/api/queue/${encodeURIComponent(removeId)}`);
+          await api('DELETE', `/api/queue/${encodeURIComponent(removeId)}`, { deviceId: getDeviceId() });
         } catch (err) {
           showToast(err.message);
           // A 404 here means this row is stale — the item was already
@@ -1142,6 +1160,7 @@
         updateHideThumbnailsRowVisibility();
         updateStatsRowVisibility();
         maybeOpenModesAtStartup();
+        accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
@@ -1322,6 +1341,8 @@
     'show-party-stats-checkbox': 'showPartyStats',
     'show-personal-stats-checkbox': 'showPersonalStats',
     'show-recommendations-checkbox': 'showRecommendations',
+    'require-singer-identity-checkbox': 'requireSingerIdentity',
+    'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
   };
 
   function updateAdminSettingsPanel() {
@@ -1977,6 +1998,12 @@
     }
   }
 
+  // Populated by initAccountModal() with a real forceOpenIfRequired()
+  // function — declared out here so the WS 'settings' handler (registered
+  // before initAccountModal runs, see initApp's call order) can reference it
+  // without a load-order dependency.
+  const accountModalController = {};
+
   function initAccountModal() {
     const modal = document.getElementById('account-modal');
     const nameInput = document.getElementById('account-name-input');
@@ -2000,16 +2027,40 @@
       markSelected();
     });
 
-    document.getElementById('account-toggle').addEventListener('click', () => {
+    // "Require a nickname before joining" (settings.requireSingerIdentity,
+    // docs/feedback.md 1.1): the modal can't be dismissed until a name has
+    // actually been saved, when that setting is on and no name is saved yet
+    // — checked against localStorage (the source of truth for "has a name"),
+    // not the live, possibly-unsaved input value, so Cancel can't be used to
+    // bypass it by typing without saving.
+    function identitySatisfied() {
+      return !state.settings.requireSingerIdentity || Boolean(loadAccountProfile().name);
+    }
+    function refreshRequiredUi() {
+      const blocked = !identitySatisfied();
+      document.getElementById('account-required-hint').hidden = !blocked;
+      document.getElementById('account-close').hidden = blocked;
+      document.getElementById('account-cancel').hidden = blocked;
+    }
+
+    function open() {
       const profile = loadAccountProfile();
       nameInput.value = profile.name;
       selectedAvatar = profile.avatar;
       markSelected();
       updateQueueEtaUi();
+      refreshRequiredUi();
       modal.hidden = false;
-    });
+    }
+    document.getElementById('account-toggle').addEventListener('click', open);
+    // Called from the WS 'settings' handler whenever requireSingerIdentity is
+    // on and no name is saved yet — opens the same modal, just forced.
+    accountModalController.forceOpenIfRequired = () => {
+      if (!identitySatisfied() && modal.hidden) open();
+    };
 
     function close() {
+      if (!identitySatisfied()) return; // can't dismiss without a saved name while required
       modal.hidden = true;
     }
     document.getElementById('account-close').addEventListener('click', close);
@@ -2029,8 +2080,13 @@
     initSheetSwipeToClose(modal.querySelector('.settings-sheet'), close);
 
     document.getElementById('account-save').addEventListener('click', () => {
+      const name = nameInput.value.trim();
+      if (state.settings.requireSingerIdentity && !name) {
+        showToast(t('account.nameRequired'));
+        return;
+      }
       try {
-        localStorage.setItem(ACCOUNT_NAME_KEY, nameInput.value.trim());
+        localStorage.setItem(ACCOUNT_NAME_KEY, name);
         if (selectedAvatar) localStorage.setItem(ACCOUNT_AVATAR_KEY, selectedAvatar);
         else localStorage.removeItem(ACCOUNT_AVATAR_KEY);
       } catch {
@@ -2038,6 +2094,7 @@
       }
       updateHeaderAvatar(selectedAvatar);
       updateQueueEtaUi(); // the saved name may now match/unmatch queue rows
+      refreshRequiredUi();
       close();
     });
 

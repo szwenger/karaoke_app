@@ -276,6 +276,14 @@
           </select>
         </div>
         <label class="switch-row">
+          <span data-i18n="settings.requireSingerIdentity">Require a nickname before joining</span>
+          <input type="checkbox" id="require-singer-identity-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.allowRemoveOwnSong">Let guests remove their own songs</span>
+          <input type="checkbox" id="allow-remove-own-song-checkbox" />
+        </label>
+        <label class="switch-row">
           <span data-i18n="settings.showQueueEta">Show guests their queue position/ETA</span>
           <input type="checkbox" id="show-queue-eta-checkbox" />
         </label>
@@ -457,6 +465,7 @@
         </div>
         <ul id="account-queue-status-list"></ul>
       </div>
+      <p id="account-required-hint" class="settings-eyebrow" data-i18n="account.requiredHint" hidden>Pick a name to join the party</p>
       <label class="confirm-field-label" for="account-name-input" data-i18n="account.nameLabel">Display name</label>
       <input id="account-name-input" type="text" class="text-input" maxlength="24" autocomplete="off" data-i18n-placeholder="account.namePlaceholder" placeholder="Your name" />
       <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="account.chooseAvatar">Choose an avatar</p>

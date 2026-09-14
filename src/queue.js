@@ -29,6 +29,13 @@ class Queue extends EventEmitter {
     return item;
   }
 
+  // Read-only lookup by id — used by the "remove my own song" permission
+  // check (see src/server.js's DELETE /api/queue/:id), which needs to see an
+  // item's deviceId before deciding whether to bypass the admin gate.
+  get(id) {
+    return this.#items.find((item) => item.id === id) ?? null;
+  }
+
   remove(id) {
     const before = this.#items.length;
     this.#items = this.#items.filter((item) => item.id !== id);

@@ -34,6 +34,14 @@ test('add stores an optional hidden deviceId, defaulting to null', () => {
   assert.equal(withoutDevice.deviceId, null);
 });
 
+test('get looks up an item by id, returning null for unknown id', () => {
+  const queue = new Queue();
+  const a = queue.add('song-a', 'alice', null, 'device-123');
+
+  assert.equal(queue.get(a.id).deviceId, 'device-123');
+  assert.equal(queue.get('missing'), null);
+});
+
 test('remove drops the item and returns false for unknown id', () => {
   const queue = new Queue();
   const a = queue.add('song-a');

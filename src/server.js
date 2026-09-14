@@ -443,7 +443,21 @@ function createApp(
     res.status(201).json(queue.add(songId, addedBy, avatar, deviceId));
   });
 
-  app.delete('/api/queue/:id', requireAdminForQueueControls, (req, res) => {
+  // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md 1.1):
+  // bypasses the restrictQueueControlsToAdmin gate entirely when the request
+  // names a deviceId that matches this specific item's own addedBy deviceId
+  // (Queue.add stores it, see src/queue.js) — checked per-request, not
+  // cached, so toggling the setting live takes effect immediately. Falls
+  // through to the normal conditional-admin gate otherwise (unknown item,
+  // no/mismatched deviceId, or the setting off).
+  app.delete('/api/queue/:id', (req, res, next) => {
+    if (settings.getState().allowRemoveOwnSong) {
+      const item = queue.get(req.params.id);
+      const deviceId = req.body?.deviceId;
+      if (item && deviceId && item.deviceId === deviceId) return next();
+    }
+    return requireAdminForQueueControls(req, res, next);
+  }, (req, res) => {
     const removed = queue.remove(req.params.id);
     if (!removed) return res.status(404).json({ error: 'not found' });
     res.status(204).end();
