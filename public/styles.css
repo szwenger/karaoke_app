@@ -676,6 +676,15 @@ button.settings-row {
   z-index: 10;
 }
 
+/* #confirm-modal can be opened on top of another already-open .modal-overlay
+   (e.g. confirming a mode switch from inside the mode picker) - every
+   .modal-overlay shares the same z-index, so without this it stacked by DOM
+   order instead of open order and rendered underneath the modal it was
+   meant to be confirming (real bug: it appeared under the mode switcher). */
+#confirm-modal {
+  z-index: 20;
+}
+
 .modal-overlay[hidden] {
   display: none;
 }
@@ -710,7 +719,12 @@ button.settings-row {
   color: var(--text-dim);
 }
 
-.modal input {
+/* Scoped to .pin-real-input specifically (not a bare "input" tag selector) -
+   it used to catch every <input> inside a .modal, including .text-input
+   fields like the YouTube confirm modal's Artist/Song name, overriding their
+   own font-size/alignment with this PIN-pad look (higher specificity than
+   .text-input's single class). */
+.modal input.pin-real-input {
   width: 100%;
   padding: 0.75rem;
   border-radius: 0.75rem;
@@ -932,8 +946,13 @@ button.settings-row {
   text-align: right;
 }
 
+/* Stacked, not side-by-side: the two-button case (Customized card's Select
+   + Reset) squeezed each to ~50% width and wrapped the label onto two lines,
+   looking much taller than every single-button card. Full-width stacking
+   fixes that and is a no-op for the single-button case (already full width). */
 .mode-card-actions {
   display: flex;
+  flex-direction: column;
   gap: 0.5rem;
 }
 
@@ -1216,6 +1235,61 @@ main {
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
+}
+
+/* Shared loading spinner, appended next to a button's own .btn-label (or
+   inside .modal-progress-note below) - uses currentColor so it matches
+   whatever text color it's placed in without a separate variant per spot. */
+.spinner {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.45em;
+  vertical-align: -0.15em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.75;
+  animation: spinner-spin 0.7s linear infinite;
+}
+
+/* CLAUDE.md's frontend gotcha: .spinner declares its own `display`, so it
+   needs this explicit [hidden] override too - author CSS otherwise beats the
+   UA's [hidden] rule and the spinner stays visible (and animating) even with
+   the hidden attribute set. Real bug found this way: it never actually
+   turned off. */
+.spinner[hidden] {
+  display: none;
+}
+
+.modal-progress-note .spinner {
+  margin-left: 0;
+}
+
+@keyframes spinner-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Below .modal-actions, shown only while a YouTube download is in flight -
+   replaces the old "Downloading... this can take a minute" text that used
+   to be the download button's own label (made the button comically tall). */
+.modal-progress-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+/* Same gotcha as .spinner above - without this, the progress note (and its
+   spinner) showed permanently under the download modal's buttons instead of
+   only after Download is pressed. */
+.modal-progress-note[hidden] {
+  display: none;
 }
 
 .youtube-search-prompt:active {

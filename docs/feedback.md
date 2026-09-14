@@ -882,6 +882,36 @@ This provides troubleshooting without turning the product into a file manager.
 > warning/banner when fallback downloads exist, so they don't just silently disappear the
 > next time the server restarts or the real library gets rescanned.
 
+### 9.2 Rescan didn't handle a temporarily unreachable MEDIA_DIR
+
+> **Bug found by the project owner (2026-09-14):** running "Rescan library" from the tray
+> menu while the library drive was unplugged/unmounted returned a raw "(500) Internal
+> Server Error" dialog — not a hang, but not a usable error message either. Also asked
+> whether this could be avoided without losing the whole library from memory, e.g. by
+> remembering the last few drives that were scanned.
+
+**Fixed (2026-09-14).** Confirmed root cause: `POST /api/library/rescan` (`src/server.js`)
+had no error handling around `scanMediaFolder()` — unlike the boot-time scan
+(`buildSongIndex()`), which already catches an unreachable `MEDIA_DIR` and degrades to an
+empty index with a warning log, the rescan route let the same `ENOENT` fall through to the
+generic error handler as a bare 500. It now catches that failure and responds
+`503 {"error": "Media folder not reachable: <path>"}` instead. The in-memory song index and
+queue were already left untouched even before this fix (the crash happened before
+`songIndex.setSongs()` was ever reached, so nothing was actually being wiped, just crashing
+mid-request) — this fix is about the response, not data loss that was never happening.
+`scripts/tray.ps1`'s rescan dialog now shows that real message instead of
+`Invoke-RestMethod`'s generic ".NET exception" text.
+
+> **Not implemented — the "remember the last few drives" idea:** today there is exactly one
+> live `SongIndex` in memory, keyed by nothing. A reconnect of the *same* drive re-scans
+> fine (the files are found again), but swapping to a genuinely different drive still means
+> starting from an empty library, same as a fresh boot. If this ever needs to survive drive
+> swaps smoothly, the shape would be caching the last few scan results keyed by volume (the
+> existing file cache, `src/scanCache.js`, is keyed by relative path only and has no notion
+> of "which drive"), and letting the index fall back to the most recent cached result for a
+> currently-unreachable `MEDIA_DIR` instead of going empty. Flagged for later per explicit
+> request ("maybe add a TODO for that") — not built now.
+
 ---
 
 ## 10. Party requests / moderation

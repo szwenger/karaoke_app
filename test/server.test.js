@@ -1265,3 +1265,36 @@ test('POST /api/library/rescan: admin-gated, adds new files, prunes gone ones an
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and does not wipe the existing index', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-missing-'));
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    const songIndex = new SongIndex();
+    const queue = new Queue();
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const youtubeDeps = { mediaDir: dir, probe: async () => null };
+    const { server, baseUrl } = await startServer({ songIndex, queue, adminAuth, youtubeDeps });
+    try {
+      const first = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(first.status, 200);
+      assert.equal(songIndex.getAll().length, 1);
+
+      // Simulates the drive going away between requests (real report: an
+      // unplugged/remounted MEDIA_DIR used to 500 the whole route via an
+      // unhandled ENOENT).
+      await fs.rm(dir, { recursive: true, force: true });
+
+      const second = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(second.status, 503);
+      assert.match(second.json().error, /not reachable/);
+      // Existing index left as-is, not wiped to empty.
+      assert.equal(songIndex.getAll().length, 1);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});

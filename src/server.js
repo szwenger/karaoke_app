@@ -298,9 +298,24 @@ function createApp(
   // still on disk" check needed.
   app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
     if (!mediaDir) return res.status(503).json({ error: 'no media folder configured' });
-    const cache = await loadScanCache();
-    const songs = await scanMediaFolder(mediaDir, { cache, probe });
-    await saveScanCache(cache);
+    let songs;
+    try {
+      const cache = await loadScanCache();
+      songs = await scanMediaFolder(mediaDir, { cache, probe });
+      await saveScanCache(cache);
+    } catch (err) {
+      // Mirrors buildSongIndex()'s boot-time handling of an unreachable
+      // MEDIA_DIR (drive unplugged/remounted): report it cleanly instead of
+      // 500ing, and leave the existing songIndex/queue untouched (we never
+      // reach setSongs below) rather than wiping the library to empty.
+      // ponytail: single active song index, no per-drive history — a
+      // reconnect of the *same* drive is fine (kept as-is), but swapping to
+      // a different drive still means starting over; upgrade path is
+      // caching the last few drives' scan results keyed by volume if that's
+      // ever needed.
+      log.warn(`Library rescan failed to read ${mediaDir}: ${err.message}`);
+      return res.status(503).json({ error: `Media folder not reachable: ${mediaDir}` });
+    }
     const previousIds = new Set(songIndex.getAll().map((s) => s.id));
     const newIds = new Set(songs.map((s) => s.id));
     const added = songs.filter((s) => !previousIds.has(s.id)).length;

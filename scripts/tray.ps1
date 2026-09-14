@@ -218,7 +218,17 @@ function Invoke-RescanLibrary {
             "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
             [System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
-        [System.Windows.Forms.MessageBox]::Show("Couldn't rescan the library: $($_.Exception.Message)", `
+        # The server now returns a real JSON {error} body for an expected failure
+        # (e.g. MEDIA_DIR unreachable) instead of a bare 500 - surface that instead
+        # of Invoke-RestMethod's generic ".NET exception" text when it's there.
+        $message = $_.Exception.Message
+        if ($_.ErrorDetails.Message) {
+            try {
+                $body = $_.ErrorDetails.Message | ConvertFrom-Json
+                if ($body.error) { $message = $body.error }
+            } catch {}
+        }
+        [System.Windows.Forms.MessageBox]::Show("Couldn't rescan the library: $message", `
             "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
     }
 }
