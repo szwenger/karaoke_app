@@ -1263,6 +1263,20 @@ body.downloads-visible .downloads-only {
   margin-top: 1rem;
 }
 
+/* Sub-label inside a stats .settings-group (e.g. "This week" above a top-songs
+   list) — deliberately not another .settings-eyebrow: that's reserved for the
+   category title, this needs to read one level down from it. */
+.stats-subheading {
+  margin: 0.7rem 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.stats-subheading:first-child {
+  margin-top: 0.25rem;
+}
+
 .settings-group .control-row {
   padding-top: 0.9rem;
   margin-bottom: 0.3rem;
