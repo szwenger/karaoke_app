@@ -1177,9 +1177,50 @@ test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, 
     };
     const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
     try {
-      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+  const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
       assert.equal(res.status, 201);
       assert.equal(songIndex.getAll().length, 1);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/rescan: admin-gated, adds new files, prunes gone ones and stale queue entries', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-'));
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    const songIndex = new SongIndex();
+    const queue = new Queue();
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const youtubeDeps = { mediaDir: dir, probe: async () => null };
+    const { server, baseUrl } = await startServer({ songIndex, queue, adminAuth, youtubeDeps });
+    try {
+      // No token: rejected.
+      const unauth = await request(baseUrl, 'POST', '/api/library/rescan', {});
+      assert.equal(unauth.status, 401);
+
+      const first = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(first.status, 200);
+      assert.deepEqual(first.json(), { songCount: 1, added: 1, removed: 0 });
+      assert.equal(songIndex.getAll().length, 1);
+      const staleSong = songIndex.getAll()[0];
+
+      // A queue entry for a song that's about to disappear from disk.
+      queue.add(staleSong.id);
+      await fs.rm(path.join(dir, 'Artist One - Song One.mp4'));
+      await fs.writeFile(path.join(dir, 'Artist Two - Song Two.mp4'), '');
+
+      const second = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(second.status, 200);
+      assert.deepEqual(second.json(), { songCount: 1, added: 1, removed: 1 });
+      assert.equal(songIndex.getAll().length, 1);
+      assert.equal(songIndex.getAll()[0].title, 'Song Two');
+      // The stale queue entry for the now-gone song was pruned, not left as a dead 404.
+      assert.equal(queue.snapshot().length, 0);
     } finally {
       closeServer(server);
     }

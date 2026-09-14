@@ -285,6 +285,31 @@ function createApp(
     res.sendFile(thumbPath);
   }));
 
+  // Admin-only, unconditionally (not gated by a restrict* setting — this is
+  // a real filesystem/ffprobe operation, not a party-fairness knob). Reuses
+  // the same scanMediaFolder + scanCache mechanism buildSongIndex() runs at
+  // boot: the directory walk itself always runs fresh (needed to notice
+  // added/removed files), but per-file ffprobe is skipped for anything whose
+  // relativePath::size::mtimeMs cache key is unchanged (src/scanCache.js) —
+  // so a rescan after a handful of files changed only actually probes those
+  // few, not the whole library. Replacing songIndex wholesale with the fresh
+  // scan result is what prunes gone files (docs/feedback.md 9.1) — anything
+  // missing from the new list just isn't there anymore, no separate "is this
+  // still on disk" check needed.
+  app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    if (!mediaDir) return res.status(503).json({ error: 'no media folder configured' });
+    const cache = await loadScanCache();
+    const songs = await scanMediaFolder(mediaDir, { cache, probe });
+    await saveScanCache(cache);
+    const previousIds = new Set(songIndex.getAll().map((s) => s.id));
+    const newIds = new Set(songs.map((s) => s.id));
+    const added = songs.filter((s) => !previousIds.has(s.id)).length;
+    const removed = [...previousIds].filter((id) => !newIds.has(id)).length;
+    songIndex.setSongs(songs);
+    queue.pruneMissingSongs(newIds);
+    res.json({ songCount: songs.length, added, removed });
+  }));
+
   // Public, same reasoning as GET /api/settings — showPartyStats only gates
   // whether the frontend *renders* this data (see updatePartyStatsVisibility
   // in public/app.js), not whether the route exists; matches how

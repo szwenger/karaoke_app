@@ -203,6 +203,26 @@ function Show-AdminPin {
     }
 }
 
+function Invoke-RescanLibrary {
+    # No admin token needed: this request comes from the tray process itself,
+    # over loopback (localhost) - same trustLoopback path AdminAuth already
+    # grants the host's own control-center tab, see src/auth.js/CLAUDE.md's
+    # Admin auth entry. The route itself does the real work (see
+    # POST /api/library/rescan in src/server.js): walks the media folder
+    # again and re-probes only files whose size/mtime actually changed
+    # (src/scanCache.js), so a rescan after a handful of edits is fast, not a
+    # full re-probe of the whole library.
+    try {
+        $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/rescan" -Method Post -TimeoutSec 300
+        $icon.ShowBalloonTip(6000, "Karaoke Server", `
+            "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
+            [System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Couldn't rescan the library: $($_.Exception.Message)", `
+            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+}
+
 function Open-ConfigFile {
     $configPath = Join-Path $RepoRoot "config.local.json"
     if (-not (Test-Path $configPath)) {
@@ -259,6 +279,7 @@ function Invoke-Safely([string]$context, [scriptblock]$action) {
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open control center", $null, { Invoke-Safely "Open control center" { Open-ControlCenter } })
 [void]$menu.Items.Add("Show admin PIN", $null, { Invoke-Safely "Show admin PIN" { Show-AdminPin } })
+[void]$menu.Items.Add("Rescan library", $null, { Invoke-Safely "Rescan library" { Invoke-RescanLibrary } })
 [void]$menu.Items.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add("Quit", $null, { Invoke-Safely "Quit" { Invoke-Quit } })
