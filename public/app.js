@@ -630,8 +630,21 @@
       .join('');
   }
 
+  // Locks an element's current rendered width via min-width so swapping its
+  // label into a loading state (shorter/longer text, an added spinner)
+  // doesn't visibly resize/shift it — a real report against the YouTube
+  // search/download buttons. releaseWidth() undoes it once done.
+  function freezeWidth(el) {
+    el.style.minWidth = `${el.offsetWidth}px`;
+  }
+  function releaseWidth(el) {
+    el.style.minWidth = '';
+  }
+
   function initYoutubeSearch() {
     const button = document.getElementById('youtube-search-prompt');
+    const label = button.querySelector('.btn-label');
+    const spinner = button.querySelector('.spinner');
     button.addEventListener('click', async () => {
       const q = document.getElementById('search-input').value.trim();
       if (!q) return;
@@ -639,9 +652,11 @@
       // yt-dlp search shells out to a real subprocess and can take a few
       // seconds — with no visible change, this previously looked like the
       // button "did nothing" (a real report). Swap its own label to a
-      // loading state, same pattern as the download confirm button's
-      // "Downloading…" swap below.
-      button.textContent = t('youtube.searching');
+      // loading state (fixed width, own spinner), same pattern as the
+      // download confirm button's "Downloading…" swap below.
+      freezeWidth(button);
+      label.textContent = t('youtube.searching');
+      spinner.hidden = false;
       try {
         // Always bias the YouTube query toward karaoke versions — the app's
         // whole point is karaoke tracks, and a bare artist/title search
@@ -653,7 +668,9 @@
         showToast(err.message);
       } finally {
         button.disabled = false;
-        button.textContent = t('youtube.searchPrompt');
+        label.textContent = t('youtube.searchPrompt');
+        spinner.hidden = true;
+        releaseWidth(button);
       }
     });
 
@@ -673,6 +690,8 @@
     const titleInput = document.getElementById('youtube-confirm-title');
     const error = document.getElementById('youtube-confirm-error');
     const downloadButton = document.getElementById('youtube-confirm-download');
+    const downloadLabel = downloadButton.querySelector('.btn-label');
+    const progressNote = document.getElementById('youtube-confirm-progress');
     const cancelButton = document.getElementById('youtube-confirm-cancel');
     const duplicateNotice = document.getElementById('youtube-confirm-duplicate');
     const duplicateText = document.getElementById('youtube-confirm-duplicate-text');
@@ -687,7 +706,8 @@
     useExistingButton.onclick = null;
     downloadButton.disabled = false;
     cancelButton.disabled = false;
-    downloadButton.textContent = t('youtube.downloadButton');
+    downloadLabel.textContent = t('youtube.downloadButton');
+    progressNote.hidden = true;
     modal.hidden = false;
 
     // Library-duplicate check (docs/feedback.md 5.3), informational only —
@@ -733,7 +753,9 @@
       downloadButton.disabled = true;
       cancelButton.disabled = true;
       error.hidden = true;
-      downloadButton.textContent = t('youtube.downloading');
+      freezeWidth(downloadButton);
+      downloadLabel.textContent = t('youtube.downloading');
+      progressNote.hidden = false;
       try {
         const profile = loadAccountProfile();
         await api('POST', '/api/youtube/download', {
@@ -753,7 +775,9 @@
         error.hidden = false;
         downloadButton.disabled = false;
         cancelButton.disabled = false;
-        downloadButton.textContent = t('youtube.downloadButton');
+        downloadLabel.textContent = t('youtube.downloadButton');
+        progressNote.hidden = true;
+        releaseWidth(downloadButton);
       }
     }
 
@@ -1357,11 +1381,54 @@
     setRangeFill(intermissionSlider, { color: '--accent-2' });
   }
 
+  // Generic yes/no confirmation matching the app's own modal look (dimmed
+  // backdrop, centered card) instead of the browser's native confirm() —
+  // used only for the two settings a mode-change-sized "are you sure?" was
+  // explicitly asked for: switching party mode, and turning stats logging
+  // off. Resolves true/false, never rejects.
+  function confirmDialog(message) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-modal-message').textContent = message;
+      const okButton = document.getElementById('confirm-modal-ok');
+      const cancelButton = document.getElementById('confirm-modal-cancel');
+      function finish(result) {
+        modal.hidden = true;
+        okButton.removeEventListener('click', onOk);
+        cancelButton.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onOverlay);
+        resolve(result);
+      }
+      function onOk() {
+        finish(true);
+      }
+      function onCancel() {
+        finish(false);
+      }
+      function onOverlay(e) {
+        if (e.target === modal) finish(false);
+      }
+      okButton.addEventListener('click', onOk);
+      cancelButton.addEventListener('click', onCancel);
+      modal.addEventListener('click', onOverlay);
+      modal.hidden = false;
+    });
+  }
+
   function initAdminSettings() {
     for (const [elementId, settingKey] of Object.entries(SETTINGS_CHECKBOXES)) {
       const checkbox = document.getElementById(elementId);
       checkbox.addEventListener('change', async () => {
         const desired = checkbox.checked;
+        // "Big" change per explicit request: confirm only turning stats
+        // logging OFF, not on — turning it on is the harmless direction.
+        if (settingKey === 'logServerStats' && !desired) {
+          const ok = await confirmDialog(t('confirm.statsLoggingOffMessage'));
+          if (!ok) {
+            checkbox.checked = true;
+            return;
+          }
+        }
         try {
           await patchSettings({ [settingKey]: desired });
           // No local state update here — the server broadcasts the change
@@ -1683,11 +1750,19 @@
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(updateModesDots, 100);
     });
-    carousel.addEventListener('click', (e) => {
+    carousel.addEventListener('click', async (e) => {
       const selectBtn = e.target.closest('[data-mode-select]');
       const resetBtn = e.target.closest('[data-mode-reset]');
-      if (selectBtn) applyMode(selectBtn.dataset.modeSelect);
-      else if (resetBtn) resetCustomized();
+      if (selectBtn) {
+        const modeId = selectBtn.dataset.modeSelect;
+        if (modeId === state.modeState.selectedModeId) return; // already active, nothing to confirm
+        const mode = allModeCards().find((m) => m.id === modeId);
+        const modeName = mode ? t(mode.nameKey) : '';
+        const ok = await confirmDialog(t('confirm.modeChangeMessage').replace('{mode}', modeName));
+        if (ok) applyMode(modeId);
+      } else if (resetBtn) {
+        resetCustomized();
+      }
     });
   }
 

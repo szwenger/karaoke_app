@@ -151,7 +151,32 @@
       <p id="youtube-confirm-error" class="modal-error" hidden></p>
       <div class="modal-actions">
         <button type="button" id="youtube-confirm-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
-        <button type="button" id="youtube-confirm-download" class="modal-button primary downloads-only" data-i18n="youtube.downloadButton">Download</button>
+        <button type="button" id="youtube-confirm-download" class="modal-button primary downloads-only">
+          <span class="btn-label" data-i18n="youtube.downloadButton">Download</span>
+        </button>
+      </div>
+      <!-- Replaces the old approach of stuffing "Downloading... this can take
+           a minute" into the button's own label (made it comically tall) -
+           a small dim info line below the actions instead, shown only while
+           a download is in flight. -->
+      <p id="youtube-confirm-progress" class="modal-progress-note" hidden>
+        <span class="spinner"></span>
+        <span data-i18n="youtube.downloadingNote">This can take a minute.</span>
+      </p>
+    </div>
+  </div>
+
+  <!-- Generic yes/no confirmation, reused by the two "big" settings changes
+       (mode switch, turning off stats logging - see confirmDialog() in
+       app.js). Reuses the existing .modal-overlay/.modal/.modal-button
+       shell rather than a one-off style. -->
+  <div id="confirm-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="confirm.title">Are you sure?</h2>
+      <p id="confirm-modal-message" class="modal-subtitle"></p>
+      <div class="modal-actions">
+        <button type="button" id="confirm-modal-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
+        <button type="button" id="confirm-modal-ok" class="modal-button primary" data-i18n="confirm.confirmButton">Confirm</button>
       </div>
     </div>
   </div>
@@ -501,7 +526,10 @@
         <p id="search-empty-no-library" data-i18n="search.empty.noLibrary" hidden>No songs in your library yet.</p>
         <p id="search-empty-no-library-youtube-hint" data-i18n="search.empty.noLibraryYoutubeHint" hidden>Search above to download one from YouTube.</p>
         <p id="search-empty-text" data-i18n="search.empty.initial">Start typing to search the song library.</p>
-        <button type="button" id="youtube-search-prompt" class="youtube-search-prompt" hidden data-i18n="youtube.searchPrompt">Search YouTube?</button>
+        <button type="button" id="youtube-search-prompt" class="youtube-search-prompt" hidden>
+          <span class="btn-label" data-i18n="youtube.searchPrompt">Search YouTube?</span>
+          <span class="spinner" hidden></span>
+        </button>
         <!-- settings.showRecommendations (admin opt-in) — replaces the plain
              empty-state text above when the search box is untouched. hot/best
              only ever appear once real plays exist (see loadRecommendations()
