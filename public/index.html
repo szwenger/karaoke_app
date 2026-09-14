@@ -232,12 +232,12 @@
            on (see updateStatsRowVisibility() in app.js) — opens #stats-modal
            instead of showing either panel inline, so a party that doesn't
            want either surface sees nothing extra here at all. -->
-      <div class="settings-row" id="stats-row" hidden>
+      <button type="button" class="settings-row" id="stats-row" hidden data-i18n-aria-label="stats.rowLabel" aria-label="Stats">
         <span data-i18n="stats.rowLabel">Stats</span>
-        <button type="button" id="settings-open-stats" class="settings-row-value accent" data-i18n-aria-label="stats.rowLabel" aria-label="Stats">
+        <span class="settings-row-value accent" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20V10M12 20V4M18 20v-7" /></svg>
-        </button>
-      </div>
+        </span>
+      </button>
 
       <!-- Mode is pinned first and visually set apart (see CLAUDE.md's Settings
            entry — a mode preset changes many settings at once, so it isn't just

@@ -2124,36 +2124,52 @@
     return `<p class="stats-subheading">${escapeHtml(subheading)}</p><ul>${rows}</ul>`;
   }
 
+  // Both panels read the same play log (src/statsLog.js), so with
+  // logServerStats off neither can ever have data — treat that combo as
+  // "unavailable" too, not just each show*Stats flag on its own.
   // Drives both the settings-sheet entry row (hidden entirely when neither
-  // panel is enabled, so a party using neither sees no stats clutter at all)
+  // panel is available, so a party using neither sees no stats clutter at all)
   // and the two independently-gated sections inside #stats-modal.
   function updateStatsRowVisibility() {
-    const anyStatsEnabled = state.settings.showPartyStats || state.settings.showPersonalStats;
-    document.getElementById('stats-row').hidden = !anyStatsEnabled;
-    document.getElementById('party-stats-section').hidden = !state.settings.showPartyStats;
-    document.getElementById('personal-stats-section').hidden = !state.settings.showPersonalStats;
+    const partyVisible = state.settings.logServerStats && state.settings.showPartyStats;
+    const personalVisible = state.settings.logServerStats && state.settings.showPersonalStats;
+    document.getElementById('stats-row').hidden = !(partyVisible || personalVisible);
+    document.getElementById('party-stats-section').hidden = !partyVisible;
+    document.getElementById('personal-stats-section').hidden = !personalVisible;
   }
 
   function openStatsModal() {
     document.getElementById('stats-modal').hidden = false;
-    if (state.settings.showPersonalStats) loadPersonalStats();
-    if (state.settings.showPartyStats) loadPartyStats();
+    if (state.settings.logServerStats && state.settings.showPersonalStats) loadPersonalStats();
+    if (state.settings.logServerStats && state.settings.showPartyStats) loadPartyStats();
   }
   function closeStatsModal() {
     document.getElementById('stats-modal').hidden = true;
   }
 
   function initStatsModal() {
-    document.getElementById('settings-open-stats').addEventListener('click', openStatsModal);
+    document.getElementById('stats-row').addEventListener('click', openStatsModal);
     document.getElementById('stats-close').addEventListener('click', closeStatsModal);
   }
 
+  // Shared by both panels' "nothing to show" paths (no plays yet, or the
+  // fetch itself failed) — a friendly one-liner beats a blank sheet.
+  function renderStatsEmpty(container, emptyKey) {
+    container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), statsRowHtml(t(emptyKey), ''));
+  }
+
   async function loadPartyStats() {
+    const container = document.getElementById('party-stats-content');
     let stats;
     try {
       stats = await api('GET', '/api/stats/party');
     } catch {
-      return; // best-effort — a stats fetch failure shouldn't block the settings sheet
+      renderStatsEmpty(container, 'stats.partyEmpty');
+      return;
+    }
+    if (stats.totalPlaysAllTime === 0) {
+      renderStatsEmpty(container, 'stats.partyEmpty');
+      return;
     }
     const overviewRows = [statsRowHtml(t('stats.totalPlays'), String(stats.totalPlaysAllTime)), statsRowHtml(t('stats.uniqueSingers'), String(stats.uniqueDevices))].join('');
     const activityRows = [
@@ -2167,7 +2183,7 @@
       statsSongListHtml(t('stats.topMonth'), stats.topSongsMonth),
       statsSongListHtml(t('stats.topYear'), stats.topSongsYear),
     ].join('');
-    document.getElementById('party-stats-content').innerHTML = [
+    container.innerHTML = [
       statsGroupHtml(t('stats.overviewGroup'), overviewRows),
       statsGroupHtml(t('stats.activityGroup'), activityRows),
       topSongsHtml ? `<div class="settings-group">${topSongsHtml}</div>` : '',
@@ -2182,10 +2198,11 @@
     try {
       stats = await api('GET', `/api/stats/personal?deviceId=${encodeURIComponent(deviceId)}`);
     } catch {
-      return; // best-effort, see loadPartyStats above
+      renderStatsEmpty(container, 'stats.personalEmpty');
+      return;
     }
     if (stats.totalSongs === 0) {
-      container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), statsRowHtml(t('stats.personalEmpty'), ''));
+      renderStatsEmpty(container, 'stats.personalEmpty');
       return;
     }
     const rows = [

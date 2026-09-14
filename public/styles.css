@@ -487,6 +487,27 @@ body.queue-controls-visible .queue-controls-only {
   border-bottom: none;
 }
 
+/* #stats-row is a <button> (whole row opens the stats sheet, not just its
+   icon) styled to look identical to a plain .settings-row div. */
+button.settings-row {
+  width: 100%;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+/* .settings-row's own `display: flex` is author CSS and beats the UA's
+   default [hidden] rule (same documented gotcha as .modal-overlay[hidden]
+   etc. below) — #stats-row is the only .settings-row ever toggled via
+   .hidden in JS, so without this override it stayed visible regardless of
+   updateStatsRowVisibility(). */
+#stats-row[hidden] {
+  display: none;
+}
+
 .settings-row-value {
   display: flex;
   align-items: center;
@@ -2037,6 +2058,26 @@ body.now-playing-bar-visible .toast {
 
   #account-modal .settings-sheet-handle {
     display: none; /* a popover, not a bottom sheet */
+  }
+
+  /* ---- Stats: a centered closable dialog on desktop instead of a bottom
+     sheet, same conversion as Mode Selector above ---- */
+  #stats-modal {
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(30, 24, 14, 0.55);
+  }
+
+  #stats-modal .settings-sheet {
+    width: 480px;
+    max-width: 90vw;
+    max-height: 85vh;
+    border-radius: var(--radius-sheet);
+  }
+
+  #stats-modal .settings-sheet-handle {
+    display: none; /* centered dialog, not a bottom sheet */
   }
 
   /* "Avatar grid is 5 columns on desktop, 4 on mobile" */
