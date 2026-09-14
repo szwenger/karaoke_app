@@ -21,6 +21,7 @@ const DEFAULT_STATE = {
   logServerStats: true,
   showPartyStats: false,
   showRecommendations: false,
+  showPersonalStats: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

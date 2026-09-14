@@ -1,14 +1,5 @@
 # CLAUDE.md
 
-=== SECTION ADDED MANUALLY BY USER, MOVE TO BETTER FITTING SPOT IN CLAUDE AND REPHRASE ACCORDING TO YOUR STANDARDS ===
-
-I tried looking at the stats and recommendations and immedietly found a "bug": I booted with no Song library and turning on recommendations (obviously) shows nothing. Maybe we should implement a fallback info screen if there is no library with an info something like: No songs available, add a direcotry in settings or search to download from youtube" and only show the youtube addon, if the youtube fallback is actually toggled on. If you have questions about the implementation, ASK!
-
-Also: Personal Stats should be toggleable via admin panel too, not only the party stats (so user stats are hidden in the settings for them locally, again so they dont have as much visual noice) and the user should then have to open sub menu to view their and the party stats, to not have them clutter up the settings menu.
-
-And finally: I think you skipped/forgot making the connection indicator slightly breath while an active connection is established. 
-=== END OF USER ADDED SECTION === 
-
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project status
@@ -952,7 +943,12 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
   reachable as a single named value rather than something you'd have to reconstruct by
   disabling several other things as more features get layered on. See this entry's own
   "mode preset" note further down and `docs/feedback.md` section 6 for the broader
-  direction this is a first concrete instance of). A single
+  direction this is a first concrete instance of). Several settings added since this
+  bullet was first written follow the same shapes already established above rather than
+  inventing new ones — see the Stats & recommendations entry above for `logServerStats`
+  (`true`, a pure background switch), `showPartyStats`/`showPersonalStats`/
+  `showRecommendations` (all `false`, admin opt-in new UI surfaces, same shape as
+  `showQueueEta`/`showModeSelector` below). A single
   `update(partial)` method (PATCH semantics — merges only the given keys, validates all of
   them before applying any, rejects unknown keys) replaced the original one-setter-per-field
   design once a second field showed up; add any future setting to `DEFAULTS`/`VALIDATORS` in
@@ -1166,6 +1162,69 @@ WebSocket, queue logic, search — is already cross-platform and does not need a
     deliberately not fuzzy — the candidate list is already Fuse-narrowed) against the
     guessed artist/title; a match shows an inline, non-blocking notice with a "Queue
     existing instead" button. See `docs/feedback.md` 5.3 for the full writeup.
+- **Stats & recommendations** (`src/statsLog.js`, implemented, 2026-09-13): a `StatsLog`
+  class mirroring an in-memory array of play records to an append-only JSONL file
+  (`data/stats-log.jsonl` — deliberately **not** under `.cache/`, unlike the scan cache
+  below: a party's play history isn't disposable/regenerated). `PlaybackOrchestrator`
+  calls `recordPlay()` the moment a song actually starts (no completion threshold, same
+  "starting counts as a play" convention most streaming services use), gated by
+  `settings.logServerStats` (default `true` — a pure background switch with no UI surface
+  of its own, so unlike the two flags below there's nothing to "reveal" by turning it on).
+  Aggregation (top-N by week/month/year/all-time, party-wide totals, one device's personal
+  breakdown) is a plain filter+count+sort over the array computed fresh per request — no
+  incremental counters, no cache invalidation, fine at this app's real scale (a home party,
+  hundreds to low thousands of plays over months), same complexity tier as `scanCache.js`.
+  A "session" is a run of plays with no gap longer than `SESSION_GAP_MS` (2 hours) between
+  consecutive songs — a rough proxy for "one night out," used for
+  avgSongsPerSession/longestSession (party) and biggestNight (personal).
+  - **Two settings, two audiences, both admin opt-in and both default `false`** — new UI
+    surfaces, not classic behavior to preserve, same shape as `showQueueEta`/
+    `showModeSelector`: `showPartyStats` (party-wide aggregates: total plays, unique
+    singers, most active day/hour, top songs this week/month/year) and `showPersonalStats`
+    (one device's own breakdown: total songs, total time, most-sung song, top artists,
+    biggest night) — added as two independent flags, not one, by explicit request:
+    personal stats used to be always-on/unconditional, and the ask was for an admin to be
+    able to hide that surface too, not just the party one, to cut settings-sheet clutter
+    for a guest who doesn't care about it.
+  - **Pulled into their own submenu, not left inline in the settings sheet** (also explicit
+    request, same clutter-reduction motivation as the flags themselves): a single "Stats"
+    row (`#stats-row` in `public/index.html`) opens `#stats-modal`, and that row itself
+    only appears when at least one of `showPartyStats`/`showPersonalStats` is on
+    (`updateStatsRowVisibility()` in `app.js`) — a party using neither sees no stats
+    affordance in the settings sheet at all, not even a disabled one. Inside the modal, the
+    personal and party sections are independently hidden by their own flag; both are
+    (re)loaded fresh every time the modal opens (`openStatsModal()`), not kept live via
+    WebSocket — a stats view doesn't need to update while looking at something else.
+  - **Recommendations** (`GET /api/songs/recommendations`, gated by `settings.
+    showRecommendations`, default `false`): three lists — `hot` (top plays, last 7 days),
+    `bestOfAllTime` (top plays, all-time), and `random` (a few uniformly random picks from
+    the whole library, via `pickRandomSongs()`). `hot`/`bestOfAllTime` resolve `StatsLog`'s
+    songId/title/artist snapshots back against the live `SongIndex` (`resolveTopSongs()`),
+    dropping anything that no longer resolves (library rescanned, file removed) — same
+    "drop what's gone" convention as `PlaybackOrchestrator#tryAdvance`. Shown in
+    `public/index.html`'s `#search-recommendations` in place of the plain "nothing to show
+    yet" empty state, but only when the search box is untouched and local search is
+    genuinely empty — `random` is always populated once the library has any songs at all,
+    so a fresh party with no stats yet still shows something; `hot`/`bestOfAllTime` only
+    appear once real plays exist.
+  - **Empty-library fallback, distinct from both the plain empty state and recommendations**
+    (found via real dogfooding: booting with zero songs and `showRecommendations` on just
+    showed nothing, since there was nothing to recommend either — confusing, not obviously
+    a "the library is empty" signal). `public/app.js` learns the total library size once at
+    boot via `refreshLibrarySize()` (a plain `GET /api/songs` with no query — the route
+    already returns everything in that case, per `src/songIndex.js`; the frontend just
+    never called it that way before, since `initSearch()` skips the fetch entirely for an
+    empty search box) and keeps it in sync by incrementing on every successful YouTube
+    download, without a second round-trip. When `state.librarySize === 0` and the search
+    box is empty, `renderSearchResults()` shows a dedicated fallback
+    (`#search-empty-no-library`) instead of recommendations or the generic empty text — a
+    second line (`#search-empty-no-library-youtube-hint`) additionally points at the
+    YouTube-download fallback, but only when `settings.youtubeDownloadsEnabled` is actually
+    on, so a party with that kill switch off never gets pointed at a feature they can't use.
+    There's deliberately no in-app media-folder picker yet to link to from this
+    message — `MEDIA_DIR` is still launcher/env-var-only (see the `launch.bat` entry
+    above); a right-click "Set media folder" option on the tray icon is a planned follow-up
+    for that gap, not part of this fallback.
 - **Scan cache** (`src/scanCache.js`, implemented): persists probed song metadata to
   `.cache/song-scan-cache.json` (gitignored, regenerated) so a rescan of the same files
   skips `ffprobe` entirely — measured **250x faster** on a 40-file real sample (1001ms →

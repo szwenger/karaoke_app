@@ -176,9 +176,14 @@
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
+      showPersonalStats: false,
     },
     nowPlaying: null,
     paused: false,
+    // Total song count, learned via one refreshLibrarySize() call at init and
+    // kept in sync after a successful YouTube download — null until that
+    // first fetch resolves (see renderSearchResults()'s libraryEmpty check).
+    librarySize: null,
     lastSongs: [],
     lastYoutubeResults: [],
     connected: false,
@@ -412,6 +417,8 @@
     const list = document.getElementById('search-results');
     const empty = document.getElementById('search-empty');
     const emptyText = document.getElementById('search-empty-text');
+    const noLibraryText = document.getElementById('search-empty-no-library');
+    const noLibraryYoutubeHint = document.getElementById('search-empty-no-library-youtube-hint');
     const youtubePrompt = document.getElementById('youtube-search-prompt');
     const recoContainer = document.getElementById('search-recommendations');
     list.innerHTML = songs.map(songItemHtml).join('');
@@ -419,16 +426,29 @@
     const query = document.getElementById('search-input').value.trim();
     const hasQuery = query.length > 0;
 
+    // The library itself has zero songs (state.librarySize === 0, see
+    // refreshLibrarySize()) — a distinct fallback from "no results for this
+    // query" or an empty recommendations panel, both misleading here. Only
+    // possible with no query, since a query can't return results a library
+    // never had. `null` means "not checked yet" — treat as not-empty so the
+    // normal empty state shows during that brief window instead of flashing
+    // this one first.
+    const libraryEmpty = !hasQuery && songs.length === 0 && state.librarySize === 0;
+
     // Recommendations (settings.showRecommendations, admin opt-in) replace
     // the plain "nothing to show yet" empty state when the search box is
     // untouched — only makes sense with no query and no local results.
-    const showRecommendations = !hasQuery && songs.length === 0 && state.settings.showRecommendations;
+    const showRecommendations = !hasQuery && songs.length === 0 && !libraryEmpty && state.settings.showRecommendations;
     recoContainer.hidden = !showRecommendations;
     if (showRecommendations) loadRecommendations();
 
+    noLibraryText.hidden = !libraryEmpty;
+    noLibraryYoutubeHint.hidden = !libraryEmpty || !state.settings.youtubeDownloadsEnabled;
+
     empty.hidden = songs.length > 0;
-    emptyText.hidden = showRecommendations;
-    emptyText.textContent = showRecommendations || songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+    emptyText.hidden = showRecommendations || libraryEmpty;
+    emptyText.textContent =
+      showRecommendations || libraryEmpty || songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
 
     // Only offer the YouTube fallback once local search has genuinely come
     // up empty for a real query (>= 2 non-space characters, per explicit
@@ -445,6 +465,20 @@
       // actually run, not just because the prompt itself isn't showing.
       clearYoutubeResults();
     }
+  }
+
+  // One-shot library-size check (see state.librarySize) — GET /api/songs with
+  // no query already returns the whole library (src/songIndex.js), the
+  // frontend just never called it that way since initSearch() skips the
+  // fetch entirely for an empty search box.
+  async function refreshLibrarySize() {
+    try {
+      const songs = await api('GET', '/api/songs');
+      state.librarySize = songs.length;
+    } catch {
+      return; // best-effort — worst case the no-library fallback just never shows
+    }
+    renderSearchResults(state.lastSongs);
   }
 
   // ---- Recommendations (settings.showRecommendations, search box empty) ----
@@ -704,6 +738,8 @@
         });
         modal.hidden = true;
         showToast(t('toast.downloadSuccess'));
+        if (state.librarySize !== null) state.librarySize += 1;
+        renderSearchResults(state.lastSongs);
       } catch (err) {
         error.textContent = err.message;
         error.hidden = false;
@@ -1104,7 +1140,7 @@
         updateInstallBannerVisibility();
         updateQueueEtaUi();
         updateHideThumbnailsRowVisibility();
-        updatePartyStatsVisibility();
+        updateStatsRowVisibility();
         maybeOpenModesAtStartup();
       } else if (msg.type === 'nowPlaying') {
         state.nowPlaying = msg.nowPlaying;
@@ -1266,6 +1302,7 @@
     updatePlaybackControlsVisibility();
     updateDownloadsVisibility();
     updateAdminSettingsPanel();
+    updateStatsRowVisibility();
   }
 
   const SETTINGS_CHECKBOXES = {
@@ -1283,6 +1320,7 @@
     'allow-hide-thumbnails-checkbox': 'allowHideThumbnailsToggle',
     'log-server-stats-checkbox': 'logServerStats',
     'show-party-stats-checkbox': 'showPartyStats',
+    'show-personal-stats-checkbox': 'showPersonalStats',
     'show-recommendations-checkbox': 'showRecommendations',
   };
 
@@ -1858,11 +1896,6 @@
     // Preset names need state.modes loaded — cheap/memoized, and only
     // admins ever see the row this backfills (it's inside .admin-only).
     if (state.isAdmin) fetchModes().then(updateCurrentModeLabel).catch(() => {});
-    // Personal stats have no visibility gate (always-on, per-device, see
-    // CLAUDE.md's stats entry); party stats only fetch when the admin has
-    // actually turned the section on.
-    loadPersonalStats();
-    if (state.settings.showPartyStats) loadPartyStats();
   }
   function closeSettingsSheet() {
     document.getElementById('settings-modal').hidden = true;
@@ -2011,14 +2044,34 @@
     updateHeaderAvatar(loadAccountProfile().avatar);
   }
 
-  // ---- Party & personal stats (settings.showPartyStats, always-on personal) ----
+  // ---- Party & personal stats (settings.showPartyStats/showPersonalStats, both admin opt-in) ----
 
   function statsRowHtml(label, value) {
     return `<li><span class="position-label">${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></li>`;
   }
 
-  function updatePartyStatsVisibility() {
+  // Drives both the settings-sheet entry row (hidden entirely when neither
+  // panel is enabled, so a party using neither sees no stats clutter at all)
+  // and the two independently-gated sections inside #stats-modal.
+  function updateStatsRowVisibility() {
+    const anyStatsEnabled = state.settings.showPartyStats || state.settings.showPersonalStats;
+    document.getElementById('stats-row').hidden = !anyStatsEnabled;
     document.getElementById('party-stats-section').hidden = !state.settings.showPartyStats;
+    document.getElementById('personal-stats-section').hidden = !state.settings.showPersonalStats;
+  }
+
+  function openStatsModal() {
+    document.getElementById('stats-modal').hidden = false;
+    if (state.settings.showPersonalStats) loadPersonalStats();
+    if (state.settings.showPartyStats) loadPartyStats();
+  }
+  function closeStatsModal() {
+    document.getElementById('stats-modal').hidden = true;
+  }
+
+  function initStatsModal() {
+    document.getElementById('settings-open-stats').addEventListener('click', openStatsModal);
+    document.getElementById('stats-close').addEventListener('click', closeStatsModal);
   }
 
   async function loadPartyStats() {
@@ -2325,10 +2378,12 @@
     initAdmin();
     initAdminSettings();
     initModesModal();
+    initStatsModal();
     initQrModal();
     initInstallBanner();
     initDesktopShortcuts();
     renderSearchResults([]);
+    refreshLibrarySize();
     renderNowPlaying();
     updateConnectionDot();
     updateAdminUI();
