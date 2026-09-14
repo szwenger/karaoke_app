@@ -1331,7 +1331,6 @@
   function updateAdminUI() {
     document.body.classList.toggle('is-admin', state.isAdmin);
     const pill = document.getElementById('settings-admin-pill');
-    pill.textContent = t(state.isAdmin ? 'admin.logout' : 'admin.unlock');
     pill.classList.toggle('is-admin', state.isAdmin);
     document.getElementById('speed-slider').disabled = !state.isAdmin;
     document.getElementById('key-slider').disabled = !state.isAdmin;
@@ -1383,9 +1382,10 @@
 
   // Generic yes/no confirmation matching the app's own modal look (dimmed
   // backdrop, centered card) instead of the browser's native confirm() —
-  // used only for the two settings a mode-change-sized "are you sure?" was
-  // explicitly asked for: switching party mode, and turning stats logging
-  // off. Resolves true/false, never rejects.
+  // used for mode-change-sized "are you sure?" moments: switching party
+  // mode, turning stats logging off, and logging out of admin (a single
+  // tap on the settings-sheet pill used to log out instantly). Resolves
+  // true/false, never rejects.
   function confirmDialog(message) {
     return new Promise((resolve) => {
       const modal = document.getElementById('confirm-modal');
@@ -1832,13 +1832,19 @@
       modal.hidden = true;
     }
 
-    pill.addEventListener('click', () => {
-      closeSettingsSheet();
+    pill.addEventListener('click', async () => {
       if (state.isAdmin) {
+        // Stays inside the settings sheet throughout — #confirm-modal is
+        // designed to stack on top of an already-open .modal-overlay (see
+        // its z-index in styles.css), same as the logServerStats-off
+        // confirmation below, so there's no need to close the sheet first.
+        const ok = await confirmDialog(t('admin.confirmLogout'));
+        if (!ok) return;
         clearAdminToken();
         updateAdminUI();
         showToast(t('admin.loggedOutToast'));
       } else {
+        closeSettingsSheet();
         openModal();
       }
     });
