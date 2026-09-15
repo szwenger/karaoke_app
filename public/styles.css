@@ -645,6 +645,14 @@ button.settings-row {
   padding-right: 0;
 }
 
+/* .switch-row's own `display: flex` is author CSS and beats the UA's default
+   [hidden] rule (same documented gotcha as #stats-row above) — hide-thumbnails-row
+   is the only .switch-row ever toggled via .hidden in JS, so without this it
+   stayed visible regardless of updateHideThumbnailsRowVisibility(). */
+.switch-row[hidden] {
+  display: none;
+}
+
 /* Custom pill switch built from the native checkbox itself — no extra
    markup, so no JS changes were needed for the seven existing toggles. */
 .switch-row input[type="checkbox"] {
