@@ -128,6 +128,10 @@ containerized).
 - **YouTube download fallback** (`src/youtube.js`, `src/musicbrainz.js`,
   `src/yandexMusic.js`): search-miss fallback, gated by `youtubeDownloadsEnabled` +
   `restrictDownloadsToAdmin`. Full detail: `docs/youtube-fallback.md`.
+- **Duplicate-version detection** (`src/duplicateDetection.js`): fuzzy cross-file grouping of
+  different rips of the same song (distinct from the exact-match dedup above), surfaced as a
+  version-picker popup in search. Gated by `duplicateVersionPicker` (default on). Full
+  detail: `docs/youtube-fallback.md`.
 - **Stats & recommendations** (`src/statsLog.js`): append-only JSONL play log
   (`data/stats-log.jsonl`, not disposable like `.cache/`), gated by `logServerStats`.
   Party/personal stats views gated by `showPartyStats`/`showPersonalStats` (admin opt-in,
