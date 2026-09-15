@@ -31,6 +31,98 @@ authoritative over tags, see the Song index entry in CLAUDE.md, and that doesn't
 a downloaded file). Requires a real identifying `User-Agent` (API policy) and
 Lucene-escapes query values. Never throws — resolves `null` on any failure.
 
+**Real bug found by real test downloads (2026-09-15)**: MusicBrainz enforces ~1 req/sec and
+answers a `503` when exceeded — confirmed empirically (the exact same query that 200s in
+isolation 503s when fired right after another request). That `503` used to be treated
+identically to "no match," so real downloads of hugely popular, obviously-catalogued songs
+(Akon, Sabrina Carpenter) came back with zero MusicBrainz enrichment — not a coverage gap,
+just an unhandled rate limit. Fixed with one retry after a short wait (respects
+`Retry-After` if MusicBrainz sends one, else ~1.1s) — no general backoff/queue library, this
+app makes exactly one of these calls per download.
+
+**Metadata scope (2026-09-15)**: `lookupRecording` now also returns `comment` (a
+`musicbrainz.org/recording/<mbid>` link), `recordingId`, `releaseGroupId`, `releaseId`.
+`releaseGroupId`/`releaseId` aren't tags themselves — they're for `fetchCoverArt` below.
+`comment` exists because mp4's muxer only round-trips a fixed whitelist of tag names
+(confirmed empirically: `country`, `musicbrainz_trackid`, etc. get silently dropped by
+ffmpeg's mov muxer; `title`/`artist`/`album`/`date`/`genre`/`comment` survive) — rather than
+flatten fields that wouldn't survive into the file anyway, the MBID link is a permanent
+breadcrumb a future song-info view could use to pull the rest on demand. Genre/tags/ISRC
+were tried and dropped: MusicBrainz's recording-search response never carries them without
+a second per-recording lookup (`inc=genres+tags+isrcs`), and that second call came back
+empty even for the Beatles' "Hey Jude" — not worth another rate-limited request for a field
+that's realistically always empty.
+
+**Relaxed-match fallback (2026-09-15)**: `lookupRecording`'s strict exact-phrase query can miss
+entirely on a decorated YouTube title even after noise-stripping — confirmed empirically: the
+real recording title for Rihanna's "Umbrella" is literally just "Umbrella", so a Lucene phrase
+query for "Umbrella (Orange Version) ft. JAY-Z" (6 words) can't match a 1-word field *at all*,
+zero results regardless of which words are "extra." When the strict query finds nothing,
+`lookupRecording` now retries with `buildRelaxedQuery` — same strict quoted artist, but the
+title becomes an unquoted, punctuation-stripped term group, which MusicBrainz will match
+loosely. **MusicBrainz's own `score` field is not a safe trust gate for this** — confirmed
+empirically live: `artist:"Rihanna" AND recording:(Some Completely Made Up Nonexistent Song
+Title XYZ123)` returned `score: 100` for "Get Up, Stand Up," a real Rihanna recording that has
+nothing to do with the query. The actual safety net is `titleSimilarity()`: a relaxed match is
+only trusted when the *title MusicBrainz actually returned* shares enough tokens (≥50% of the
+shorter title's tokens, threshold picked with margin around the two real measured cases: 1.0 for
+a genuine match, 0.33 for the confirmed-wrong one) with what was searched for. The artist clause
+is never relaxed — this app already has a confirmed artist from the download modal, a wrong
+artist match would be a much worse failure than a wrong title, and there's no reason to guess at
+the one piece of information that's already certain.
+
+`fetchCoverArt(releaseGroupId, releaseId)` hits the Cover Art Archive (`coverartarchive.org`,
+Internet Archive-run, a separate host from MusicBrainz's own API and not subject to its
+1/sec limit) — release-group front image first, falling back to the specific release's own
+front image. Never throws, same enrichment-only contract. `src/youtube.js`'s
+`applyMetadataTags` attaches the result as a real "attached pic" mjpeg stream (confirmed
+empirically with `ffmpeg -i in.mp4 -i cover.jpg -map 0 -map 1 -c copy -c:v:1 mjpeg
+-disposition:v:1 attached_pic`) rather than leaving it as a sidecar file — this is exactly
+what `src/songIndex.js`'s `buildSongRecord()`/`thumbnails.js` already check for, so a
+downloaded file with real cover art gets a proper album thumbnail instead of a random
+freeze-frame grabbed from the karaoke video itself (the prior fallback). Only attempted for
+a MusicBrainz match (Yandex has no MBIDs to look art up by); a fetch/write/attach failure is
+best-effort and the temp cover file is always cleaned up.
+
+## Artist/Songname swap bug (2026-09-15)
+
+**Real bug found by a real user's library**: duplicate library entries with Artist/Songname
+swapped, traced back to `public/app.js`'s `splitYoutubeTitle()` — a same-tick, no-network
+"Artist - Title" split of the raw YouTube video title, used only to *prefill* the confirm
+modal. YouTube titles don't reliably follow that convention: many "(Official Audio)"-style
+self-uploads use "Title - Artist" instead, and a naive split can't tell the two apart from
+the string alone (`sanitizeFilenameComponent(artist) - sanitizeFilenameComponent(title)`
+then becomes the literal saved filename, baking the swap in permanently). Confirmed against
+a real failing case: "You Owe Me - Malcolm Todd (Official Audio)" naively split to artist
+"You Owe Me", title "Malcolm Todd (Official Audio)".
+
+Fixed with a new `GET /api/youtube/resolve-title?title=&channel=` route (same access gating
+as search — everyone who can search gets a corrected guess, only the actual download stays
+admin-gated), backed by `resolveYoutubeArtistTitle()` in `src/server.js`: tries the naive
+split against MusicBrainz, and if that's not confirmed but the swapped order is, uses that
+instead — confirmed against the real API for the case above (swapped+cleaned query scores
+100, original order finds nothing). The YouTube channel name (often the artist's own
+channel) is a tie-breaker only when MusicBrainz confirms neither order.
+
+Both halves get their trailing "(Official Audio)"/"(Lyrics)"/etc. noise stripped
+(`stripYoutubeNoiseSuffix` in `src/youtube.js`) before being queried *and* before being
+returned — required for either MusicBrainz query to match at all (the real failing title
+above doesn't match MusicBrainz's clean recording title with the suffix left on, in either
+order), and also avoids relocating that noise onto the artist field when the raw halves get
+swapped. `public/app.js`'s `openYoutubeConfirmModal()` calls this endpoint right after the
+synchronous naive prefill and quietly reprefills the fields if it disagrees — best-effort,
+silent (no spinner/note), and only while the fields still hold the untouched naive guess,
+never once the user has started editing.
+
+The same "Artist - Title" split regex and trailing-bracket-suffix stripper are shared with
+`src/songIndex.js`'s filename parsing via the new `src/titleSplit.js` (`splitArtistTitle`,
+`stripTrailingBracketedSuffix`) — same underlying pattern, different keyword lists
+(`KARAOKE_SUFFIX_KEYWORDS` vs `YOUTUBE_NOISE_KEYWORDS`). **Not extended to the local library
+scan itself**: `songIndex.js`'s own known "Title - Artist" ordering ambiguity (see its
+`parseFilename` comment) is a deliberate non-fix for a real reason — validating thousands of
+scanned files against MusicBrainz at 1 req/sec would take hours at boot, unlike the
+YouTube-download path's one interactive lookup per user action.
+
 ## src/yandexMusic.js
 
 Second-choice enrichment, consulted only when MusicBrainz resolves `null` — MusicBrainz's

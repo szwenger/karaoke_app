@@ -8,6 +8,7 @@ const {
   searchYoutube,
   parseSearchLine,
   sanitizeFilenameComponent,
+  stripYoutubeNoiseSuffix,
   downloadYoutubeVideo,
   applyMetadataTags,
 } = require('../src/youtube');
@@ -110,4 +111,42 @@ test('applyMetadataTags resolves false without shelling out when there are no no
 test('applyMetadataTags resolves false when ffmpeg fails, without touching the original file', async () => {
   const execFileImpl = (bin, args, opts, cb) => cb(new Error('ffmpeg failed'));
   assert.equal(await applyMetadataTags('/song.mp4', { artist: 'a-ha' }, { execFileImpl }), false);
+});
+
+test('applyMetadataTags shells out even with no tags when a coverImagePath is given', async () => {
+  let capturedArgs;
+  const execFileImpl = (bin, args, opts, cb) => {
+    capturedArgs = args;
+    cb(null);
+  };
+  await applyMetadataTags('/song.mp4', null, { execFileImpl, coverImagePath: '/cover.jpg' });
+  assert.ok(capturedArgs.includes('/cover.jpg'));
+  assert.ok(capturedArgs.includes('attached_pic'));
+});
+
+test('applyMetadataTags maps the cover image as an attached-pic mjpeg stream alongside the original streams', async () => {
+  let capturedArgs;
+  const execFileImpl = (bin, args, opts, cb) => {
+    capturedArgs = args;
+    cb(null);
+  };
+  await applyMetadataTags('/song.mp4', { artist: 'Akon' }, { execFileImpl, coverImagePath: '/cover.jpg' });
+  const joined = capturedArgs.join(' ');
+  assert.ok(joined.includes('-i /song.mp4 -i /cover.jpg -map 0 -map 1 -c copy -c:v:1 mjpeg -disposition:v:1 attached_pic'));
+  assert.ok(joined.includes('-metadata artist=Akon'));
+});
+
+test('stripYoutubeNoiseSuffix strips "(Official Audio)"-style markers, repeatedly if stacked, and leaves clean titles alone', () => {
+  assert.equal(stripYoutubeNoiseSuffix('You Owe Me'), 'You Owe Me');
+  assert.equal(stripYoutubeNoiseSuffix('Malcolm Todd (Official Audio)'), 'Malcolm Todd');
+  assert.equal(stripYoutubeNoiseSuffix('Some Song [Official Video] (Lyrics)'), 'Some Song');
+});
+
+test('stripYoutubeNoiseSuffix strips a noise bracket even when it is not the last thing in the string', () => {
+  // Real case found live: a real YouTube search result title with trailing
+  // plain text (a "ft." credit) after the noise bracket.
+  assert.equal(
+    stripYoutubeNoiseSuffix('Umbrella (Orange Version) (Official Music Video) ft. JAŸ-Z'),
+    'Umbrella (Orange Version) ft. JAŸ-Z',
+  );
 });

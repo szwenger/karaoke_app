@@ -1079,7 +1079,7 @@ test('POST /api/youtube/download: on success, indexes the song immediately and a
 
       // MusicBrainz enrichment ran against the confirmed artist/title, tagging the downloaded file.
       assert.equal(taggedPath, body.song.filePath);
-      assert.deepEqual(taggedWith, { artist: 'a-ha', title: 'Take on Me', album: 'Hunting High and Low', date: '1985' });
+      assert.deepEqual(taggedWith, { artist: 'a-ha', title: 'Take on Me', album: 'Hunting High and Low', date: '1985', comment: null });
 
       // Filename comes from the sanitized confirmed artist/title, inside karaoke_app-downloads.
       assert.ok(body.song.filePath.includes('karaoke_app-downloads'));
@@ -1122,7 +1122,7 @@ test('POST /api/youtube/download: still tags the file with the confirmed artist/
       // found live: the old code only tagged the file when lookupRecording
       // returned non-null, so an obscure/non-English artist MusicBrainz has
       // no record of came back with zero embedded metadata at all.
-      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: null, date: null });
+      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: null, date: null, comment: null });
     } finally {
       closeServer(server);
     }
@@ -1156,7 +1156,7 @@ test('POST /api/youtube/download: falls back to Yandex Music for enrichment when
       const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'MILKOVSKYI', title: 'Да или' });
       assert.equal(res.status, 201);
       assert.deepEqual(yandexCalledWith, { artist: 'MILKOVSKYI', title: 'Да или' });
-      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: 'Да или', date: '2022' });
+      assert.deepEqual(taggedWith, { artist: 'MILKOVSKYI', title: 'Да или', album: 'Да или', date: '2022', comment: null });
     } finally {
       closeServer(server);
     }
@@ -1222,6 +1222,147 @@ test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, 
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: fetches and attaches cover art when MusicBrainz returns release IDs, then cleans up the temp file', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    let coverArtCalledWith;
+    let taggedCoverPath;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async (artist, title) => ({
+        artist, title, album: 'Hunting High and Low', date: '1985', comment: 'MusicBrainz: https://musicbrainz.org/recording/rec-mbid',
+        recordingId: 'rec-mbid', releaseGroupId: 'rg-mbid', releaseId: 'release-mbid',
+      }),
+      fetchCoverArt: async (releaseGroupId, releaseId) => {
+        coverArtCalledWith = { releaseGroupId, releaseId };
+        return { buffer: Buffer.from('fake-jpeg'), contentType: 'image/jpeg' };
+      },
+      applyMetadataTags: async (filePath, tags, { coverImagePath } = {}) => {
+        taggedCoverPath = coverImagePath;
+        return true;
+      },
+      probe: async () => ({ title: null, artist: null, duration: 225, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(coverArtCalledWith, { releaseGroupId: 'rg-mbid', releaseId: 'release-mbid' });
+      assert.ok(taggedCoverPath && taggedCoverPath.endsWith('.jpg'));
+      // The temp cover file is cleaned up after tagging, not left behind next to the download.
+      await assert.rejects(fs.access(taggedCoverPath));
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: skips the cover art fetch when enrichment has no MusicBrainz release IDs (e.g. Yandex-only match)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    let coverArtCalled = false;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => true,
+      lookupRecording: async () => null,
+      lookupYandexTrack: async (artist, title) => ({ artist, title, album: 'Да или', date: '2022' }),
+      fetchCoverArt: async () => {
+        coverArtCalled = true;
+        return null;
+      },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'MILKOVSKYI', title: 'Да или' });
+      assert.equal(res.status, 201);
+      assert.equal(coverArtCalled, false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET /api/youtube/resolve-title corrects a swapped "Artist - Title" guess when MusicBrainz confirms the swap', async () => {
+  const calls = [];
+  const youtubeDeps = {
+    lookupRecording: async (artist, title) => {
+      calls.push({ artist, title });
+      // Only the swapped, noise-stripped order is "in MusicBrainz's catalog".
+      if (artist === 'Malcolm Todd' && title === 'You Owe Me') return { artist: 'Malcolm Todd', title: 'You Owe Me' };
+      return null;
+    },
+  };
+  const { server, baseUrl } = await startServer({ youtubeDeps });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/resolve-title?title=' + encodeURIComponent('You Owe Me - Malcolm Todd (Official Audio)'));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), { artist: 'Malcolm Todd', title: 'You Owe Me' });
+    // Both orders were tried, noise-suffix-stripped, before falling back to the swap.
+    assert.deepEqual(calls, [
+      { artist: 'You Owe Me', title: 'Malcolm Todd' },
+      { artist: 'Malcolm Todd', title: 'You Owe Me' },
+    ]);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/youtube/resolve-title keeps the naive order when MusicBrainz confirms it directly', async () => {
+  const youtubeDeps = {
+    lookupRecording: async (artist, title) => ({ artist, title }),
+  };
+  const { server, baseUrl } = await startServer({ youtubeDeps });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/resolve-title?title=' + encodeURIComponent('Akon - Lonely (Official Video)'));
+    assert.deepEqual(res.json(), { artist: 'Akon', title: 'Lonely' });
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/youtube/resolve-title falls back to the channel name as artist when MusicBrainz confirms neither order', async () => {
+  const youtubeDeps = { lookupRecording: async () => null };
+  const { server, baseUrl } = await startServer({ youtubeDeps });
+  try {
+    const res = await request(
+      baseUrl, 'GET',
+      '/api/youtube/resolve-title?title=' + encodeURIComponent('Some Obscure Song - Weird Title') + '&channel=' + encodeURIComponent('Some Obscure Song'),
+    );
+    assert.deepEqual(res.json(), { artist: 'Some Obscure Song', title: 'Weird Title' });
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/youtube/resolve-title requires a title and is gated by the youtubeDownloadsEnabled kill switch', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const missingTitle = await request(baseUrl, 'GET', '/api/youtube/resolve-title');
+    assert.equal(missingTitle.status, 400);
+  } finally {
+    closeServer(server);
+  }
+
+  const settings = new Settings();
+  settings.update({ youtubeDownloadsEnabled: false });
+  const { server: server2, baseUrl: baseUrl2 } = await startServer({ settings });
+  try {
+    const res = await request(baseUrl2, 'GET', '/api/youtube/resolve-title?title=x');
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server2);
   }
 });
 
