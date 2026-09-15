@@ -37,6 +37,9 @@ function buildRelaxedQuery(artist, title) {
   return `artist:"${escapeLucene(artist)}" AND recording:(${looseTitleTerms})`;
 }
 
+// Note: a differently-behaved, differently-thresholded normalizeTokens also exists in
+// src/duplicateDetection.js (order-independent Jaccard grouping) — same name, unrelated logic,
+// do not merge them.
 function normalizeTokens(text) {
   return String(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
 }
