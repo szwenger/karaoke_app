@@ -922,6 +922,57 @@ mid-request) — this fix is about the response, not data loss that was never ha
 > currently-unreachable `MEDIA_DIR` instead of going empty. Flagged for later per explicit
 > request ("maybe add a TODO for that") — not built now.
 
+### 9.3 Improve scan-progress readability
+
+> **Reported by the project owner (2026-09-15):** running `launch.bat` against a fresh
+> checkout/worktree (no existing `.cache/song-scan-cache.json` yet, since the scan cache is
+> per-directory, not shared across worktrees — see `src/scanCache.js`) triggers a full,
+> uncached boot-time scan, and the scan-progress output as currently shown is hard to read.
+> Today that's just `console.log('Song index: scanning... <done>/<total> files')`
+> (`src/server.js`'s `buildSongIndex()`), throttled to one line every ~10s, going to whatever
+> currently captures stdout — since section 7.1 above hid the console by default behind the
+> tray app, in normal use that's the redirected `%TEMP%\karaoke-server-stdout.log`, not a
+> visible window at all. Needs a real design pass: candidates include a proper progress
+> indicator in the tray icon/tooltip itself, a lightweight status page the tray's
+> "Open control center" link could show during boot, or at minimum a clearer/less
+> repetitive log format if a log file remains the only place this is visible.
+>
+> **Idea from the project owner (2026-09-15):** a small non-interactable splash/loading
+> window during boot — similar to GIMP's startup splash — showing a progress bar driven by
+> the same `onProgress(done, total)` scan callback `buildSongIndex()` already has
+> (`src/server.js`), closing itself once the scan finishes and the guest webapp/control
+> center browser tab opens. Would need to fit this app's existing tray-hidden-console
+> architecture (section 7.1 above) — likely a small always-on-top WinForms/WPF window
+> spawned by `scripts/tray.ps1` alongside the server process, torn down on the same
+> "server ready" signal that currently triggers the browser auto-open. Not implemented yet
+> — flagging as an open item per explicit request.
+
+### 9.4 Add an "Optimize library" batch thumbnail pre-extraction action
+
+> **Idea from the project owner (2026-09-15):** found while testing the duplicate-version
+> picker (`feature/duplicate-version-detection`) against the real library — opening the picker
+> for a group whose sibling versions had never been shown in search before (so their
+> thumbnails were never lazily extracted/cached yet) was very slow, worse on mobile. Thumbnail
+> extraction (`src/thumbnails.js`'s `ensureThumbnailExtracted()`, a real `ffmpeg` frame-grab)
+> only ever runs lazily today, on first `GET /api/songs/:id/thumbnail` request — before this
+> feature, a duplicate group's non-representative siblings were never requested at all, so this
+> is new load the picker feature introduces. Proposed: a new admin-triggered "Optimize
+> library" action (parallel to the existing "Rescan library" action, §9 above) that batch
+> pre-extracts every song's thumbnail (not just duplicate-group members) in one deliberate run,
+> for an admin willing to do a one-time prep pass ahead of a party instead of hitting
+> lazy-extraction latency live. Full analysis and a proposed endpoint shape in
+> `.superpowers/sdd/duplicate-picker-postship-fixes.md` (Fix F) in the
+> `karaoke_app-dup-detection` worktree.
+
+> **Implemented (2026-09-15, commit `0d44c14` on `feature/duplicate-version-detection`, not yet
+> merged to `main`):** `POST /api/library/optimize` (admin-gated) batch-extracts thumbnails for
+> every song missing one, reusing `ensureThumbnailExtracted()` with the same concurrency cap and
+> throttled progress logging as the boot scan. Wired into the tray menu as "Optimize library
+> (extract thumbnails)", parallel to "Rescan library". Same commit also fixed the picker's
+> file-name display and added drag/swipe scrolling for long names (§9.3-adjacent work, see the
+> worktree's fix plan doc for the full picture — Fix A/B/C there are still open, pending live
+> confirmation of the thumbnail-slowness root cause).
+
 ---
 
 ## 10. Party requests / moderation
