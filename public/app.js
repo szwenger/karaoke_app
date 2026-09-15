@@ -59,6 +59,32 @@
     return songs.find((s) => normalizeForMatch(s.artist) === wantArtist && normalizeForMatch(s.title) === wantTitle) || null;
   }
 
+  // ---- Duplicate-version collapsing (search results only show one card per
+  // group of confident duplicates — see src/duplicateDetection.js and
+  // docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+
+  // Collapses songs sharing a non-null duplicateGroupId down to one
+  // representative per group (whichever one appears first — the list is
+  // already relevance-ordered by Fuse.js server-side), preserving the
+  // relative order of every other song. A no-op when `enabled` is false, so
+  // the setting being off means search behaves exactly as it did before this
+  // feature existed.
+  function collapseDuplicatesForDisplay(songs, enabled) {
+    if (!enabled) return songs;
+    const seenGroupIds = new Set();
+    const result = [];
+    for (const song of songs) {
+      if (!song.duplicateGroupId) {
+        result.push(song);
+        continue;
+      }
+      if (seenGroupIds.has(song.duplicateGroupId)) continue;
+      seenGroupIds.add(song.duplicateGroupId);
+      result.push(song);
+    }
+    return result;
+  }
+
   // mm:ss, used by the desktop now-playing bar's seek readout (see
   // renderNowPlaying below) — the mobile bar has no room for it and never
   // calls this. Floors/clamps so a slightly-stale elapsed computation (the
@@ -151,6 +177,7 @@
       filterKnownSettingsKeys,
       normalizeForMatch,
       findMatchingSong,
+      collapseDuplicatesForDisplay,
     };
     return;
   }

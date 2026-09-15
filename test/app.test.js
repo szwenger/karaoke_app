@@ -14,6 +14,7 @@ const {
   filterKnownSettingsKeys,
   normalizeForMatch,
   findMatchingSong,
+  collapseDuplicatesForDisplay,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -104,4 +105,15 @@ test('findMatchingSong requires both artist and title to match after normalizing
   assert.equal(findMatchingSong(songs, 'The Killers', 'Mr. Brightside (Acoustic)'), null);
   assert.equal(findMatchingSong(songs, 'Someone Else', 'Mr. Brightside'), null);
   assert.equal(findMatchingSong([], 'The Killers', 'Mr. Brightside'), null);
+});
+
+test('collapseDuplicatesForDisplay keeps one representative per duplicate group, in order, and is a no-op when disabled', () => {
+  const songs = [
+    { id: 'a', duplicateGroupId: 'dup-0' },
+    { id: 'b', duplicateGroupId: null },
+    { id: 'c', duplicateGroupId: 'dup-0' },
+    { id: 'd', duplicateGroupId: 'dup-1' },
+  ];
+  assert.deepEqual(collapseDuplicatesForDisplay(songs, true).map((s) => s.id), ['a', 'b', 'd']);
+  assert.deepEqual(collapseDuplicatesForDisplay(songs, false).map((s) => s.id), ['a', 'b', 'c', 'd']);
 });
