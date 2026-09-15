@@ -218,6 +218,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
+      duplicateVersionPicker: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -270,6 +271,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
+      duplicateVersionPicker: true,
     });
 
     ws.close();
