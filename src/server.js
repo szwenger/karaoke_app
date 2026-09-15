@@ -307,7 +307,7 @@ function createApp(
   }));
 
   app.get('/api/songs', (req, res) => {
-    res.json(songIndex.search(req.query.q));
+    res.json(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch));
   });
 
   // Registered BEFORE the /api/songs/:id route below — Express matches in

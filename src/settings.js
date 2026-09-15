@@ -131,6 +131,12 @@ const DEFAULTS = {
   // requests) everywhere. Default on since it's classic behavior to
   // preserve, same shape as duplicateVersionPicker above.
   lazyThumbnailsEnabled: true,
+  // Lets a Latin-letter query match a Cyrillic title/artist via a
+  // precomputed transliterated field (src/transliterate.js, e.g. "Lazarev"
+  // finds "Лазарев") — default ON, same shape as duplicateVersionPicker: it
+  // only helps by default, the escape hatch is turning it off if it ever
+  // produces an unwanted match.
+  russianTransliterationSearch: true,
 };
 
 const VALIDATORS = {
@@ -157,6 +163,7 @@ const VALIDATORS = {
   allowRemoveOwnSong: (v) => typeof v === 'boolean',
   duplicateVersionPicker: (v) => typeof v === 'boolean',
   lazyThumbnailsEnabled: (v) => typeof v === 'boolean',
+  russianTransliterationSearch: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
