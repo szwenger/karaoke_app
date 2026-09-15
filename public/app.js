@@ -421,7 +421,7 @@
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
           ${duplicateBadge}
         </div>
-        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
+        <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(duplicateGroupId ? t('duplicatePicker.title') : t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`;
   }
 
@@ -621,25 +621,27 @@
 
   // ---- Duplicate-version picker (docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md) ----
 
-  // Fetches the full duplicate group for `songId` and renders it as a
-  // pickable list; tapping a candidate queues that specific version. Falls
-  // back to just the tapped song if the group lookup fails or comes back
-  // empty (shouldn't normally happen — a row only gets here because it
-  // already carried a duplicateGroupId — but the modal must still resolve to
-  // something choosable either way).
+  // Monotonically-incrementing token so a slower, superseded fetch (e.g. two
+  // quick taps on different duplicate-group rows) can't overwrite what a
+  // newer tap already resolved.
+  let duplicatePickerRequestId = 0;
+
   async function openDuplicatePickerModal(songId) {
     const modal = document.getElementById('duplicate-picker-modal');
     const list = document.getElementById('duplicate-picker-list');
+    const requestId = ++duplicatePickerRequestId;
     list.innerHTML = '';
     modal.hidden = false;
     let candidates;
     try {
       candidates = await api('GET', `/api/songs/${encodeURIComponent(songId)}/duplicates`);
     } catch (err) {
+      if (requestId !== duplicatePickerRequestId) return; // superseded by a newer tap
+      modal.hidden = true;
       showToast(err.message);
-      candidates = [];
+      return;
     }
-    if (!candidates.length) candidates = state.lastSongs.filter((s) => s.id === songId);
+    if (requestId !== duplicatePickerRequestId) return; // superseded by a newer tap
     list.innerHTML = candidates
       .map(
         (candidate) => `
