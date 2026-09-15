@@ -167,6 +167,20 @@
     </div>
   </div>
 
+  <!-- Duplicate-version picker (docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+       — shown instead of instantly queueing when a search result has other
+       confident duplicates elsewhere in the library (same song, different
+       karaoke channel rip). See openDuplicatePickerModal() in app.js. -->
+  <div id="duplicate-picker-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="duplicatePicker.title">Pick a version</h2>
+      <ul id="duplicate-picker-list" class="song-list"></ul>
+      <div class="modal-actions">
+        <button type="button" id="duplicate-picker-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Generic yes/no confirmation, reused by the two "big" settings changes
        (mode switch, turning off stats logging - see confirmDialog() in
        app.js). Reuses the existing .modal-overlay/.modal/.modal-button
@@ -323,6 +337,10 @@
         <label class="switch-row">
           <span data-i18n="settings.confirmDuplicateQueueAdd">Ask before re-adding an already-queued song</span>
           <input type="checkbox" id="confirm-duplicate-queue-add-checkbox" />
+        </label>
+        <label class="switch-row">
+          <span data-i18n="settings.duplicateVersionPicker">Group duplicate rips, let guests pick a version</span>
+          <input type="checkbox" id="duplicate-version-picker-checkbox" />
         </label>
       </div>
 
