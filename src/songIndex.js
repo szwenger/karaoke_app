@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const Fuse = require('fuse.js');
 const { wrapProbeWithCache } = require('./scanCache');
+const { cyrillicToLatin } = require('./transliterate');
 const { splitArtistTitle, stripTrailingBracketedSuffix } = require('./titleSplit');
 const { groupDuplicates } = require('./duplicateDetection');
 
@@ -225,6 +226,7 @@ async function scanMediaFolder(
 class SongIndex {
   #songs = [];
   #fuse;
+  #fuseWithTranslit;
 
   constructor(songs = []) {
     this.setSongs(songs);
@@ -232,8 +234,19 @@ class SongIndex {
 
   setSongs(songs) {
     const groupIdBySongId = groupDuplicates(songs);
-    this.#songs = songs.map((song) => ({ ...song, duplicateGroupId: groupIdBySongId.get(song.id) || null }));
+    // titleTranslit/artistTranslit (src/transliterate.js) are a no-op
+    // passthrough for already-Latin text, computed once here rather than
+    // per-search — cheap at scan time, and lets the
+    // russianTransliterationSearch setting (src/settings.js) toggle live via
+    // #fuse vs #fuseWithTranslit with no rebuild.
+    this.#songs = songs.map((song) => ({
+      ...song,
+      duplicateGroupId: groupIdBySongId.get(song.id) || null,
+      titleTranslit: cyrillicToLatin(song.title),
+      artistTranslit: cyrillicToLatin(song.artist),
+    }));
     this.#fuse = new Fuse(this.#songs, { keys: ['title', 'artist'], threshold: 0.35 });
+    this.#fuseWithTranslit = new Fuse(this.#songs, { keys: ['title', 'artist', 'titleTranslit', 'artistTranslit'], threshold: 0.35 });
   }
 
   getAll() {
@@ -244,9 +257,13 @@ class SongIndex {
     return this.#songs.find((song) => song.id === id) || null;
   }
 
-  search(query) {
+  // useTranslit (default true, matching settings.js's russianTransliterationSearch
+  // default) lets a Latin-letter query like "Lazarev" fuzzy-match a Cyrillic
+  // title/artist ("Лазарев") via the precomputed translit fields above.
+  search(query, useTranslit = true) {
     if (!query || !query.trim()) return this.#songs;
-    return this.#fuse.search(query).map((result) => result.item);
+    const fuse = useTranslit ? this.#fuseWithTranslit : this.#fuse;
+    return fuse.search(query).map((result) => result.item);
   }
 }
 

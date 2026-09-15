@@ -389,3 +389,13 @@ test('SongIndex.setSongs() fully replaces the index, immediately reflected by se
   assert.equal(index.getById('1'), null);
   assert.equal(index.search('bohemian').length, 0);
 });
+
+test('SongIndex.search matches a Cyrillic artist/title via Latin transliteration by default', () => {
+  const index = new SongIndex([{ id: '1', title: 'Я не робот', artist: 'Лазарев' }]);
+  assert.ok(index.search('Lazarev').some((s) => s.id === '1'));
+});
+
+test('SongIndex.search(query, false) skips transliteration matching', () => {
+  const index = new SongIndex([{ id: '1', title: 'Я не робот', artist: 'Лазарев' }]);
+  assert.equal(index.search('Lazarev', false).length, 0);
+});

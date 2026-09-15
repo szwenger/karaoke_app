@@ -26,6 +26,7 @@ const DEFAULT_STATE = {
   allowRemoveOwnSong: false,
   duplicateVersionPicker: true,
   lazyThumbnailsEnabled: true,
+  russianTransliterationSearch: true,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
