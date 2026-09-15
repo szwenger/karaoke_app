@@ -132,9 +132,15 @@ async function buildSongRecord(mediaDir, filePath, probe, channelOrderOverrides)
   const channel = resolveChannel(relativePath);
   const probed = (await probe(filePath)) || {};
   const filenameGuess = reconcileSwap(parseFilename(filePath), probed, channel, channelOrderOverrides);
+  // Threaded onto the record so thumbnails.js can key its extraction cache on
+  // it (see getThumbnailCachePath) — a file re-tagged with a new embedded
+  // cover changes its mtime, which is what lets a stale extracted-frame
+  // thumbnail get replaced automatically instead of caching forever.
+  const mtimeMs = await fs.stat(filePath).then((s) => s.mtimeMs).catch(() => null);
   return {
     id: makeId(relativePath),
     filePath,
+    mtimeMs,
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
     channel,

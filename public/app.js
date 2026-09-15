@@ -417,16 +417,25 @@
     // lazyThumbnailsEnabled is the worst-case escape hatch (docs/superpowers/sdd
     // post-ship-round2-findings.md §1c) — off skips thumbnail rendering
     // entirely, for a library where extraction-on-first-request tanks search
-    // responsiveness. loading="lazy" defers the browser's own fetch until the
-    // <img> is actually near-viewport, keeping eager off-screen thumbnails
-    // from saturating the 6-connection-per-origin pool the search fetch also
-    // needs.
+    // responsiveness.
+    //
+    // Deliberately eager (plain src=, no loading="lazy", no IntersectionObserver):
+    // a real repro (Ed Sheeran search, left sitting for 5+ minutes, covers never
+    // appeared) traced back to native loading="lazy" reliably never firing for
+    // <img>s inside #search-results, which is itself a scrolling container
+    // (overflow-y: auto, not the document — see styles.css); a hand-rolled
+    // IntersectionObserver replacement had the same real-world failure (still
+    // depends on browser intersection timing this container apparently doesn't
+    // give it). Thumbnails are small (tens of KB, cached to disk after first
+    // extraction) and the server already caps concurrent ffmpeg extractions
+    // (withThumbnailConcurrencyLimit in src/server.js), so eager loading has no
+    // real downside here — just images that reliably show up.
     // onload/onerror add .loaded to stop the CSS pulse (styles.css) — plain
     // inline handlers rather than a JS listener since there's nothing to
     // clean up per-element and this is the one shared render path for every
     // thumbnail in the app (search/queue/recommendations/picker).
     return song.hasThumbnail && state.settings.lazyThumbnailsEnabled && !thumbnailsHiddenLocally()
-      ? `<img class="song-thumb" loading="lazy" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" onerror="this.classList.add('loaded')" />`
+      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" onerror="this.classList.add('loaded')" />`
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
   }
 

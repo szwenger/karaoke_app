@@ -37,7 +37,19 @@ test('saveScanCache then loadScanCache round-trips, creating the directory if ne
 
 test('cacheKeyFor is based on relative path + size + mtime, not any absolute path', () => {
   const stat = { size: 1234, mtimeMs: 1700000000123.7 };
-  assert.equal(cacheKeyFor('Artist - Song.mp4', stat), 'Artist - Song.mp4::1234::1700000000124');
+  assert.match(cacheKeyFor('Artist - Song.mp4', stat), /^Artist - Song\.mp4::1234::1700000000124::v\d+$/);
+});
+
+test('cacheKeyFor changes when the schema version bumps, so a probe-shape change invalidates old entries', () => {
+  // Regression guard for the real bug this schema version exists to prevent:
+  // songIndex.js added thumbnailStreamIndex/videoStreamIndex to ffprobe()'s
+  // return value, but files already in the cache (same size/mtime) kept
+  // cache-hitting the old shape forever, so hasThumbnail silently stayed
+  // false for every song scanned before that change. The version suffix
+  // must actually vary the key, not just be present.
+  const stat = { size: 1234, mtimeMs: 1700000000123.7 };
+  const key = cacheKeyFor('Artist - Song.mp4', stat);
+  assert.notEqual(key, 'Artist - Song.mp4::1234::1700000000124::v1', 'schema version must not silently equal an old/default version');
 });
 
 test('wrapProbeWithCache skips the real probe on a cache hit, including for null results', async () => {

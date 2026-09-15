@@ -14,7 +14,7 @@ test('ensureThumbnailExtracted calls extract and returns the cache path on succe
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
     const calls = [];
-    const song = { id: 'abc123', filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    const song = { id: 'abc123', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
     const extract = async (filePath, streamIndex, outPath) => {
       calls.push([filePath, streamIndex, outPath]);
       await fs.writeFile(outPath, 'fake-jpg-bytes');
@@ -22,21 +22,29 @@ test('ensureThumbnailExtracted calls extract and returns the cache path on succe
     };
 
     const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
-    assert.equal(result, getThumbnailCachePath('abc123', dir));
+    const finalPath = getThumbnailCachePath(song, dir);
+    assert.equal(result, finalPath);
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0], ['/media/Song.mp4', 2, getThumbnailCachePath('abc123', dir)]);
+    // extract writes to a private temp path, not outPath directly (see the
+    // race/corruption comment in thumbnails.js) — ensureThumbnailExtracted renames it
+    // into place afterwards.
+    assert.equal(calls[0][0], '/media/Song.mp4');
+    assert.equal(calls[0][1], 2);
+    assert.notEqual(calls[0][2], finalPath);
+    assert.equal(await fs.readFile(finalPath, 'utf8'), 'fake-jpg-bytes');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
-test('ensureThumbnailExtracted returns null and does not throw when extraction fails', async () => {
+test('ensureThumbnailExtracted returns null, does not throw, and leaves no temp file when extraction fails', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
-    const song = { id: 'no-thumb', filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    const song = { id: 'no-thumb', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
     const extract = async () => false;
     const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
     assert.equal(result, null);
+    assert.deepEqual(await fs.readdir(dir), []);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -46,17 +54,17 @@ test('ensureThumbnailExtracted falls back to the video-frame stream with a seek 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
     const calls = [];
-    const song = { id: 'no-cover', filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
+    const song = { id: 'no-cover', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
     const extract = async (filePath, streamIndex, outPath, opts) => {
-      calls.push([filePath, streamIndex, outPath, opts]);
+      calls.push([filePath, streamIndex, opts]);
       await fs.writeFile(outPath, 'fake-jpg-bytes');
       return true;
     };
 
     const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
-    assert.equal(result, getThumbnailCachePath('no-cover', dir));
+    assert.equal(result, getThumbnailCachePath(song, dir));
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0], ['/media/Song.mp4', 0, getThumbnailCachePath('no-cover', dir), { seekSeconds: 5 }]);
+    assert.deepEqual(calls[0], ['/media/Song.mp4', 0, { seekSeconds: 30 }]);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -66,7 +74,7 @@ test('ensureThumbnailExtracted prefers cover art over the video-frame fallback w
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
     const calls = [];
-    const song = { id: 'has-both', filePath: '/media/Song.mp4', thumbnailStreamIndex: 3, videoStreamIndex: 0 };
+    const song = { id: 'has-both', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 3, videoStreamIndex: 0 };
     const extract = async (filePath, streamIndex, outPath, opts) => {
       calls.push([streamIndex, opts]);
       await fs.writeFile(outPath, 'fake-jpg-bytes');
@@ -75,6 +83,122 @@ test('ensureThumbnailExtracted prefers cover art over the video-frame fallback w
 
     await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
     assert.deepEqual(calls[0], [3, { seekSeconds: null }]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted misses the cache and re-extracts when the file was re-tagged (mtime changed)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const staleSong = { id: 'retagged', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
+    let calls = 0;
+    const staleExtract = async (filePath, streamIndex, outPath) => {
+      calls++;
+      await fs.writeFile(outPath, 'stale-frame-grab');
+      return true;
+    };
+    await ensureThumbnailExtracted(staleSong, { extract: staleExtract, cacheDir: dir });
+    assert.equal(calls, 1);
+
+    // External tool re-tags the file with a real embedded cover — mtime changes,
+    // and a real embedded cover now exists where there was none before.
+    const retaggedSong = { id: 'retagged', mtimeMs: 222, filePath: '/media/Song.mp4', thumbnailStreamIndex: 4, videoStreamIndex: 0 };
+    const freshExtract = async (filePath, streamIndex, outPath) => {
+      calls++;
+      await fs.writeFile(outPath, 'real-embedded-cover');
+      return true;
+    };
+    const result = await ensureThumbnailExtracted(retaggedSong, { extract: freshExtract, cacheDir: dir });
+    assert.equal(calls, 2, 'the mtime change must cause a fresh extraction, not a cache hit');
+    // Filename is stable across re-extractions — only the sidecar meta tracks mtime — so a
+    // rescan doesn't strand old-named cache entries the way an earlier version of this did.
+    assert.equal(result, getThumbnailCachePath(retaggedSong, dir));
+    assert.equal(await fs.readFile(result, 'utf8'), 'real-embedded-cover');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted re-extracts a fallback-frame entry cached at an old seek point', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'sing-king-logo', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
+    let calls = 0;
+    const oldExtract = async (filePath, streamIndex, outPath) => { calls++; await fs.writeFile(outPath, 'old-logo-frame'); return true; };
+    await ensureThumbnailExtracted(song, { extract: oldExtract, cacheDir: dir });
+    assert.equal(calls, 1);
+
+    // Simulate this entry predating the seekSeconds field in the sidecar (mtime-only,
+    // same as every real thumbnail extracted before this change shipped).
+    const metaPath = path.join(dir, `${song.id}.meta.json`);
+    await fs.writeFile(metaPath, JSON.stringify({ mtimeMs: 111 }));
+
+    const freshExtract = async (filePath, streamIndex, outPath, opts) => {
+      calls++;
+      assert.equal(opts.seekSeconds, 30, 'must re-extract at the current seek point, not the stale one');
+      await fs.writeFile(outPath, 'real-frame-past-the-logo');
+      return true;
+    };
+    const result = await ensureThumbnailExtracted(song, { extract: freshExtract, cacheDir: dir });
+    assert.equal(calls, 2, 'a fallback-frame entry with no recorded seekSeconds must be treated as stale, not trusted as-is');
+    assert.equal(await fs.readFile(result, 'utf8'), 'real-frame-past-the-logo');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted trusts a pre-existing cache entry with no sidecar meta (legacy/upgrade case) instead of regenerating it', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'pre-existing', mtimeMs: 999, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    const outPath = getThumbnailCachePath(song, dir);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(outPath, 'thumbnail-cached-before-mtime-tracking-existed');
+    // Deliberately no .meta.json sidecar written — simulates a cache entry created before
+    // this tracking was added.
+
+    let calls = 0;
+    const extract = async () => { calls++; return true; };
+
+    const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir });
+    assert.equal(result, outPath);
+    assert.equal(calls, 0, 'a legacy entry with no sidecar must not trigger a re-extraction');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted does not retry a failed extraction immediately, but does after the cooldown elapses', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'flaky', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    let calls = 0;
+    let shouldSucceed = false;
+    const extract = async (filePath, streamIndex, outPath) => {
+      calls++;
+      if (!shouldSucceed) return false;
+      await fs.writeFile(outPath, 'ok');
+      return true;
+    };
+    let clock = 1_000_000;
+    const now = () => clock;
+
+    const first = await ensureThumbnailExtracted(song, { extract, cacheDir: dir, now });
+    assert.equal(first, null);
+    assert.equal(calls, 1);
+
+    // A second request arrives right away (e.g. a search re-rendering the same result) —
+    // must not spawn another ffmpeg attempt while still within the cooldown.
+    shouldSucceed = true;
+    const second = await ensureThumbnailExtracted(song, { extract, cacheDir: dir, now });
+    assert.equal(second, null);
+    assert.equal(calls, 1, 'a retry within the cooldown window must not call extract again');
+
+    clock += 60_001; // cooldown elapsed
+    const third = await ensureThumbnailExtracted(song, { extract, cacheDir: dir, now });
+    assert.equal(calls, 2, 'a retry after the cooldown must call extract again');
+    assert.equal(third, getThumbnailCachePath(song, dir));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -101,8 +225,8 @@ test('ensureThumbnailExtracted returns null without calling extract when neither
 test('ensureThumbnailExtracted skips re-extraction if the cache file already exists', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
-    const song = { id: 'already-cached', filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
-    const outPath = getThumbnailCachePath(song.id, dir);
+    const song = { id: 'already-cached', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    const outPath = getThumbnailCachePath(song, dir);
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(outPath, 'already-here');
 

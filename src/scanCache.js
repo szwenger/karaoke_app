@@ -21,14 +21,25 @@ async function saveScanCache(cache, cachePath = DEFAULT_CACHE_PATH) {
   await fs.writeFile(cachePath, JSON.stringify(cache), 'utf8');
 }
 
+// Bump whenever songIndex.js's ffprobe() return shape gains/changes a field
+// (e.g. thumbnailStreamIndex/videoStreamIndex, added after this cache had
+// already been populated for real libraries) — otherwise old entries keep
+// cache-hitting forever with the old shape, silently missing the new field
+// (real bug: files scanned before that change never got a thumbnail because
+// `probed.videoStreamIndex` was `undefined` on every cache hit, and nothing
+// about size/mtime ever changes to invalidate it).
+const SCHEMA_VERSION = 2;
+
 // relativePath + size + mtime, not the file's content — content-hashing
 // thousands of media files would defeat the entire point (avoiding
 // expensive I/O). Size+mtime changing is what "the file changed" means
 // here; a file with the same relative path but different size/mtime is
 // treated as a different file — a fresh entry, not an update to a stale one
-// — which correctly triggers a re-probe.
+// — which correctly triggers a re-probe. The schema version is folded in
+// here (not stored as a separate top-level field) so bumping it is a
+// one-line change that transparently invalidates every old entry.
 function cacheKeyFor(relativePath, stat) {
-  return `${relativePath}::${stat.size}::${Math.round(stat.mtimeMs)}`;
+  return `${relativePath}::${stat.size}::${Math.round(stat.mtimeMs)}::v${SCHEMA_VERSION}`;
 }
 
 // Wraps a probe function (see src/songIndex.js's ffprobe) so repeated scans
