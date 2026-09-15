@@ -1416,6 +1416,19 @@ body.downloads-visible .downloads-only {
   background-image: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--bg) 6px 12px);
 }
 
+/* Loading skeleton: pulses while a thumbnail <img> has no image painted yet
+   (see songThumbHtml's onload/onerror in app.js, which adds .loaded to stop
+   it). Once the image paints it's fully opaque, so the animation underneath
+   becomes invisible on its own — no need to remove the class from the DOM. */
+.song-thumb:not(.loaded) {
+  animation: song-thumb-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes song-thumb-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
 .confirm-thumb {
   display: block;
   width: 100%;

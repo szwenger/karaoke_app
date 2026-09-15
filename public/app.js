@@ -216,6 +216,7 @@
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       duplicateVersionPicker: true,
+      lazyThumbnailsEnabled: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -413,8 +414,19 @@
   }
 
   function songThumbHtml(song) {
-    return song.hasThumbnail && !thumbnailsHiddenLocally()
-      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" />`
+    // lazyThumbnailsEnabled is the worst-case escape hatch (docs/superpowers/sdd
+    // post-ship-round2-findings.md §1c) — off skips thumbnail rendering
+    // entirely, for a library where extraction-on-first-request tanks search
+    // responsiveness. loading="lazy" defers the browser's own fetch until the
+    // <img> is actually near-viewport, keeping eager off-screen thumbnails
+    // from saturating the 6-connection-per-origin pool the search fetch also
+    // needs.
+    // onload/onerror add .loaded to stop the CSS pulse (styles.css) — plain
+    // inline handlers rather than a JS listener since there's nothing to
+    // clean up per-element and this is the one shared render path for every
+    // thumbnail in the app (search/queue/recommendations/picker).
+    return song.hasThumbnail && state.settings.lazyThumbnailsEnabled && !thumbnailsHiddenLocally()
+      ? `<img class="song-thumb" loading="lazy" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" onerror="this.classList.add('loaded')" />`
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
   }
 
@@ -568,17 +580,24 @@
   function initSearch() {
     const input = document.getElementById('search-input');
     let debounceTimer = null;
+    // Monotonic token, same pattern as duplicatePickerRequestId above — a
+    // slower/older query's response can otherwise land after a newer one's
+    // and overwrite what's on screen with stale results.
+    let searchRequestId = 0;
 
     async function runSearch() {
       const q = input.value.trim();
+      const requestId = ++searchRequestId;
       if (!q) {
         renderSearchResults([]);
         return;
       }
       try {
         const songs = await api('GET', `/api/songs?q=${encodeURIComponent(q)}`);
+        if (requestId !== searchRequestId) return; // superseded by a newer query
         renderSearchResults(songs);
       } catch (err) {
+        if (requestId !== searchRequestId) return;
         showToast(err.message);
       }
     }
@@ -587,6 +606,14 @@
       clearYoutubeResults(); // stale results for the previous query, not this one
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 250);
+    });
+
+    // type="search" fires this natively on Enter/mobile-keyboard "Go" (and on
+    // the built-in clear-x tap) — skips the debounce wait instead of adding a
+    // manual keydown handler.
+    input.addEventListener('search', () => {
+      clearTimeout(debounceTimer);
+      runSearch();
     });
 
     attachAddToQueueHandler('search-results');
@@ -644,19 +671,23 @@
   async function openDuplicatePickerModal(songId) {
     const modal = document.getElementById('duplicate-picker-modal');
     const list = document.getElementById('duplicate-picker-list');
+    const loading = document.getElementById('duplicate-picker-loading');
     const requestId = ++duplicatePickerRequestId;
     list.innerHTML = '';
+    loading.hidden = false;
     modal.hidden = false;
     let candidates;
     try {
       candidates = await api('GET', `/api/songs/${encodeURIComponent(songId)}/duplicates`);
     } catch (err) {
       if (requestId !== duplicatePickerRequestId) return; // superseded by a newer tap
+      loading.hidden = true;
       modal.hidden = true;
       showToast(err.message);
       return;
     }
     if (requestId !== duplicatePickerRequestId) return; // superseded by a newer tap
+    loading.hidden = true;
     list.innerHTML = candidates
       .map(
         (candidate) => `
@@ -1527,6 +1558,7 @@
     'confirm-duplicate-queue-add-checkbox': 'confirmDuplicateQueueAdd',
     'duplicate-version-picker-checkbox': 'duplicateVersionPicker',
     'allow-hide-thumbnails-checkbox': 'allowHideThumbnailsToggle',
+    'lazy-thumbnails-enabled-checkbox': 'lazyThumbnailsEnabled',
     'log-server-stats-checkbox': 'logServerStats',
     'show-party-stats-checkbox': 'showPartyStats',
     'show-personal-stats-checkbox': 'showPersonalStats',

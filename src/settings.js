@@ -125,6 +125,12 @@ const DEFAULTS = {
   // hatch is turning it off if the fuzzy-matching heuristic misfires on a
   // real library, unlike the opt-in-reveal flags elsewhere in this file.
   duplicateVersionPicker: true,
+  // Worst-case escape hatch for lazy per-song thumbnail extraction
+  // (src/thumbnails.js) tanking search responsiveness on a large library —
+  // off skips thumbnail rendering (and so the extraction-triggering
+  // requests) everywhere. Default on since it's classic behavior to
+  // preserve, same shape as duplicateVersionPicker above.
+  lazyThumbnailsEnabled: true,
 };
 
 const VALIDATORS = {
@@ -150,6 +156,7 @@ const VALIDATORS = {
   requireSingerIdentity: (v) => typeof v === 'boolean',
   allowRemoveOwnSong: (v) => typeof v === 'boolean',
   duplicateVersionPicker: (v) => typeof v === 'boolean',
+  lazyThumbnailsEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
