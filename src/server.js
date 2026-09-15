@@ -331,6 +331,30 @@ function createApp(
     res.json(song);
   });
 
+  // Caps concurrent lazy thumbnail extractions across simultaneous requests
+  // (docs/superpowers/sdd post-ship-round2-findings.md §1b-ii) — a burst of
+  // fresh search results each triggering a first-time extraction could
+  // otherwise spawn an unbounded pile of concurrent ffmpeg processes. Cache
+  // hits (the common case once "Optimize library" has run) resolve almost
+  // instantly even while queued behind slower extractions, so this only
+  // meaningfully throttles genuine first-time extractions.
+  let activeThumbnailExtractions = 0;
+  const thumbnailExtractionQueue = [];
+  function withThumbnailConcurrencyLimit(fn) {
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        activeThumbnailExtractions++;
+        fn().then(resolve, reject).finally(() => {
+          activeThumbnailExtractions--;
+          const next = thumbnailExtractionQueue.shift();
+          if (next) next();
+        });
+      };
+      if (activeThumbnailExtractions < DEFAULT_PROBE_CONCURRENCY) run();
+      else thumbnailExtractionQueue.push(run);
+    });
+  }
+
   // Lazily extracted and cached on first request (see src/thumbnails.js) —
   // most files have no embedded cover art at all (see the Song index notes
   // in CLAUDE.md), so extracting eagerly for every song at scan time would
@@ -338,7 +362,7 @@ function createApp(
   app.get('/api/songs/:id/thumbnail', asyncRoute(async (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song?.hasThumbnail) return res.status(404).end();
-    const thumbPath = await ensureThumbnail(song);
+    const thumbPath = await withThumbnailConcurrencyLimit(() => ensureThumbnail(song));
     if (!thumbPath) return res.status(404).end();
     res.sendFile(thumbPath);
   }));
@@ -665,7 +689,23 @@ function attachWebSocketServer(
     }
   };
 
-  queue.on('change', (snapshot) => broadcast({ type: 'queue', queue: enrichQueueSnapshot(snapshot, songIndex) }));
+  // Reads queue.snapshot() fresh instead of trusting the emitted argument —
+  // load-bearing, not stylistic. orchestrator's own internal 'change'
+  // listener (registered first, at its construction in main()/startServer())
+  // reentrantly calls queue.remove() from inside #tryAdvance() while THIS
+  // listener is still mid-dispatch for the original queue.add() emit. Node's
+  // EventEmitter delivers that nested remove's broadcast first (correct),
+  // then still calls this listener a second time for the original add-emit —
+  // but with the snapshot argument captured back when the item was still
+  // queued, now stale. Broadcasting that stale argument re-added the
+  // already-started song to every client's queue list right after the
+  // nowPlaying broadcast, producing a normal (non-highlighted) queue row for
+  // the song that's already playing (docs/superpowers/sdd
+  // post-ship-round2-findings.md §3 — reproduced in
+  // test/playbackOrchestrator.test.js and test/server.test.js). Reading
+  // current state instead means a "late" redelivery of this listener just
+  // re-broadcasts the same, still-correct snapshot — redundant, never stale.
+  queue.on('change', () => broadcast({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
   playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
   orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));

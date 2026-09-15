@@ -106,6 +106,58 @@ test('adding to an empty queue auto-loads it when auto-advance is on (default)',
   assert.equal(events.at(-1).nowPlaying.songId, 'song-a');
 });
 
+// Root-cause reproduction for a reported bug (docs/superpowers/sdd
+// post-ship-round2-findings.md §3, fixed in src/server.js's queue.on('change')
+// broadcast listener): a queue row for the now-playing song stayed visibly
+// rendered even with the now-playing bar shown, because a WS broadcast
+// listener trusting the *argument* an EventEmitter 'change' listener
+// receives can observe a stale value. Sequence: queue.add() emits 'change'
+// with a snapshot that still includes the item; the orchestrator's own
+// internal listener (registered first, at construction — same order as
+// main()'s real boot) synchronously reenters via #tryAdvance() ->
+// queue.remove() -> a nested 'change' emit with the *correct*, now-empty
+// snapshot, delivered to every listener (including a same-tick queue.on
+// registered here) before the outer emit() call even reaches its second
+// listener. That second listener then finally runs for the ORIGINAL
+// queue.add() emit — with the snapshot argument captured back when the item
+// was still queued, now stale.
+//
+// This asserts the fix pattern: a listener that reads queue.snapshot() fresh
+// at call time (instead of trusting the emitted argument) never observes
+// that stale value, even though it's still invoked twice for one add() — see
+// src/server.js for the real listener using this exact pattern, and
+// test/server.test.js for the same regression guarded end-to-end over a real
+// WebSocket connection.
+test('a queue listener reading queue.snapshot() fresh never sees a stale pre-removal snapshot despite reentrant emits', async () => {
+  const { queue, orchestrator } = setup();
+  const events = [];
+  queue.on('change', () => events.push({ type: 'queue', snapshot: queue.snapshot() }));
+  orchestrator.on('change', (state) => events.push({ type: 'nowPlaying', state }));
+
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r)); // let the async #tryAdvance settle
+
+  // Sanity: this listener really is invoked more than once for the single
+  // add() call (the reentrancy this test is about) — if this ever drops to
+  // 1, the scenario below no longer exercises the hazard at all.
+  assert.ok(events.filter((e) => e.type === 'queue').length >= 2, 'expected at least the nested remove() emit plus the original add() emit to both reach this listener');
+
+  let lastQueueSnapshot = [];
+  let lastNowPlaying = null;
+  for (const event of events) {
+    if (event.type === 'queue') lastQueueSnapshot = event.snapshot;
+    else lastNowPlaying = event.state.nowPlaying;
+    if (lastNowPlaying) {
+      assert.equal(
+        lastQueueSnapshot.some((item) => item.songId === lastNowPlaying.songId),
+        false,
+        'the now-playing song must not still appear in the most recently broadcast queue snapshot',
+      );
+    }
+  }
+  assert.equal(lastNowPlaying?.songId, 'song-a');
+});
+
 test('a second song added while one is playing waits in the queue, not double-loaded', async () => {
   const { mpv, queue, orchestrator } = setup();
   queue.add('song-a');

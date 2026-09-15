@@ -219,6 +219,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
+      lazyThumbnailsEnabled: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -272,6 +273,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
+      lazyThumbnailsEnabled: true,
     });
 
     ws.close();
@@ -443,6 +445,83 @@ test('adding a song auto-loads it via the orchestrator and broadcasts nowPlaying
   }
 });
 
+// Regression test for docs/superpowers/sdd post-ship-round2-findings.md §3:
+// a queue row for the now-playing song stayed visible even with the
+// now-playing bar shown (which suppresses any special queue row entirely —
+// see public/app.js's showNowPlayingRow gate), meaning the client's queue
+// state still listed the started song. Root cause: PlaybackOrchestrator's
+// own internal queue listener (registered first, at construction) reenters
+// queue.remove() from inside #tryAdvance() while this file's 'queue'
+// broadcast listener (src/server.js) is still mid-dispatch for the ORIGINAL
+// queue.add() emit — so that listener gets called a second time with the
+// snapshot argument captured before the removal, now stale. Asserts every
+// broadcast queue message reflects live state: once nowPlaying reports a
+// song, no later queue message may still list it.
+test('adding to an idle, auto-advancing queue never broadcasts a stale queue snapshot that re-lists the now-playing song', async () => {
+  const calls = [];
+  const fakeMpv = new EventEmitter();
+  fakeMpv.setProperty = async () => {};
+  fakeMpv.sendCommand = async (command) => {
+    calls.push(command);
+    return null;
+  };
+  const songIndex = new SongIndex([{ id: 'song-a', filePath: 'C:\\media\\A.mp4', title: 'Song A', artist: 'Artist A' }]);
+  const settings = new Settings();
+  const queue = new Queue();
+  const playback = new PlaybackController(fakeMpv);
+  // Constructed before createApp()/attachWebSocketServer(), same order as
+  // main()'s real boot sequence (src/server.js) — the orchestrator's
+  // internal queue listener must already be registered before this file's
+  // own broadcast listener for the reentrancy this test guards against to
+  // occur at all.
+  const orchestrator = new PlaybackOrchestrator(fakeMpv, queue, songIndex, settings);
+  const app = createApp(queue, songIndex, playback, new AdminAuth(), undefined, settings, orchestrator);
+  const server = http.createServer(app);
+  attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
+  server.listen(0);
+  await once(server, 'listening');
+  const baseUrl = `http://localhost:${server.address().port}`;
+  const wsUrl = `ws://localhost:${server.address().port}`;
+  try {
+    const ws = new WebSocket(wsUrl);
+    const inbox = collectMessages(ws);
+    await once(ws, 'open');
+    await inbox.waitFor(4);
+
+    await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
+    // Deterministic wait, not a fixed sleep: the fix (src/server.js's
+    // queue.on('change') listener) still re-broadcasts one redundant-but-
+    // correct queue snapshot after the reentrant emit this test guards
+    // against (see the comment above) — 4 initial + queue:[] (from the
+    // nested remove) + nowPlaying + queue:[] (redundant re-delivery of the
+    // now-stale-argument listener, now reading live state instead). Waiting
+    // for the exact count instead of a blind timer avoids closing the
+    // connection while the server still has that last write in flight — a
+    // real flakiness source caught here (an intermittent process hang after
+    // all tests passed, traced to this).
+    await inbox.waitFor(7);
+
+    let lastQueueSongIds = [];
+    let nowPlayingSongId = null;
+    for (const msg of inbox.messages.slice(4)) {
+      if (msg.type === 'queue') lastQueueSongIds = msg.queue.map((item) => item.songId);
+      if (msg.type === 'nowPlaying') nowPlayingSongId = msg.nowPlaying?.songId ?? null;
+      if (nowPlayingSongId) {
+        assert.ok(
+          !lastQueueSongIds.includes(nowPlayingSongId),
+          `queue broadcast still lists now-playing song ${nowPlayingSongId} after it started (messages so far: ${JSON.stringify(inbox.messages.slice(4))})`,
+        );
+      }
+    }
+    assert.equal(nowPlayingSongId, 'song-a', 'sanity: the song should actually have started');
+
+    ws.close();
+    await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
 function makeFakeMpv() {
   // A real EventEmitter, not a plain object — the orchestrator subscribes
   // to 'event' on whatever mpv client it's given (see src/mpv.js's real
@@ -603,6 +682,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
+      lazyThumbnailsEnabled: true,
     };
 
     // GET /api/settings is public.
