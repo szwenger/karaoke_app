@@ -1010,6 +1010,85 @@ test('POST /api/youtube/download falls back to a local downloads dir when mediaD
   }
 });
 
+test('POST /api/youtube/download places the file under a sanitized per-channel subfolder', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-channel-'));
+  try {
+    const { server, baseUrl } = await startServer({
+      youtubeDeps: {
+        mediaDir: dir,
+        downloadYoutubeVideo: async (videoId, outPath) => {
+          await fs.writeFile(outPath, 'fake video data');
+          return true;
+        },
+        applyMetadataTags: async () => true,
+        lookupRecording: async () => null,
+        probe: async () => ({}),
+      },
+    });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', {
+        videoId: 'v', artist: 'a-ha', title: 'Take on Me', channel: 'Sing King',
+      });
+      assert.equal(res.status, 201);
+      const files = await fs.readdir(path.join(dir, 'karaoke_app-downloads', 'Sing King'));
+      assert.equal(files.length, 1);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download falls back to a "YouTube" subfolder when no channel is given', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-nochannel-'));
+  try {
+    const { server, baseUrl } = await startServer({
+      youtubeDeps: {
+        mediaDir: dir,
+        downloadYoutubeVideo: async (videoId, outPath) => {
+          await fs.writeFile(outPath, 'fake video data');
+          return true;
+        },
+        applyMetadataTags: async () => true,
+        lookupRecording: async () => null,
+        probe: async () => ({}),
+      },
+    });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      const files = await fs.readdir(path.join(dir, 'karaoke_app-downloads', 'YouTube'));
+      assert.equal(files.length, 1);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("GET /api/songs/:id/duplicates returns every member of the song's duplicate group, empty when it has none or the id is unknown", async () => {
+  const queue = new Queue();
+  const songIndex = new SongIndex();
+  songIndex.setSongs([
+    { id: 'a', title: "Don't Stop Believin'", artist: 'Journey', hasThumbnail: false },
+    { id: 'b', title: 'Journey', artist: "Don't Stop Believin", hasThumbnail: false },
+    { id: 'c', title: 'Dancing Queen', artist: 'ABBA', hasThumbnail: false },
+  ]);
+  const { server, baseUrl } = await startServer({ queue, songIndex });
+  try {
+    const dupRes = await request(baseUrl, 'GET', '/api/songs/a/duplicates');
+    assert.equal(dupRes.status, 200);
+    assert.deepEqual(dupRes.json().map((s) => s.id).sort(), ['a', 'b']);
+
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/songs/c/duplicates')).json(), []);
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/songs/does-not-exist/duplicates')).json(), []);
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('resolveDownloadsRoot falls back to the app-local root when mediaDir is unset or unmounted', async () => {
   const { resolveDownloadsRoot, APP_LOCAL_MEDIA_ROOT } = require('../src/youtube');
   assert.equal(await resolveDownloadsRoot(null), APP_LOCAL_MEDIA_ROOT);
