@@ -715,6 +715,32 @@
     // (rather than re-checking on every keystroke in the editable fields
     // below) since this is a hint, not a guarantee.
     checkForDuplicate(guess.artist, guess.title);
+    refineArtistTitleGuess(guess);
+
+    // splitYoutubeTitle is a same-tick, no-network guess — good for an
+    // instantly-populated modal, but wrong whenever the video title doesn't
+    // actually follow "Artist - Title" (a real bug: many "(Official Audio)"
+    // self-uploads use "Title - Artist" instead, which produced real
+    // swapped-artist/title duplicates in the library — see
+    // src/server.js's resolveYoutubeArtistTitle). This asks the backend to
+    // validate/correct that guess against MusicBrainz, then quietly
+    // reprefills the fields if it disagrees — best-effort and silent (no
+    // spinner/note): only overwrites while the fields still hold the
+    // untouched naive guess, never once the user has started editing.
+    async function refineArtistTitleGuess(naiveGuess) {
+      let resolved;
+      try {
+        resolved = await api('GET', `/api/youtube/resolve-title?title=${encodeURIComponent(result.title)}&channel=${encodeURIComponent(result.channel || '')}`);
+      } catch {
+        return; // best-effort — a failed correction just leaves the naive guess in place
+      }
+      if (!resolved?.artist || !resolved?.title) return;
+      if (resolved.artist === naiveGuess.artist && resolved.title === naiveGuess.title) return;
+      if (artistInput.value !== naiveGuess.artist || titleInput.value !== naiveGuess.title) return;
+      artistInput.value = resolved.artist;
+      titleInput.value = resolved.title;
+      checkForDuplicate(resolved.artist, resolved.title);
+    }
 
     async function checkForDuplicate(artist, title) {
       if (!artist || !title) return;

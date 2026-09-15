@@ -27,9 +27,11 @@ const {
   getDownloadsDir,
   resolveDownloadsRoot,
   sanitizeFilenameComponent,
+  stripYoutubeNoiseSuffix,
 } = require('./youtube');
-const { lookupRecording } = require('./musicbrainz');
+const { lookupRecording, fetchCoverArt } = require('./musicbrainz');
 const { lookupTrack: lookupYandexTrack } = require('./yandexMusic');
+const { splitArtistTitle } = require('./titleSplit');
 const platform = require('../platform');
 const { log } = require('./log');
 
@@ -117,6 +119,61 @@ function asyncRoute(handler) {
   };
 }
 
+const normalizeForCompare = (s) => String(s || '').toLowerCase().trim();
+
+// Backend counterpart to the frontend's synchronous naive guess
+// (public/app.js's splitYoutubeTitle) — corrects it against MusicBrainz when
+// possible. YouTube video titles don't reliably follow "Artist - Title":
+// official-artist self-uploads and "(Official Audio)"-style channels often
+// use "Title - Artist" instead, and a naive split can't tell the two
+// conventions apart from the string alone. This was confirmed as the actual
+// cause of real swapped-artist/title duplicates in the library (a real
+// download landed as "You Owe Me - Malcolm Todd" instead of "Malcolm Todd -
+// You Owe Me"): stripping YouTube noise suffixes ("(Official Audio)" etc,
+// see stripYoutubeNoiseSuffix — required for either order to match at all)
+// and querying MusicBrainz for the swapped order resolves it correctly,
+// confirmed against the real API.
+//
+// Tries the naive split first; if MusicBrainz doesn't confirm it but does
+// confirm the swapped order, uses that instead. The YouTube channel name
+// (often the artist's own channel) is a tie-breaker only when MusicBrainz
+// confirms neither order. Never throws; always resolves *some* guess — same
+// enrichment-only, best-effort contract as lookupRecording itself.
+//
+// Both halves get their trailing "(Official Audio)"-style noise stripped
+// before being returned, not just for the MusicBrainz query — swapping the
+// *raw* halves would otherwise relocate that noise onto whichever field it
+// didn't start on (a real case: "You Owe Me - Malcolm Todd (Official Audio)"
+// naively swaps to artist "Malcolm Todd (Official Audio)", worse than where
+// it started), so the clean version is what both the query and the result
+// use throughout.
+async function resolveYoutubeArtistTitle(rawTitle, channel, lookupRecordingImpl) {
+  const split = splitArtistTitle(rawTitle);
+  if (!split) return { artist: channel || '', title: stripYoutubeNoiseSuffix(rawTitle) };
+
+  const guess = { artist: stripYoutubeNoiseSuffix(split.artist), title: stripYoutubeNoiseSuffix(split.title) };
+  const swapped = { artist: guess.title, title: guess.artist };
+
+  const confirms = (candidateArtist, mbResult) =>
+    mbResult && normalizeForCompare(mbResult.artist) === normalizeForCompare(candidateArtist);
+
+  const mbForGuess = await lookupRecordingImpl(guess.artist, guess.title).catch(() => null);
+  if (confirms(guess.artist, mbForGuess)) return guess;
+
+  const mbForSwapped = await lookupRecordingImpl(swapped.artist, swapped.title).catch(() => null);
+  if (confirms(swapped.artist, mbForSwapped)) return swapped;
+
+  if (channel) {
+    const normalizedChannel = normalizeForCompare(channel);
+    const channelMatches = (artist) => {
+      const normalizedArtist = normalizeForCompare(artist);
+      return normalizedArtist.length > 0 && (normalizedChannel.includes(normalizedArtist) || normalizedArtist.includes(normalizedChannel));
+    };
+    if (channelMatches(swapped.artist) && !channelMatches(guess.artist)) return swapped;
+  }
+  return guess;
+}
+
 function createApp(
   queue,
   songIndex = new SongIndex(),
@@ -138,6 +195,7 @@ function createApp(
     applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
     lookupRecording: lookupRecordingImpl = lookupRecording,
     lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
+    fetchCoverArt: fetchCoverArtImpl = fetchCoverArt,
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
     resolveDownloadsRoot: resolveDownloadsRootImpl = resolveDownloadsRoot,
     probe = ffprobe,
@@ -364,6 +422,18 @@ function createApp(
     res.json({ results, ytDlpAvailable });
   }));
 
+  // Backend correction of the frontend's synchronous naive "Artist - Title"
+  // split (public/app.js's splitYoutubeTitle) — see resolveYoutubeArtistTitle
+  // above for why this exists and what it fixes. Same access gating as
+  // search itself: anyone who can search can get a corrected guess; only the
+  // actual download (below) is admin-gated when restrictDownloadsToAdmin is on.
+  app.get('/api/youtube/resolve-title', requireYoutubeEnabled, asyncRoute(async (req, res) => {
+    const rawTitle = String(req.query.title || '');
+    if (!rawTitle.trim()) return res.status(400).json({ error: 'title is required' });
+    const channel = req.query.channel ? String(req.query.channel) : null;
+    res.json(await resolveYoutubeArtistTitle(rawTitle, channel, lookupRecordingImpl));
+  }));
+
   // Confirmed Artist/Songname from the frontend's confirm modal (see plan.md)
   // are what's actually saved as the filename and the song index's
   // title/artist — MusicBrainz only enriches embedded tags afterward, it
@@ -429,10 +499,31 @@ function createApp(
       // best-effort/never-throwing; either failing or finding nothing just
       // means less enrichment on top of the confirmed-artist/title floor
       // above, never a failed download.
-      let enrichmentTags = await lookupRecordingImpl(artist, title).catch(() => null);
-      if (!enrichmentTags) enrichmentTags = await lookupYandexTrackImpl(artist, title).catch(() => null);
-      const tags = { artist, title, album: null, date: null, ...enrichmentTags };
-      await applyMetadataTagsImpl(outPath, tags).catch(() => {});
+      let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
+      if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
+
+      // artist/title/album/date/comment are the only fields that actually
+      // survive as mp4 container tags (see src/musicbrainz.js) —
+      // recordingId/releaseGroupId/releaseId are MusicBrainz-only IDs, kept
+      // out of the written tags and used below just to fetch cover art.
+      const { recordingId, releaseGroupId, releaseId, ...enrichmentFields } = enrichment || {};
+      const tags = { artist, title, album: null, date: null, comment: null, ...enrichmentFields };
+
+      // Real album art, not just text fields — best-effort, only attempted
+      // when MusicBrainz (not Yandex, which has no MusicBrainz IDs to look
+      // art up by) found a match. A cover-fetch/write/attach failure must
+      // never fail an otherwise-successful download; the temp cover file is
+      // always cleaned up regardless of outcome.
+      let coverImagePath = null;
+      if (releaseGroupId || releaseId) {
+        const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
+        if (cover) {
+          coverImagePath = `${outPath}.cover.tmp${cover.contentType?.includes('png') ? '.png' : '.jpg'}`;
+          await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
+        }
+      }
+      await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => {});
+      if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);

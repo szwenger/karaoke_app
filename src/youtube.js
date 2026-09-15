@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { log } = require('./log');
+const { stripBracketedSuffixesAnywhere } = require('./titleSplit');
 
 // The YouTube-download fallback for songs missing from the local library:
 // search (metadata only, no download) -> admin/user picks one and confirms an
@@ -98,6 +99,30 @@ function searchYoutube(query, { execFileImpl = execFile, limit = 10 } = {}) {
   });
 }
 
+// "(Official Video)"/"(Official Audio)"/"[Lyrics]"-style markers on a raw
+// YouTube video title — stripped for both the MusicBrainz lookup in
+// src/server.js's resolveYoutubeArtistTitle() and, since these become the
+// literal returned/saved title otherwise, its actual result. Matters because
+// these markers are exactly what breaks an otherwise-correct MusicBrainz
+// match: a real example hit this live — the raw title "You Owe Me - Malcolm
+// Todd (Official Audio)" doesn't match MusicBrainz's recording title "You
+// Owe Me" at all with the suffix left on, regardless of which artist/title
+// order is tried. Uses the anywhere-in-string stripper, not just a trailing
+// one — also confirmed live, against a real search result whose noise
+// bracket wasn't the last thing in the string ("Umbrella (Orange Version)
+// (Official Music Video) ft. JAŸ-Z": the trailing "ft. JAŸ-Z" credit text
+// after the last bracket meant an end-anchored stripper never fired at all,
+// so the noise bracket survived into the saved title/filename *and* broke
+// this same title's own MusicBrainz tag/cover-art enrichment on download).
+const YOUTUBE_NOISE_KEYWORDS = [
+  'official video', 'official audio', 'official music video', 'official lyric video',
+  'lyric video', 'lyrics', 'audio', 'video', 'visualizer',
+];
+
+function stripYoutubeNoiseSuffix(text) {
+  return stripBracketedSuffixesAnywhere(text, YOUTUBE_NOISE_KEYWORDS);
+}
+
 // Strips characters Windows (and, for safety, POSIX-hostile ones too) can't
 // have in a filename, trims, and collapses whitespace — the admin-confirmed
 // Artist/Songname are free-text and become the actual saved filename, so
@@ -159,11 +184,24 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}
 // original. A failure here must not undo an otherwise-successful download —
 // callers should treat this as belt-and-suspenders enrichment, matching the
 // pause/loop-file reset philosophy in src/playbackOrchestrator.js.
-async function applyMetadataTags(filePath, tags, { execFileImpl = execFile } = {}) {
+//
+// `coverImagePath` (a real album-cover image already on disk — see
+// src/musicbrainz.js's fetchCoverArt, written out by the caller) gets
+// attached as a proper "attached pic" stream, not just left as a sidecar
+// file — confirmed empirically with the exact ffmpeg idiom below (`-map 0
+// -map 1 -c copy -c:v:1 mjpeg -disposition:v:1 attached_pic`): the result
+// round-trips through ffprobe with `disposition.attached_pic === 1`, which
+// is exactly what src/songIndex.js's buildSongRecord()/thumbnails.js already
+// check for — so a downloaded file with real cover art gets a proper album
+// thumbnail instead of a random freeze-frame grabbed from the karaoke video
+// itself (its actual prior fallback).
+async function applyMetadataTags(filePath, tags, { execFileImpl = execFile, coverImagePath = null } = {}) {
   const entries = Object.entries(tags || {}).filter(([, value]) => value != null);
-  if (!entries.length) return false;
+  if (!entries.length && !coverImagePath) return false;
   const tmpPath = `${filePath}.tagged.tmp${path.extname(filePath)}`;
-  const args = ['-y', '-i', filePath, '-c', 'copy'];
+  const args = ['-y', '-i', filePath];
+  if (coverImagePath) args.push('-i', coverImagePath, '-map', '0', '-map', '1', '-c', 'copy', '-c:v:1', 'mjpeg', '-disposition:v:1', 'attached_pic');
+  else args.push('-c', 'copy');
   for (const [key, value] of entries) args.push('-metadata', `${key}=${value}`);
   args.push(tmpPath);
   const ok = await new Promise((resolve) => {
@@ -191,6 +229,7 @@ module.exports = {
   searchYoutube,
   parseSearchLine,
   sanitizeFilenameComponent,
+  stripYoutubeNoiseSuffix,
   downloadYoutubeVideo,
   applyMetadataTags,
 };

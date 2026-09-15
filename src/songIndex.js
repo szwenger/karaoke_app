@@ -4,34 +4,26 @@ const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const Fuse = require('fuse.js');
 const { wrapProbeWithCache } = require('./scanCache');
+const { splitArtistTitle, stripTrailingBracketedSuffix } = require('./titleSplit');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
 
 // Trailing "(Karaoke Version)" / "(Караоке)" / "[Karaoke]"-style markers:
 // confirmed present on ~97% of a real ~8000-file library sample (Sing King,
 // Kalinka Karaoke), so this isn't a rare edge case — it's the dominant
-// pattern. Strips repeatedly in case more than one such marker is stacked.
+// pattern.
 const KARAOKE_SUFFIX_KEYWORDS = ['karaoke', 'караоке'];
 
 function stripTrailingKaraokeSuffix(text) {
-  let result = text;
-  for (;;) {
-    const match = result.match(/\s*[([]([^()[\]]*)[)\]]\s*$/u);
-    if (!match) return result;
-    const inner = match[1].toLowerCase();
-    if (!KARAOKE_SUFFIX_KEYWORDS.some((kw) => inner.includes(kw))) return result;
-    result = result.slice(0, match.index).trim();
-  }
+  return stripTrailingBracketedSuffix(text, KARAOKE_SUFFIX_KEYWORDS);
 }
 
 // "Artist - Title.ext" is the common karaoke-rip convention; anything else
 // falls back to the whole filename (sans extension) as the title, no artist.
 function parseFilename(filePath) {
   const base = path.basename(filePath, path.extname(filePath));
-  // Require whitespace around the hyphen so a hyphen inside a name (e.g.
-  // "a-ha", "Blink-182") isn't mistaken for the artist/title separator.
-  const match = base.match(/^(.+?)\s+-\s+(.+)$/);
-  if (match) return { artist: match[1].trim(), title: stripTrailingKaraokeSuffix(match[2].trim()) };
+  const split = splitArtistTitle(base);
+  if (split) return { artist: split.artist, title: stripTrailingKaraokeSuffix(split.title) };
   return { artist: null, title: stripTrailingKaraokeSuffix(base.trim()) };
 }
 
