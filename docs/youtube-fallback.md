@@ -182,3 +182,18 @@ Frontend-only, no new routes. Already-in-queue (search tap-to-add) gated by
 (YouTube confirm modal only, always on — guards a real cost, a wasted download) does an
 exact match after normalizing case/punctuation/diacritics against the existing
 `GET /api/songs?q=` results (deliberately not fuzzy — candidates are already Fuse-narrowed).
+
+## Duplicate-version detection + picker (2026-09-15)
+
+Full design: `docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md`.
+Distinct from the "Duplicate detection" section above (that one is exact-match, this one is
+fuzzy cross-file grouping of different rips of the same song). `src/duplicateDetection.js`
+groups songs via order-independent Jaccard token overlap on `artist + title` (handles the
+artist/title-swap issue above by construction — order doesn't matter). Duration is
+deliberately not a correctness gate (channel intro/outro bumpers vary rip-to-rip).
+`SongIndex.setSongs()` attaches the result as `duplicateGroupId` on every song record.
+`channel` (`src/songIndex.js`'s `resolveChannel`) is always the song's nearest containing
+folder — including for YouTube downloads, which now land in
+`karaoke_app-downloads/<channel>/` instead of flat, so the same rule covers every file with
+no new tag or persisted store. Gated end-to-end by `settings.duplicateVersionPicker`
+(default on).
