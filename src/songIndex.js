@@ -212,4 +212,13 @@ class SongIndex {
   }
 }
 
-module.exports = { scanMediaFolder, buildSongRecord, parseFilename, ffprobe, SongIndex, SUPPORTED_EXTENSIONS };
+module.exports = {
+  scanMediaFolder,
+  buildSongRecord,
+  parseFilename,
+  ffprobe,
+  SongIndex,
+  SUPPORTED_EXTENSIONS,
+  mapWithConcurrency,
+  DEFAULT_PROBE_CONCURRENCY,
+};

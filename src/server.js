@@ -6,7 +6,7 @@ const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
 const { spawnMpv } = require('./mpvProcess');
-const { scanMediaFolder, SongIndex, buildSongRecord, ffprobe } = require('./songIndex');
+const { scanMediaFolder, SongIndex, buildSongRecord, ffprobe, mapWithConcurrency, DEFAULT_PROBE_CONCURRENCY } = require('./songIndex');
 const { PlaybackController } = require('./playback');
 const { PlaybackOrchestrator } = require('./playbackOrchestrator');
 const { AdminAuth } = require('./auth');
@@ -392,6 +392,37 @@ function createApp(
     songIndex.setSongs(songs);
     queue.pruneMissingSongs(newIds);
     res.json({ songCount: songs.length, added, removed });
+  }));
+
+  // Admin-only batch thumbnail pre-extraction ("Optimize library"): runs the
+  // exact same ensureThumbnail() every GET /api/songs/:id/thumbnail already
+  // does lazily per-request, but as one deliberate pass over every song
+  // missing a cached thumbnail — for a user willing to wait through a
+  // one-time prep run instead of hitting lazy-extraction latency live
+  // during a party (docs/feedback.md 9.4). Same concurrency cap and
+  // time-throttled progress logging as buildSongIndex()'s scan, so a large
+  // library doesn't look hung.
+  app.post('/api/library/optimize', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const songs = songIndex.getAll().filter((s) => s.hasThumbnail);
+    let lastLogAt = Date.now();
+    let extracted = 0;
+    const results = await mapWithConcurrency(
+      songs,
+      DEFAULT_PROBE_CONCURRENCY,
+      async (song) => {
+        const path = await ensureThumbnail(song);
+        if (path) extracted++;
+        return path;
+      },
+      (done, total) => {
+        const now = Date.now();
+        if (now - lastLogAt >= 10_000 || done === total) {
+          console.log(`Library optimize: extracting thumbnails... ${done}/${total}`);
+          lastLogAt = now;
+        }
+      },
+    );
+    res.json({ songCount: songs.length, extracted, failed: results.length - extracted });
   }));
 
   // Public, same reasoning as GET /api/settings — showPartyStats only gates
