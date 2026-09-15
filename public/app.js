@@ -200,6 +200,7 @@
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
+      duplicateVersionPicker: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -405,12 +406,20 @@
   // Shared markup for a song row with an "add" action — used by both real
   // search results and the recommendation lists below.
   function songItemHtml(song) {
+    // Only surfaced when the setting is on — duplicateGroupId is always
+    // present on the song record itself (src/songIndex.js), the setting
+    // just gates whether the frontend acts on it (see
+    // docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md).
+    const duplicateGroupId = state.settings.duplicateVersionPicker ? song.duplicateGroupId : null;
+    const duplicateAttr = duplicateGroupId ? ` data-duplicate-group-id="${escapeHtml(duplicateGroupId)}"` : '';
+    const duplicateBadge = duplicateGroupId ? `<span class="version-badge">${escapeHtml(t('search.multipleVersions'))}</span>` : '';
     return `
-      <li class="song-item" data-id="${escapeHtml(song.id)}">
+      <li class="song-item" data-id="${escapeHtml(song.id)}"${duplicateAttr}>
         ${songThumbHtml(song)}
         <div class="song-info">
           <div class="song-title">${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+          ${duplicateBadge}
         </div>
         <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`;
@@ -426,6 +435,14 @@
       const li = e.target?.closest?.('.song-item');
       const songId = li?.dataset?.id;
       if (!songId) return;
+      // A collapsed duplicate-group representative opens the version picker
+      // instead of queueing directly (see openDuplicatePickerModal below) —
+      // the actual add-to-queue happens once a specific version is chosen.
+      const duplicateGroupId = li.dataset.duplicateGroupId;
+      if (duplicateGroupId) {
+        openDuplicatePickerModal(songId);
+        return;
+      }
       const btn = li.querySelector('[data-add]');
       if (btn?.dataset?.flashing) return; // already mid-confirmation, ignore extra taps
       try {
@@ -448,7 +465,7 @@
     const noLibraryYoutubeHint = document.getElementById('search-empty-no-library-youtube-hint');
     const youtubePrompt = document.getElementById('youtube-search-prompt');
     const recoContainer = document.getElementById('search-recommendations');
-    list.innerHTML = songs.map(songItemHtml).join('');
+    list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
 
     const query = document.getElementById('search-input').value.trim();
     const hasQuery = query.length > 0;
@@ -530,7 +547,7 @@
     const section = document.getElementById(`reco-${key}`);
     const list = document.getElementById(`reco-${key}-list`);
     section.hidden = songs.length === 0;
-    list.innerHTML = songs.map(songItemHtml).join('');
+    list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
   }
 
   function initSearch() {
@@ -600,6 +617,61 @@
       btn.disabled = false;
       delete btn.dataset.flashing;
     }, 1500);
+  }
+
+  // ---- Duplicate-version picker (docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md) ----
+
+  // Fetches the full duplicate group for `songId` and renders it as a
+  // pickable list; tapping a candidate queues that specific version. Falls
+  // back to just the tapped song if the group lookup fails or comes back
+  // empty (shouldn't normally happen — a row only gets here because it
+  // already carried a duplicateGroupId — but the modal must still resolve to
+  // something choosable either way).
+  async function openDuplicatePickerModal(songId) {
+    const modal = document.getElementById('duplicate-picker-modal');
+    const list = document.getElementById('duplicate-picker-list');
+    list.innerHTML = '';
+    modal.hidden = false;
+    let candidates;
+    try {
+      candidates = await api('GET', `/api/songs/${encodeURIComponent(songId)}/duplicates`);
+    } catch (err) {
+      showToast(err.message);
+      candidates = [];
+    }
+    if (!candidates.length) candidates = state.lastSongs.filter((s) => s.id === songId);
+    list.innerHTML = candidates
+      .map(
+        (candidate) => `
+      <li class="song-item duplicate-picker-item" data-id="${escapeHtml(candidate.id)}">
+        ${songThumbHtml(candidate)}
+        <div class="song-info">
+          <div class="song-title">${escapeHtml(candidate.title)}</div>
+          <div class="song-artist">${escapeHtml(candidate.channel || candidate.artist || '')}</div>
+        </div>
+      </li>`,
+      )
+      .join('');
+  }
+
+  function initDuplicatePicker() {
+    const modal = document.getElementById('duplicate-picker-modal');
+    document.getElementById('duplicate-picker-cancel').addEventListener('click', () => {
+      modal.hidden = true;
+    });
+    document.getElementById('duplicate-picker-list').addEventListener('click', async (e) => {
+      const li = e.target?.closest?.('.duplicate-picker-item');
+      const songId = li?.dataset?.id;
+      if (!songId) return;
+      try {
+        const added = await queueSong(songId);
+        if (!added) return;
+        modal.hidden = true;
+        showToast(t('toast.addedToQueue'));
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
   }
 
   // ---- YouTube download fallback ----
@@ -815,6 +887,7 @@
           videoId: result.videoId,
           artist,
           title,
+          channel: result.channel || null,
           addedBy: profile.name || null,
           avatar: profile.avatar,
           deviceId: getDeviceId(),
@@ -1412,6 +1485,7 @@
     'show-queue-eta-checkbox': 'showQueueEta',
     'show-mode-selector-checkbox': 'showModeSelector',
     'confirm-duplicate-queue-add-checkbox': 'confirmDuplicateQueueAdd',
+    'duplicate-version-picker-checkbox': 'duplicateVersionPicker',
     'allow-hide-thumbnails-checkbox': 'allowHideThumbnailsToggle',
     'log-server-stats-checkbox': 'logServerStats',
     'show-party-stats-checkbox': 'showPartyStats',
@@ -2596,6 +2670,7 @@
     initLanguage();
     initTabs();
     initSearch();
+    initDuplicatePicker();
     initYoutubeSearch();
     initQueue();
     initPlayback();

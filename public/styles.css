@@ -824,6 +824,25 @@ button.settings-row {
   cursor: pointer;
 }
 
+/* "Multiple versions" badge (search results) + the duplicate-picker modal's
+   own candidate list — see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md. */
+.version-badge {
+  display: inline-block;
+  margin-top: 0.15rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+}
+
+#duplicate-picker-list {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
 .modal-error {
   color: var(--danger);
   font-size: 0.85rem;
