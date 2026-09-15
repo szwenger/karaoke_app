@@ -343,6 +343,17 @@ function createApp(
     res.sendFile(thumbPath);
   }));
 
+  // Sibling members of a song's duplicate group (see src/duplicateDetection.js
+  // + src/songIndex.js's SongIndex.setSongs) for the frontend's version
+  // picker — includes the song itself so the frontend can render the whole
+  // group directly from one response. Empty array when the song has no
+  // group (nothing to pick between) or doesn't exist.
+  app.get('/api/songs/:id/duplicates', (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song?.duplicateGroupId) return res.json([]);
+    res.json(songIndex.getAll().filter((s) => s.duplicateGroupId === song.duplicateGroupId));
+  });
+
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
   // a real filesystem/ffprobe operation, not a party-fairness knob). Reuses
   // the same scanMediaFolder + scanCache mechanism buildSongIndex() runs at
@@ -455,7 +466,7 @@ function createApp(
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
-    const { videoId, artist, title, addedBy, avatar, deviceId } = req.body || {};
+    const { videoId, artist, title, channel, addedBy, avatar, deviceId } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
@@ -467,9 +478,17 @@ function createApp(
       // this state, which failed with `ENOENT ... mkdir '\\?'`.
       const effectiveMediaDir = await resolveDownloadsRootImpl(mediaDir);
       const downloadsDir = getDownloadsDir(effectiveMediaDir);
-      await fs.mkdir(downloadsDir, { recursive: true });
+      // Nested one level by channel (sanitized the same way artist/title
+      // are) so "channel = nearest containing folder" (src/songIndex.js's
+      // resolveChannel) is one rule for every file, scanned or downloaded —
+      // see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md.
+      // Falls back to a generic "YouTube" bucket when no channel was sent
+      // (e.g. an older/API-only caller).
+      const channelFolder = sanitizeFilenameComponent(channel || '') || 'YouTube';
+      const downloadDir = path.join(downloadsDir, channelFolder);
+      await fs.mkdir(downloadDir, { recursive: true });
       const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
-      const outPath = path.join(downloadsDir, filename);
+      const outPath = path.join(downloadDir, filename);
 
       const downloaded = await downloadYoutubeVideoImpl(videoId, outPath);
       if (!downloaded) {
