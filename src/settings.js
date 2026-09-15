@@ -119,6 +119,12 @@ const DEFAULTS = {
   // not classic behavior to preserve.
   requireSingerIdentity: false,
   allowRemoveOwnSong: false,
+  // Cross-file "same song, different karaoke channel" duplicate grouping +
+  // picker (see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+  // — default ON since it's meant to help every guest by default; the escape
+  // hatch is turning it off if the fuzzy-matching heuristic misfires on a
+  // real library, unlike the opt-in-reveal flags elsewhere in this file.
+  duplicateVersionPicker: true,
 };
 
 const VALIDATORS = {
@@ -143,6 +149,7 @@ const VALIDATORS = {
   showPersonalStats: (v) => typeof v === 'boolean',
   requireSingerIdentity: (v) => typeof v === 'boolean',
   allowRemoveOwnSong: (v) => typeof v === 'boolean',
+  duplicateVersionPicker: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

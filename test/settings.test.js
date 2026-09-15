@@ -24,6 +24,7 @@ const DEFAULT_STATE = {
   showPersonalStats: false,
   requireSingerIdentity: false,
   allowRemoveOwnSong: false,
+  duplicateVersionPicker: true,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
