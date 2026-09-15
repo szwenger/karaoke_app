@@ -600,6 +600,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
+      duplicateVersionPicker: true,
     };
 
     // GET /api/settings is public.
