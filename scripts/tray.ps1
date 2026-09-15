@@ -233,6 +233,33 @@ function Invoke-RescanLibrary {
     }
 }
 
+function Invoke-OptimizeLibrary {
+    # Same loopback/trustLoopback reasoning as Invoke-RescanLibrary above.
+    # POST /api/library/optimize (src/server.js) runs the same lazy
+    # thumbnail extraction GET /api/songs/:id/thumbnail already does on
+    # first view, but as one batch pass over every song — a one-time prep
+    # run so party-time doesn't hit that extraction latency live
+    # (docs/feedback.md 9.4). Long-running on a large, never-optimized
+    # library (real ffmpeg work per song) - generous timeout, matches the
+    # rescan action's own 300s budget times a rough safety margin.
+    try {
+        $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/optimize" -Method Post -TimeoutSec 1800
+        $icon.ShowBalloonTip(6000, "Karaoke Server", `
+            "Library optimized: $($result.extracted)/$($result.songCount) thumbnail(s) extracted.", `
+            [System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        $message = $_.Exception.Message
+        if ($_.ErrorDetails.Message) {
+            try {
+                $body = $_.ErrorDetails.Message | ConvertFrom-Json
+                if ($body.error) { $message = $body.error }
+            } catch {}
+        }
+        [System.Windows.Forms.MessageBox]::Show("Couldn't optimize the library: $message", `
+            "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
+}
+
 function Open-ConfigFile {
     $configPath = Join-Path $RepoRoot "config.local.json"
     if (-not (Test-Path $configPath)) {
@@ -290,6 +317,7 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open control center", $null, { Invoke-Safely "Open control center" { Open-ControlCenter } })
 [void]$menu.Items.Add("Show admin PIN", $null, { Invoke-Safely "Show admin PIN" { Show-AdminPin } })
 [void]$menu.Items.Add("Rescan library", $null, { Invoke-Safely "Rescan library" { Invoke-RescanLibrary } })
+[void]$menu.Items.Add("Optimize library (extract thumbnails)", $null, { Invoke-Safely "Optimize library" { Invoke-OptimizeLibrary } })
 [void]$menu.Items.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add("Quit", $null, { Invoke-Safely "Quit" { Invoke-Quit } })

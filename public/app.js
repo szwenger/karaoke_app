@@ -85,6 +85,20 @@
     return result;
   }
 
+  // Fix D (docs/feedback.md, duplicate picker post-ship fixes): candidate
+  // rows show the raw file name, not the parsed title — same supported
+  // extensions as src/songIndex.js's SUPPORTED_EXTENSIONS, duplicated here
+  // since this is a browser script with no access to that backend module.
+  // filePath is an OS-native absolute path (Windows-only today, see
+  // CLAUDE.md); split on both separators anyway.
+  const KARAOKE_FILE_EXTENSIONS = ['.mkv', '.mp4', '.m4a'];
+  function deriveFileDisplayName(filePath) {
+    if (!filePath) return '';
+    const base = filePath.split(/[/\\]/).pop() || '';
+    const ext = KARAOKE_FILE_EXTENSIONS.find((e) => base.toLowerCase().endsWith(e));
+    return ext ? base.slice(0, -ext.length) : base;
+  }
+
   // mm:ss, used by the desktop now-playing bar's seek readout (see
   // renderNowPlaying below) — the mobile bar has no room for it and never
   // calls this. Floors/clamps so a slightly-stale elapsed computation (the
@@ -178,6 +192,7 @@
       normalizeForMatch,
       findMatchingSong,
       collapseDuplicatesForDisplay,
+      deriveFileDisplayName,
     };
     return;
   }
@@ -648,12 +663,35 @@
       <li class="song-item duplicate-picker-item" data-id="${escapeHtml(candidate.id)}">
         ${songThumbHtml(candidate)}
         <div class="song-info">
-          <div class="song-title">${escapeHtml(candidate.title)}</div>
+          <div class="song-title duplicate-picker-filename"><span>${escapeHtml(deriveFileDisplayName(candidate.filePath))}</span></div>
           <div class="song-artist">${escapeHtml(candidate.channel || candidate.artist || '')}</div>
         </div>
       </li>`,
       )
       .join('');
+    list.querySelectorAll('.duplicate-picker-filename').forEach(enableDragToScroll);
+  }
+
+  // Long file names (Fix E): overflow-x/white-space in CSS already gives
+  // native touch-swipe on mobile for free. This adds real click-and-drag
+  // scrolling on desktop, since a plain scrollbar isn't what was asked for.
+  function enableDragToScroll(el) {
+    let dragging = false;
+    let startX = 0;
+    let startScroll = 0;
+    el.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      startX = e.clientX;
+      startScroll = el.scrollLeft;
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      el.scrollLeft = startScroll - (e.clientX - startX);
+    });
+    const stop = () => { dragging = false; };
+    el.addEventListener('pointerup', stop);
+    el.addEventListener('pointercancel', stop);
   }
 
   function initDuplicatePicker() {

@@ -1489,6 +1489,36 @@ test('POST /api/library/rescan: admin-gated, adds new files, prunes gone ones an
   }
 });
 
+test('POST /api/library/optimize: admin-gated, extracts thumbnails for songs missing one, skips songs with no thumbnail source', async () => {
+  const songIndex = new SongIndex([
+    { id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+    { id: 'song-b', title: 'Song B', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+    { id: 'song-c', title: 'Song C', artist: null, hasThumbnail: false },
+  ]);
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const extractedFor = [];
+  const ensureThumbnail = async (song) => {
+    extractedFor.push(song.id);
+    return song.id === 'song-b' ? null : `/fake/${song.id}.jpg`;
+  };
+  const { server, baseUrl } = await startServer({ songIndex, adminAuth, ensureThumbnail });
+  try {
+    const unauth = await request(baseUrl, 'POST', '/api/library/optimize', {});
+    assert.equal(unauth.status, 401);
+
+    const res = await request(baseUrl, 'POST', '/api/library/optimize', {}, { token });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), { songCount: 2, extracted: 1, failed: 1 });
+    // Only songs with hasThumbnail=true are attempted — song-c has no
+    // thumbnail source (no cover art, no video stream) so there's nothing
+    // ensureThumbnail could extract; matches the lazy route's own 404.
+    assert.deepEqual(extractedFor.sort(), ['song-a', 'song-b']);
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and does not wipe the existing index', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-missing-'));
   try {

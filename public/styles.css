@@ -843,6 +843,32 @@ button.settings-row {
   overflow-y: auto;
 }
 
+/* Fix E: raw file names can be much longer than a parsed title — instead of
+   truncating/wrapping, let them scroll horizontally. overflow-x: auto alone
+   gives native touch-swipe on mobile; enableDragToScroll (app.js) adds real
+   click-and-drag on desktop. Scrollbar hidden since the drag/swipe gesture
+   is the intended affordance, not a visible track. */
+.duplicate-picker-filename {
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  cursor: grab;
+  scrollbar-width: none;
+}
+
+.duplicate-picker-filename::-webkit-scrollbar {
+  display: none;
+}
+
+.duplicate-picker-filename:active {
+  cursor: grabbing;
+}
+
+.duplicate-picker-filename span {
+  display: inline-block;
+}
+
 .modal-error {
   color: var(--danger);
   font-size: 0.85rem;

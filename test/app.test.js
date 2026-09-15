@@ -15,6 +15,7 @@ const {
   normalizeForMatch,
   findMatchingSong,
   collapseDuplicatesForDisplay,
+  deriveFileDisplayName,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -116,4 +117,12 @@ test('collapseDuplicatesForDisplay keeps one representative per duplicate group,
   ];
   assert.deepEqual(collapseDuplicatesForDisplay(songs, true).map((s) => s.id), ['a', 'b', 'd']);
   assert.deepEqual(collapseDuplicatesForDisplay(songs, false).map((s) => s.id), ['a', 'b', 'c', 'd']);
+});
+
+test('deriveFileDisplayName strips a known extension and keeps just the file name', () => {
+  assert.equal(deriveFileDisplayName('D:\\Karaoke\\Sing King\\Ed Sheeran - Bad Habits.mkv'), 'Ed Sheeran - Bad Habits');
+  assert.equal(deriveFileDisplayName('/media/Sing King/Ed Sheeran - Bad Habits.mp4'), 'Ed Sheeran - Bad Habits');
+  assert.equal(deriveFileDisplayName('Song With No Extension'), 'Song With No Extension');
+  assert.equal(deriveFileDisplayName(''), '');
+  assert.equal(deriveFileDisplayName(null), '');
 });
