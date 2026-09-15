@@ -5,6 +5,29 @@ const os = require('node:os');
 const path = require('node:path');
 const { scanMediaFolder, buildSongRecord, parseFilename, SongIndex } = require('../src/songIndex');
 
+test('buildSongRecord sets channel to the nearest containing folder, null when directly in mediaDir root', async () => {
+  const probe = async () => null;
+  const nested = await buildSongRecord('/media', '/media/Sing King/Queen - Bohemian Rhapsody.mp4', probe);
+  assert.equal(nested.channel, 'Sing King');
+  const root = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', probe);
+  assert.equal(root.channel, null);
+});
+
+test('SongIndex.setSongs attaches duplicateGroupId to near-duplicate songs, null otherwise', () => {
+  const index = new SongIndex();
+  index.setSongs([
+    { id: 'a', title: "Don't Stop Believin'", artist: 'Journey' },
+    { id: 'b', title: 'Journey', artist: "Don't Stop Believin" },
+    { id: 'c', title: 'Dancing Queen', artist: 'ABBA' },
+  ]);
+  const [a, b, c] = index.getAll();
+  assert.ok(a.duplicateGroupId);
+  assert.equal(a.duplicateGroupId, b.duplicateGroupId);
+  assert.equal(c.duplicateGroupId, null);
+  // getById/search return the same enriched records, not the raw input.
+  assert.equal(index.getById('a').duplicateGroupId, a.duplicateGroupId);
+});
+
 test('parseFilename splits "Artist - Title" and falls back to the bare name otherwise', () => {
   assert.deepEqual(parseFilename('/media/Queen - Bohemian Rhapsody.mp4'), {
     artist: 'Queen',

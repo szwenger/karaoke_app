@@ -5,6 +5,7 @@ const { execFile } = require('node:child_process');
 const Fuse = require('fuse.js');
 const { wrapProbeWithCache } = require('./scanCache');
 const { splitArtistTitle, stripTrailingBracketedSuffix } = require('./titleSplit');
+const { groupDuplicates } = require('./duplicateDetection');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
 
@@ -73,6 +74,19 @@ function makeId(relativePath) {
   return crypto.createHash('sha1').update(relativePath).digest('hex').slice(0, 16);
 }
 
+// The song's nearest containing folder under mediaDir — used as the
+// "channel" label for duplicate-version detection (see
+// docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md).
+// A file directly in mediaDir's root (no subfolder) has no channel. Known
+// limitation: a provider folder nested more than one level deep (e.g.
+// "Sing King/2020/Song.mp4") resolves to "2020", not "Sing King" — not
+// observed in this app's real library layout (flat, one folder per
+// provider), not worth guarding against speculatively.
+function resolveChannel(relativePath) {
+  const dir = path.dirname(relativePath);
+  return dir === '.' || dir === '' ? null : path.basename(dir);
+}
+
 // Filename parsing wins over probed tags, not the other way around. Checked
 // against a real ~8000-file library across 3 providers with embedded tags:
 // every one wrote its own brand/channel name as the ARTIST tag ("Musisi
@@ -96,6 +110,7 @@ async function buildSongRecord(mediaDir, filePath, probe) {
     filePath,
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
+    channel: resolveChannel(relativePath),
     duration: probed.duration ?? null,
     // A thumbnail is available if there's embedded cover art OR a real video
     // stream to grab a frame from (see thumbnails.js) — audio-only files
@@ -178,8 +193,9 @@ class SongIndex {
   }
 
   setSongs(songs) {
-    this.#songs = songs;
-    this.#fuse = new Fuse(songs, { keys: ['title', 'artist'], threshold: 0.35 });
+    const groupIdBySongId = groupDuplicates(songs);
+    this.#songs = songs.map((song) => ({ ...song, duplicateGroupId: groupIdBySongId.get(song.id) || null }));
+    this.#fuse = new Fuse(this.#songs, { keys: ['title', 'artist'], threshold: 0.35 });
   }
 
   getAll() {
