@@ -118,10 +118,26 @@ The same "Artist - Title" split regex and trailing-bracket-suffix stripper are s
 `src/songIndex.js`'s filename parsing via the new `src/titleSplit.js` (`splitArtistTitle`,
 `stripTrailingBracketedSuffix`) — same underlying pattern, different keyword lists
 (`KARAOKE_SUFFIX_KEYWORDS` vs `YOUTUBE_NOISE_KEYWORDS`). **Not extended to the local library
-scan itself**: `songIndex.js`'s own known "Title - Artist" ordering ambiguity (see its
-`parseFilename` comment) is a deliberate non-fix for a real reason — validating thousands of
-scanned files against MusicBrainz at 1 req/sec would take hours at boot, unlike the
-YouTube-download path's one interactive lookup per user action.
+scan with a live MusicBrainz lookup**: validating thousands of scanned files against it at 1
+req/sec would take hours at boot, unlike the YouTube-download path's one interactive lookup
+per user action.
+
+### Scan-time swap correction (2026-09-15)
+
+`songIndex.js`'s own known "Title - Artist" ordering ambiguity (see its `parseFilename`
+comment) got a real fix once a real user started running an external tool that rewrites
+embedded ARTIST/TITLE tags on existing library files with actually-reliable values (rather
+than a provider's own brand-name junk, the reason filename parsing was made to win over
+probed tags in the first place). `reconcileSwap()` in `songIndex.js` corroborates, never
+blindly trusts: it only swaps the filename-derived artist/title when the probed tag pair
+matches the filename's two halves in the *opposite* order (order-independent comparison,
+same trick as the duplicate-version detection below) — a brand-name tag that matches neither
+order is still ignored exactly as before. `buildSongRecord()` now also takes an optional
+`channelOrderOverrides` map (`{ "channel folder name": "title-artist" }`, from
+`config.local.json`'s new `channelFilenameOrder` key — see README) as a second-line fallback
+for files with no reliable tags yet (or that will never get any): consulted only when the
+probed-tag check above can't settle it either way, same "don't merge conflicting signals,
+whichever settles it first wins outright" shape as the MusicBrainz→Yandex fallback above.
 
 ## src/yandexMusic.js
 

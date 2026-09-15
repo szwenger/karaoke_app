@@ -99,6 +99,55 @@ test('buildSongRecord falls back to probed tags only when the filename has no se
   assert.equal(song.duration, 123.4);
 });
 
+test('buildSongRecord swaps filename artist/title when probed tags confirm the opposite order', async () => {
+  // The user's real case: "#2Маши - Босая (Караоке).mkv" happened to already be in the
+  // default order, but some providers write "Title - Artist" filenames, e.g. a file named
+  // "Bohemian Rhapsody - Queen (Karaoke).mp4" whose (now-reliable) tags say ARTIST=Queen,
+  // TITLE=Bohemian Rhapsody — the reverse of the naive filename-order guess.
+  const probe = async () => ({ title: 'Bohemian Rhapsody', artist: 'Queen', duration: 123.4 });
+  const song = await buildSongRecord('/media', '/media/Bohemian Rhapsody - Queen (Karaoke).mp4', probe);
+  assert.equal(song.artist, 'Queen');
+  assert.equal(song.title, 'Bohemian Rhapsody');
+});
+
+test('buildSongRecord does not swap when probed tags confirm the filename order is already correct', async () => {
+  const probe = async () => ({ title: 'Bohemian Rhapsody', artist: 'Queen', duration: 123.4 });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', probe);
+  assert.equal(song.artist, 'Queen');
+  assert.equal(song.title, 'Bohemian Rhapsody');
+});
+
+test('buildSongRecord ignores probed tags that match neither filename order (provider brand-name junk)', async () => {
+  const probe = async () => ({ title: 'Wrong - Name (Karaoke Songs)', artist: 'Some Channel', duration: 123.4 });
+  const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', probe);
+  assert.equal(song.artist, 'Queen');
+  assert.equal(song.title, 'Bohemian Rhapsody');
+});
+
+test('buildSongRecord falls back to a channelOrderOverrides entry only when probed tags do not settle it', async () => {
+  const noTags = async () => null;
+  const swapped = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', noTags, {
+    'Musisi Karaoke': 'title-artist',
+  });
+  assert.equal(swapped.artist, 'Queen');
+  assert.equal(swapped.title, 'Bohemian Rhapsody');
+
+  // Untouched channel, or no override configured at all: default order stands.
+  const untouched = await buildSongRecord('/media', '/media/Some Other Channel/Bohemian Rhapsody - Queen.mp4', noTags, {
+    'Musisi Karaoke': 'title-artist',
+  });
+  assert.equal(untouched.artist, 'Bohemian Rhapsody');
+  assert.equal(untouched.title, 'Queen');
+
+  // A confirmed probed tag still wins over a channel override that would otherwise disagree.
+  const confirmed = async () => ({ artist: 'Bohemian Rhapsody', title: 'Queen' });
+  const overridden = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', confirmed, {
+    'Musisi Karaoke': 'title-artist',
+  });
+  assert.equal(overridden.artist, 'Bohemian Rhapsody');
+  assert.equal(overridden.title, 'Queen');
+});
+
 test('buildSongRecord falls back to filename parsing when probing yields nothing', async () => {
   const probe = async () => null;
   const song = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', probe);

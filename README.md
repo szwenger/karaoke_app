@@ -41,6 +41,12 @@ Optional: edit **`config.local.json`** (created from `config.example.json` on fi
 add your hotspot's WiFi name/password, which adds a second, WiFi-join QR code to the TV
 display so guests don't have to type a password.
 
+If one of your library's provider folders names its files "Title - Artist" instead of the
+usual "Artist - Title" (most rips get this right on their own, and a correct pair of
+embedded ARTIST/TITLE tags is detected and corrects it automatically), add it to
+`channelFilenameOrder` in `config.local.json`, keyed by that folder's exact name:
+`"channelFilenameOrder": { "Some Provider Folder": "title-artist" }`.
+
 ## Running it directly (for development)
 
 ```sh

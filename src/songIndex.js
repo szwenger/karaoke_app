@@ -87,30 +87,57 @@ function resolveChannel(relativePath) {
   return dir === '.' || dir === '' ? null : path.basename(dir);
 }
 
+function normalizeForCompare(text) {
+  return String(text || '').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+// Filename ordering isn't consistent across providers — most use
+// "Artist - Title", some use "Title - Artist" — and there's no reliable way
+// to tell which convention a given file follows from the filename alone. Two
+// corroborating signals, tried in order, can: probed tags (when they've been
+// written or corrected by an actually-reliable source, not the provider's
+// original brand-name junk — see the comment above buildSongRecord) and a
+// per-channel override in config.local.json (for files with no reliable tags
+// yet, or that will never have any). Neither is trusted blindly: a tag pair
+// that matches neither the filename order nor its swap (e.g. "Musisi
+// Karaoke" as ARTIST) is noise and is ignored, same as before this existed.
+function reconcileSwap(guess, probed, channel, channelOrderOverrides) {
+  if (!guess.artist) return guess; // filename didn't parse into two segments at all
+  if (probed?.artist && probed?.title) {
+    const gArtist = normalizeForCompare(guess.artist);
+    const gTitle = normalizeForCompare(guess.title);
+    const pArtist = normalizeForCompare(probed.artist);
+    const pTitle = normalizeForCompare(probed.title);
+    const straight = pArtist === gArtist && pTitle === gTitle;
+    const swapped = pArtist === gTitle && pTitle === gArtist;
+    if (straight) return guess;
+    if (swapped) return { artist: guess.title, title: guess.artist };
+  }
+  if (channel && channelOrderOverrides?.[channel] === 'title-artist') {
+    return { artist: guess.title, title: guess.artist };
+  }
+  return guess;
+}
+
 // Filename parsing wins over probed tags, not the other way around. Checked
 // against a real ~8000-file library across 3 providers with embedded tags:
 // every one wrote its own brand/channel name as the ARTIST tag ("Musisi
 // Karaoke", "Karaoke.online") regardless of the actual performer, and TITLE
 // as a verbatim copy of the messy filename. Probed tags are only a fallback
-// for the rare file whose name doesn't parse into "A - B" shape at all.
-//
-// Known limitation, not fixed here: filename ordering itself isn't
-// consistent across providers — most use "Artist - Title", but some
-// (including the two providers above) use "Title - Artist". There's no
-// reliable way to detect which convention a given file follows from the
-// filename alone, so this can mislabel artist vs. title for those providers.
-// Not fixed automatically because a wrong guess is worse than an honest
-// swap, and because it doesn't break search (Fuse.js matches both fields).
-async function buildSongRecord(mediaDir, filePath, probe) {
+// for the rare file whose name doesn't parse into "A - B" shape at all — or,
+// via reconcileSwap() above, a corroborating signal for which of the two
+// filename halves is actually the artist.
+async function buildSongRecord(mediaDir, filePath, probe, channelOrderOverrides) {
   const relativePath = path.relative(mediaDir, filePath);
-  const filenameGuess = parseFilename(filePath);
+  const channel = resolveChannel(relativePath);
   const probed = (await probe(filePath)) || {};
+  const filenameGuess = reconcileSwap(parseFilename(filePath), probed, channel, channelOrderOverrides);
   return {
     id: makeId(relativePath),
     filePath,
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
-    channel: resolveChannel(relativePath),
+    channel,
     duration: probed.duration ?? null,
     // A thumbnail is available if there's embedded cover art OR a real video
     // stream to grab a frame from (see thumbnails.js) — audio-only files
@@ -176,12 +203,17 @@ async function mapWithConcurrency(items, limit, fn, onItemDone) {
 // on a cache hit. Mutated in place; the caller owns loading/saving it.
 async function scanMediaFolder(
   mediaDir,
-  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache } = {},
+  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelOrderOverrides } = {},
 ) {
   const filePaths = await walk(mediaDir);
   onFilesFound?.(filePaths.length);
   const effectiveProbe = cache ? wrapProbeWithCache(probe, cache, mediaDir) : probe;
-  return mapWithConcurrency(filePaths, concurrency, (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe), onProgress);
+  return mapWithConcurrency(
+    filePaths,
+    concurrency,
+    (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe, channelOrderOverrides),
+    onProgress,
+  );
 }
 
 class SongIndex {

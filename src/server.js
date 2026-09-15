@@ -394,7 +394,7 @@ function createApp(
     let songs;
     try {
       const cache = await loadScanCache();
-      songs = await scanMediaFolder(mediaDir, { cache, probe });
+      songs = await scanMediaFolder(mediaDir, { cache, probe, channelOrderOverrides: loadConfig().channelFilenameOrder });
       await saveScanCache(cache);
     } catch (err) {
       // Mirrors buildSongIndex()'s boot-time handling of an unreachable
@@ -914,8 +914,14 @@ async function buildSongIndex() {
     // indistinguishable from a hang — found via real use, not a
     // hypothetical (see plan.md's Interim section).
     let lastLogAt = Date.now();
+    // channelFilenameOrder (config.local.json, e.g. { "Musisi Karaoke": "title-artist" }):
+    // a per-channel-folder override for the rare provider whose filenames run
+    // "Title - Artist" instead of the default "Artist - Title" — see
+    // reconcileSwap() in songIndex.js, which only falls back to this when
+    // probed tags don't already settle it.
     const songs = await scanMediaFolder(mediaDir, {
       cache,
+      channelOrderOverrides: loadConfig().channelFilenameOrder,
       onFilesFound: (total) => {
         console.log(
           `Song index: found ${total} file(s) to scan in ${mediaDir}. ` +
