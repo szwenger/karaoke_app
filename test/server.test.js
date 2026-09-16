@@ -1610,6 +1610,29 @@ test('POST /api/library/optimize: admin-gated, extracts thumbnails for songs mis
   }
 });
 
+test('POST /api/library/optimize: a pre-set cancel flag stops it before extracting anything', async () => {
+  const songIndex = new SongIndex([
+    { id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+  ]);
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const extractedFor = [];
+  const ensureThumbnail = async (song) => {
+    extractedFor.push(song.id);
+    return `/fake/${song.id}.jpg`;
+  };
+  const { server, baseUrl } = await startServer({ songIndex, adminAuth, ensureThumbnail });
+  try {
+    await fs.writeFile(scanStatus.DEFAULT_CANCEL_PATH, '');
+    const res = await request(baseUrl, 'POST', '/api/library/optimize', {}, { token });
+    assert.deepEqual(res.json(), { cancelled: true, songCount: 1, extracted: 0, failed: 0 });
+    assert.deepEqual(extractedFor, []);
+  } finally {
+    closeServer(server);
+    await fs.rm(scanStatus.DEFAULT_CANCEL_PATH, { force: true });
+  }
+});
+
 test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and does not wipe the existing index', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-missing-'));
   try {
