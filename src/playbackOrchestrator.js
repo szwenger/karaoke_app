@@ -300,7 +300,12 @@ class PlaybackOrchestrator extends EventEmitter {
     await this.#refreshIdleScreen();
     if (generation !== this.#intermissionGeneration) return; // cancelled while the loadfile was in flight
 
-    if (seconds >= INTERMISSION_FADE_MIN_SECONDS) {
+    if (this.#settings.getState().intermissionMuted) {
+      // Flat silence for the whole intermission — no fade needed since
+      // there's nothing to ramp to/from. #tryAdvance() unconditionally
+      // resets volume back to full once the next real song loads.
+      await this.#mpv?.setProperty('volume', 0).catch(() => {});
+    } else if (seconds >= INTERMISSION_FADE_MIN_SECONDS) {
       const fadeMs = Math.min(INTERMISSION_FADE_MS, (seconds * 1000) / 2);
       await this.#mpv?.setProperty('volume', 0).catch(() => {});
       this.#fadeVolume(0, MPV_DEFAULT_VOLUME, fadeMs, generation); // fire-and-forget fade in

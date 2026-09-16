@@ -63,6 +63,14 @@ const DEFAULTS = {
   // of). Only takes effect when autoAdvance is also on and the queue
   // actually has a next song — see PlaybackOrchestrator's #startIntermission.
   intermissionSeconds: 0,
+  // Silences the idle screen's baked-in ambient audio bed (see AMBIENT_VOLUME
+  // in src/idleScreen.js) during an intermission instead of fading it in/out
+  // — the bed itself is muxed into the idle video at bake time and isn't
+  // live-editable, but mpv's `volume` property is (same mechanism
+  // #startIntermission's fade already drives), so muting needs no rebake.
+  // Off by default: same classic-behavior-stays-reachable principle as
+  // intermissionSeconds: 0 above.
+  intermissionMuted: false,
   // Whether/how the queue UI shows who added each song (Queue.add's
   // addedBy/avatar fields — see docs/feedback.md 1.1). 'off' (default)
   // keeps the queue exactly as it looked before this feature existed; an
@@ -154,6 +162,7 @@ const VALIDATORS = {
   installBannerEnabled: (v) => typeof v === 'boolean',
   idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
+  intermissionMuted: (v) => typeof v === 'boolean',
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
   showQueueEta: (v) => typeof v === 'boolean',
   showModeSelector: (v) => typeof v === 'boolean',
