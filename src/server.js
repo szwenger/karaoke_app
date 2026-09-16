@@ -395,7 +395,26 @@ function createApp(
     let songs;
     try {
       const cache = await loadScanCache();
-      songs = await scanMediaFolder(mediaDir, { cache, probe, channelOrderOverrides: loadConfig().channelFilenameOrder });
+      let lastSavedAt = Date.now();
+      songs = await scanMediaFolder(mediaDir, {
+        cache,
+        probe,
+        channelOrderOverrides: loadConfig().channelFilenameOrder,
+        isCancelled: scanStatus.isCancelled,
+        onProgress: (done, total) => {
+          scanStatus.writeStatus({ phase: 'Rescanning library...', done, total });
+          // Piggybacks on the same throttle as the progress log below — a
+          // cancelled rescan still keeps whatever files it already
+          // re-probed cached for next time, rather than only saving once
+          // at the very end. Fire-and-forget: the final `await
+          // saveScanCache(cache)` after the loop is the authoritative save.
+          const now = Date.now();
+          if (now - lastSavedAt >= 10_000 || done === total) {
+            lastSavedAt = now;
+            saveScanCache(cache).catch(() => {});
+          }
+        },
+      });
       await saveScanCache(cache);
     } catch (err) {
       // Mirrors buildSongIndex()'s boot-time handling of an unreachable
@@ -408,7 +427,13 @@ function createApp(
       // caching the last few drives' scan results keyed by volume if that's
       // ever needed.
       log.warn(`Library rescan failed to read ${mediaDir}: ${err.message}`);
+      scanStatus.writeStatus({ phase: 'Rescan failed', finished: true, error: err.message });
       return res.status(503).json({ error: `Media folder not reachable: ${mediaDir}` });
+    }
+    if (scanStatus.isCancelled()) {
+      scanStatus.clearCancelFlag();
+      scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
+      return res.json({ cancelled: true, songCount: songIndex.getAll().length });
     }
     const previousIds = new Set(songIndex.getAll().map((s) => s.id));
     const newIds = new Set(songs.map((s) => s.id));
@@ -416,6 +441,7 @@ function createApp(
     const removed = [...previousIds].filter((id) => !newIds.has(id)).length;
     songIndex.setSongs(songs);
     queue.pruneMissingSongs(newIds);
+    scanStatus.writeStatus({ phase: 'Rescan complete', finished: true });
     res.json({ songCount: songs.length, added, removed });
   }));
 
