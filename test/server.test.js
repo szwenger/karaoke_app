@@ -210,11 +210,13 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
       intermissionMuted: false,
+      idleScreenMuted: false,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
+      showAdminPinInQrModal: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -222,7 +224,9 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
-      lazyThumbnailsEnabled: true,
+      thumbnailsEnabled: true,
+      thumbnailExtractionEnabled: true,
+      thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
@@ -266,11 +270,13 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
       intermissionMuted: false,
+      idleScreenMuted: false,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
+      showAdminPinInQrModal: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -278,7 +284,9 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
-      lazyThumbnailsEnabled: true,
+      thumbnailsEnabled: true,
+      thumbnailExtractionEnabled: true,
+      thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
     });
 
@@ -748,11 +756,13 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
       intermissionMuted: false,
+      idleScreenMuted: false,
       singerIdentityDisplay: 'off',
       showQueueEta: false,
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
+      showAdminPinInQrModal: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -760,7 +770,9 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
-      lazyThumbnailsEnabled: true,
+      thumbnailsEnabled: true,
+      thumbnailExtractionEnabled: true,
+      thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
     };
 
@@ -917,6 +929,29 @@ test('GET /api/songs/:id/thumbnail serves the extracted file for a song that has
   }
 });
 
+test('GET /api/songs/:id/thumbnail passes thumbnailExtractionEnabled through to ensureThumbnail as allowExtraction', async () => {
+  const songIndex = new SongIndex([
+    { id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+  ]);
+  const settings = new Settings();
+  const calls = [];
+  const ensureThumbnail = async (song, opts) => {
+    calls.push(opts);
+    return null;
+  };
+  const { server, baseUrl } = await startServer({ songIndex, ensureThumbnail, settings });
+  try {
+    await request(baseUrl, 'GET', '/api/songs/song-a/thumbnail');
+    assert.deepEqual(calls[0], { allowExtraction: true });
+
+    settings.update({ thumbnailExtractionEnabled: false });
+    await request(baseUrl, 'GET', '/api/songs/song-a/thumbnail');
+    assert.deepEqual(calls[1], { allowExtraction: false });
+  } finally {
+    closeServer(server);
+  }
+});
+
 // Regression test for the asyncRoute() wrapper: before it existed, an async
 // route handler that rejected (Express 4 doesn't forward that to error
 // middleware on its own) left the request hanging forever with no response —
@@ -1037,6 +1072,21 @@ test('GET /api/admin/display-info is public and returns the PIN', async () => {
     const res = await request(baseUrl, 'GET', '/api/admin/display-info');
     assert.equal(res.status, 200);
     assert.deepEqual(res.json(), hostInfo);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/admin/display-info omits the PIN once showAdminPinInQrModal is turned off', async () => {
+  const adminAuth = new AdminAuth('4242');
+  const hostInfo = { pin: adminAuth.getPin(), url: 'http://192.168.137.1:3000', qrDataUrl: 'data:image/png;base64,xyz' };
+  const settings = new Settings();
+  const { server, baseUrl } = await startServer({ adminAuth, hostInfo, settings });
+  try {
+    settings.update({ showAdminPinInQrModal: false });
+    const res = await request(baseUrl, 'GET', '/api/admin/display-info');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), { ...hostInfo, pin: null });
   } finally {
     closeServer(server);
   }

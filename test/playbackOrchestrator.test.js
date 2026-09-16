@@ -776,6 +776,37 @@ test('idleScreenMuted silences the idle screen outside of any intermission', asy
   ]);
 });
 
+test('toggling idleScreenMuted while the idle screen is already showing takes effect immediately, both directions', async (t) => {
+  const { mpv, settings, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize(); // auto-advance off, empty queue — falls straight to the idle screen
+  mpv.calls = [];
+
+  settings.update({ idleScreenMuted: true });
+  assert.deepEqual(volumeCalls(mpv), [0], 'muting must apply live, not wait for the next reload');
+
+  settings.update({ idleScreenMuted: false });
+  assert.deepEqual(volumeCalls(mpv), [0, 100], 'unmuting must also apply live');
+});
+
+test('toggling intermissionMuted mid-intermission takes effect immediately, both directions', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 10 }); // no fade-triggering flag yet — plain fade path below
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+  mpv.calls = [];
+
+  settings.update({ intermissionMuted: true });
+  assert.deepEqual(volumeCalls(mpv), [0], 'muting mid-intermission must apply immediately');
+
+  settings.update({ intermissionMuted: false });
+  assert.deepEqual(volumeCalls(mpv), [0, 100], 'unmuting mid-intermission must also apply immediately');
+});
+
 test('idleScreenMuted holds an intermission silent even without intermissionMuted, skipping the fade', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });

@@ -205,7 +205,7 @@
       <h2 data-i18n="qr.title">Scan to join</h2>
       <div id="qr-content" hidden>
         <img id="qr-image" alt="QR code to join" />
-        <div class="qr-pin-block">
+        <div id="qr-pin-block" class="qr-pin-block">
           <span class="qr-pin-label" data-i18n="host.adminPin">Admin PIN</span>
           <span id="qr-pin" class="qr-pin"></span>
         </div>
@@ -336,11 +336,20 @@
         </label>
         <label class="switch-row">
           <div class="option-copy">
-            <span data-i18n="settings.lazyThumbnailsEnabled">Search thumbnails</span>
-            <span class="option-hint" data-i18n="settings.lazyThumbnailsEnabledHint">Turn off if search feels slow on a large library</span>
+            <span data-i18n="settings.thumbnailsEnabled">Song thumbnails</span>
+            <span class="option-hint" data-i18n="settings.thumbnailsEnabledHint">Show a thumbnail for every song, wherever it appears (search, queue, recommendations)</span>
           </div>
-          <input type="checkbox" id="lazy-thumbnails-enabled-checkbox" />
+          <input type="checkbox" id="thumbnails-enabled-checkbox" />
         </label>
+        <div class="settings-subcard" id="thumbnail-extraction-subcard">
+          <label class="switch-row">
+            <div class="option-copy">
+              <span data-i18n="settings.thumbnailExtractionEnabled">Extract new thumbnails on demand</span>
+              <span class="option-hint" data-i18n="settings.thumbnailExtractionEnabledHint">Turn off if search feels slow on a large library — already-extracted thumbnails still show, but a first-time view no longer triggers a live extraction</span>
+            </div>
+            <input type="checkbox" id="thumbnail-extraction-enabled-checkbox" />
+          </label>
+        </div>
         <label class="switch-row">
           <div class="option-copy">
             <span data-i18n="settings.russianTransliterationSearch">Cyrillic-aware search</span>
@@ -385,6 +394,13 @@
             <span class="option-hint" data-i18n="settings.allowHideThumbnailsToggleHint">Lets each guest hide thumbnails on their own device, everywhere they appear, without changing it for anyone else</span>
           </div>
           <input type="checkbox" id="allow-hide-thumbnails-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.showAdminPinInQrModal">Show admin PIN in Scan to join</span>
+            <span class="option-hint" data-i18n="settings.showAdminPinInQrModalHint">The "Scan to join" screen is reachable by every guest, not just an admin — turn off so it shows the QR code only, without also handing out the admin PIN</span>
+          </div>
+          <input type="checkbox" id="show-admin-pin-in-qr-modal-checkbox" />
         </label>
       </div>
 

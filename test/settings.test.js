@@ -27,7 +27,10 @@ const DEFAULT_STATE = {
   requireSingerIdentity: false,
   allowRemoveOwnSong: false,
   duplicateVersionPicker: true,
-  lazyThumbnailsEnabled: true,
+  thumbnailsEnabled: true,
+  thumbnailExtractionEnabled: true,
+  thumbnailExtractionEnabledMemory: true,
+  showAdminPinInQrModal: true,
   russianTransliterationSearch: true,
 };
 
@@ -146,6 +149,29 @@ test('logServerStats defaults to true, showPartyStats/showRecommendations defaul
   assert.throws(() => settings.update({ logServerStats: 'yes' }), RangeError);
   assert.throws(() => settings.update({ showPartyStats: 'yes' }), RangeError);
   assert.throws(() => settings.update({ showRecommendations: 'yes' }), RangeError);
+});
+
+test('turning thumbnailsEnabled off forces thumbnailExtractionEnabled off too, and back on restores its prior value', () => {
+  const settings = new Settings();
+
+  // Off while extraction was on: extraction is force-disabled, not just
+  // greyed out (the one deliberate exception to the usual dependency-card
+  // convention, see settings.js's own comment).
+  settings.update({ thumbnailsEnabled: false });
+  assert.equal(settings.getState().thumbnailExtractionEnabled, false);
+
+  // Back on: restores true, since that's what it was before being forced off.
+  settings.update({ thumbnailsEnabled: true });
+  assert.equal(settings.getState().thumbnailExtractionEnabled, true);
+
+  // An admin had explicitly turned extraction off first, independent of the
+  // parent — off/on the parent again must restore that explicit choice, not
+  // reset to the true default.
+  settings.update({ thumbnailExtractionEnabled: false });
+  settings.update({ thumbnailsEnabled: false });
+  assert.equal(settings.getState().thumbnailExtractionEnabled, false);
+  settings.update({ thumbnailsEnabled: true });
+  assert.equal(settings.getState().thumbnailExtractionEnabled, false);
 });
 
 test('constructor applies valid overrides (e.g. from config.local.json\'s defaultSettings) on top of DEFAULTS', () => {

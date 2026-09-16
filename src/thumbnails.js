@@ -82,7 +82,10 @@ const recentFailures = new Map(); // song.id -> Date.now() it last failed
 // real project .cache/ dir (same pattern as scanMediaFolder's injectable `probe` in
 // src/songIndex.js and scanCache.js's `cachePath`); `now` likewise, so the cooldown above is
 // testable without a real 60s wait.
-async function ensureThumbnailExtracted(song, { extract = extractThumbnail, cacheDir = THUMBNAIL_DIR, now = Date.now } = {}) {
+async function ensureThumbnailExtracted(
+  song,
+  { extract = extractThumbnail, cacheDir = THUMBNAIL_DIR, now = Date.now, allowExtraction = true } = {},
+) {
   const outPath = getThumbnailCachePath(song, cacheDir);
   const metaPath = getThumbnailMetaPath(song, cacheDir);
   // Embedded cover art wins when present; otherwise fall back to a real video
@@ -91,6 +94,12 @@ async function ensureThumbnailExtracted(song, { extract = extractThumbnail, cach
   const streamIndex = song.thumbnailStreamIndex ?? song.videoStreamIndex;
   const cacheHit = await fs.access(outPath).then(() => true, () => false);
   if (cacheHit) {
+    // allowExtraction=false (settings.js's thumbnailExtractionEnabled) means
+    // "don't do new extraction work", not "don't serve what's already
+    // there" — a stale-but-cached frame beats a placeholder, so skip the
+    // staleness re-check entirely rather than invalidating into a miss this
+    // call isn't allowed to fill back in.
+    if (!allowExtraction) return outPath;
     const meta = await readThumbnailMeta(metaPath);
     const mtimeStale = meta != null && song.mtimeMs != null && meta.mtimeMs !== song.mtimeMs;
     // Only meaningful for the fallback-frame path — a cover-art extraction never used
@@ -102,6 +111,7 @@ async function ensureThumbnailExtracted(song, { extract = extractThumbnail, cach
     if (!mtimeStale && !seekStale) return outPath; // no sidecar + cover-art path (legacy/pre-tracking entry) is trusted as-is
     log.info(`[thumbnails] cache stale for ${song.id} (${mtimeStale ? `mtime ${meta.mtimeMs} -> ${song.mtimeMs}` : `seek ${meta?.seekSeconds} -> ${FALLBACK_FRAME_SEEK_SECONDS}`}), re-extracting`);
   }
+  if (!allowExtraction) return null; // no cache yet, and extraction is disabled — nothing to serve
   const lastFailedAt = recentFailures.get(song.id);
   if (lastFailedAt != null && now() - lastFailedAt < FAILURE_COOLDOWN_MS) return null;
   if (streamIndex == null) return null;

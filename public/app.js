@@ -217,7 +217,9 @@
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       duplicateVersionPicker: true,
-      lazyThumbnailsEnabled: true,
+      thumbnailsEnabled: true,
+      thumbnailExtractionEnabled: true,
+      showAdminPinInQrModal: true,
       russianTransliterationSearch: true,
       logServerStats: true,
       showPartyStats: false,
@@ -416,10 +418,13 @@
   }
 
   function songThumbHtml(song) {
-    // lazyThumbnailsEnabled is the worst-case escape hatch (docs/superpowers/sdd
-    // post-ship-round2-findings.md §1c) — off skips thumbnail rendering
-    // entirely, for a library where extraction-on-first-request tanks search
-    // responsiveness.
+    // thumbnailsEnabled (renamed from lazyThumbnailsEnabled) is the global
+    // "no thumbnails at all" switch — off skips rendering entirely. Its
+    // child thumbnailExtractionEnabled (src/settings.js) is the narrower
+    // escape hatch for a library where extraction-on-first-request tanks
+    // search responsiveness: it leaves rendering on but stops the
+    // extraction-on-request that GET /api/songs/:id/thumbnail would
+    // otherwise trigger, entirely server-side (nothing to branch on here).
     //
     // Deliberately eager (plain src=, no loading="lazy", no IntersectionObserver):
     // a real repro (Ed Sheeran search, left sitting for 5+ minutes, covers never
@@ -436,7 +441,7 @@
     // inline handlers rather than a JS listener since there's nothing to
     // clean up per-element and this is the one shared render path for every
     // thumbnail in the app (search/queue/recommendations/picker).
-    return song.hasThumbnail && state.settings.lazyThumbnailsEnabled && !thumbnailsHiddenLocally()
+    return song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally()
       ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" onerror="this.classList.add('loaded')" />`
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
   }
@@ -1570,7 +1575,9 @@
     'confirm-duplicate-queue-add-checkbox': 'confirmDuplicateQueueAdd',
     'duplicate-version-picker-checkbox': 'duplicateVersionPicker',
     'allow-hide-thumbnails-checkbox': 'allowHideThumbnailsToggle',
-    'lazy-thumbnails-enabled-checkbox': 'lazyThumbnailsEnabled',
+    'thumbnails-enabled-checkbox': 'thumbnailsEnabled',
+    'thumbnail-extraction-enabled-checkbox': 'thumbnailExtractionEnabled',
+    'show-admin-pin-in-qr-modal-checkbox': 'showAdminPinInQrModal',
     'russian-transliteration-search-checkbox': 'russianTransliterationSearch',
     'log-server-stats-checkbox': 'logServerStats',
     'idle-screen-muted-checkbox': 'idleScreenMuted',
@@ -1613,6 +1620,7 @@
     setRowDisabled('intermission-subcard', !s.autoAdvance);
     setRowDisabled('intermission-muted-row', !s.autoAdvance || Number(s.intermissionSeconds) === 0);
     setRowDisabled('now-playing-bar-subcard', !s.showNowPlayingBar);
+    setRowDisabled('thumbnail-extraction-subcard', !s.thumbnailsEnabled);
     setRowDisabled('downloads-subcard', !s.youtubeDownloadsEnabled);
     setRowDisabled('stats-subcard', !s.logServerStats);
   }
@@ -2838,6 +2846,10 @@
         const info = await api('GET', '/api/admin/display-info');
         if (info.qrDataUrl) {
           document.getElementById('qr-image').src = info.qrDataUrl;
+          // info.pin is null when an admin turned off showAdminPinInQrModal
+          // (see GET /api/admin/display-info) — hide the block rather than
+          // show an empty PIN.
+          document.getElementById('qr-pin-block').hidden = info.pin == null;
           document.getElementById('qr-pin').textContent = info.pin;
           content.hidden = false;
         } else {

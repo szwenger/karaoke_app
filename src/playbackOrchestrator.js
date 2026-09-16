@@ -129,7 +129,10 @@ class PlaybackOrchestrator extends EventEmitter {
       // Covers idleOverlayTemplate changing live (admin flips rich/minimal
       // in the settings panel) as well as anything else that might affect
       // the panel's content, without needing a dedicated listener per field.
-      if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
+      if (!this.#nowPlaying) {
+        this.#scheduleOverlayRefresh();
+        this.#applyLiveMute();
+      }
     });
   }
 
@@ -300,8 +303,7 @@ class PlaybackOrchestrator extends EventEmitter {
     await this.#refreshIdleScreen();
     if (generation !== this.#intermissionGeneration) return; // cancelled while the loadfile was in flight
 
-    const { intermissionMuted, idleScreenMuted } = this.#settings.getState();
-    if (intermissionMuted || idleScreenMuted) {
+    if (this.#effectiveIntermissionMuted()) {
       // Flat silence for the whole intermission — no fade needed since
       // there's nothing to ramp to/from. #tryAdvance() unconditionally
       // resets volume back to full once the next real song loads. Muted via
@@ -344,9 +346,36 @@ class PlaybackOrchestrator extends EventEmitter {
     for (let i = 1; i <= INTERMISSION_FADE_STEPS; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, durationMs / INTERMISSION_FADE_STEPS));
       if (generation !== this.#intermissionGeneration || !this.#mpv) return;
+      // Mute toggled on live mid-fade (see #applyLiveMute) — hold silent and
+      // stop stepping instead of the next tick talking volume back up. Not
+      // "generation++"-cancelled: that field is shared with the intermission
+      // timer itself (see #startIntermission), so bumping it here would also
+      // skip the eventual #endIntermission() advance.
+      if (this.#effectiveIntermissionMuted()) {
+        await this.#mpv.setProperty('volume', 0).catch(() => {});
+        return;
+      }
       const value = Math.round(from + ((to - from) * i) / INTERMISSION_FADE_STEPS);
       await this.#mpv.setProperty('volume', value).catch(() => {});
     }
+  }
+
+  #effectiveIntermissionMuted() {
+    const { intermissionMuted, idleScreenMuted } = this.#settings.getState();
+    return intermissionMuted || idleScreenMuted;
+  }
+
+  // intermissionMuted/idleScreenMuted used to only be checked when the idle
+  // screen (re)loads (see #refreshIdleScreen below) — flipping either one
+  // while it was already showing silently did nothing until the next
+  // natural reload. Called on every settings change while nothing's playing
+  // so the toggle actually takes effect immediately instead.
+  #applyLiveMute() {
+    if (!this.#idleScreenShowing || !this.#mpv) return;
+    const muted = this.#intermissionTimer
+      ? this.#effectiveIntermissionMuted()
+      : this.#settings.getState().idleScreenMuted;
+    this.#mpv.setProperty('volume', muted ? 0 : MPV_DEFAULT_VOLUME).catch(() => {});
   }
 
   // Loads the generated idle asset (src/idleScreen.js) into mpv so the TV
@@ -377,10 +406,9 @@ class PlaybackOrchestrator extends EventEmitter {
       // idle screen show this class ever triggers: boot, empty queue,
       // auto-advance off, and the initial load #startIntermission also does
       // below (which then layers its own intermissionMuted/fade logic on
-      // top). Re-evaluated only when the idle screen (re)loads, not live
-      // while it's already showing — #idleScreenShowing below short-circuits
-      // a second load, so flipping this setting mid-idle-screen takes effect
-      // on the next natural reload, not instantly.
+      // top). Toggling the setting later while this same idle screen is
+      // still showing is handled live by #applyLiveMute (settings 'change'
+      // listener above), not by another reload.
       if (this.#settings.getState().idleScreenMuted) await this.#mpv.setProperty('volume', 0).catch(() => {});
       this.#idleScreenShowing = true;
       this.#scheduleOverlayRefresh();
@@ -390,7 +418,15 @@ class PlaybackOrchestrator extends EventEmitter {
   }
 
   async #tryAdvance() {
-    if (this.#nowPlaying || !this.#mpv) return;
+    // this.#nowPlaying is deliberately null for the whole duration of an
+    // intermission (see #startIntermission) — without also checking
+    // #intermissionTimer here, anything that re-triggers this while one is
+    // pending (a queue change, or — since the live-mute fix — any settings
+    // change, see #applyLiveMute above) would see "idle, queue non-empty"
+    // and jump straight to the next song, cutting the intermission short.
+    // next()/#endIntermission() both explicitly clear the timer before
+    // calling this, so an intentional skip/natural end still goes through.
+    if (this.#nowPlaying || !this.#mpv || this.#intermissionTimer) return;
     const snapshot = this.#queue.snapshot();
     if (snapshot.length === 0) {
       await this.#refreshIdleScreen();
