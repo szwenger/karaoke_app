@@ -1435,6 +1435,14 @@ main {
   margin-top: 0.9rem;
 }
 
+/* Same flush-against-the-list gotcha as above, but for #search-empty itself:
+   since the YouTube fallback fix, it can now render right after a populated
+   #search-results (the "Search YouTube?" prompt showing alongside real
+   results) instead of only when #search-results is empty. */
+#search-results:not(:empty) + #search-empty {
+  margin-top: 0.9rem;
+}
+
 .youtube-search-prompt {
   margin-top: 0.75rem;
   padding: 0.65rem 1.35rem;

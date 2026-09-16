@@ -1092,6 +1092,24 @@ test('GET /api/admin/display-info omits the PIN once showAdminPinInQrModal is tu
   }
 });
 
+test('GET /api/admin/pin requires admin and ignores showAdminPinInQrModal — the tray menu must still see the real PIN', async () => {
+  const adminAuth = new AdminAuth('4242');
+  const token = adminAuth.login('4242');
+  const settings = new Settings();
+  const { server, baseUrl } = await startServer({ adminAuth, settings });
+  try {
+    const unauthed = await request(baseUrl, 'GET', '/api/admin/pin');
+    assert.equal(unauthed.status, 401);
+
+    settings.update({ showAdminPinInQrModal: false });
+    const res = await request(baseUrl, 'GET', '/api/admin/pin', undefined, { token });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), { pin: '4242' });
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('GET /api/youtube/search is open by default and calls the injected search implementation', async () => {
   let capturedQuery;
   const youtubeDeps = {

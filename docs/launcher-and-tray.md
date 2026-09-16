@@ -50,7 +50,8 @@ one) — see the `$ProgressPreference` bug below.
 Hidden PowerShell process hosting a system-tray `NotifyIcon` for the session. Starts
 `node src/server.js` directly, waits for `http://localhost:<port>/`, opens the
 control-center tab. Menu: **Open control center**, **Show admin PIN** (reads
-`GET /api/admin/display-info` over loopback), **Open config file**, **Quit**.
+`GET /api/admin/pin` over loopback — deliberately not the guest-facing `display-info` route,
+which `showAdminPinInQrModal` can blank out), **Open config file**, **Quit**.
 
 Quit posts a real `WM_CLOSE` to the server's console `hwnd` (falling back to
 `Stop-Process -Force` after 8s) — this is what `src/server.js`'s `SIGHUP` handler turns into
