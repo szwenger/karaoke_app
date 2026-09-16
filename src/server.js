@@ -13,6 +13,7 @@ const { AdminAuth } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
+const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
 const { loadConfig } = require('./config');
@@ -394,7 +395,37 @@ function createApp(
     let songs;
     try {
       const cache = await loadScanCache();
-      songs = await scanMediaFolder(mediaDir, { cache, probe, channelOrderOverrides: loadConfig().channelFilenameOrder });
+      let lastSavedAt = Date.now();
+      songs = await scanMediaFolder(mediaDir, {
+        cache,
+        probe,
+        channelOrderOverrides: loadConfig().channelFilenameOrder,
+        isCancelled: scanStatus.isCancelled,
+        onProgress: (done, total) => {
+          // Throttled to ~10s (matching buildSongIndex()'s own status-write
+          // throttle) rather than firing on every file — a large library
+          // rescan can tick hundreds of times a second, which was hammering
+          // the status file with an unthrottled synchronous write per file.
+          // The final (done === total) tick always writes so the splash
+          // still gets an accurate last update.
+          const now = Date.now();
+          const dueToSave = now - lastSavedAt >= 10_000;
+          if (dueToSave || done === total) {
+            scanStatus.writeStatus({ phase: 'Rescanning library...', done, total });
+          }
+          // Piggybacks on the same throttle — a cancelled rescan still
+          // keeps whatever files it already re-probed cached for next time,
+          // rather than only saving once at the very end. Fire-and-forget:
+          // the final `await saveScanCache(cache)` after the loop is the
+          // authoritative save, so this doesn't also need a done === total
+          // branch (that would just be a redundant concurrent save right at
+          // the end).
+          if (dueToSave) {
+            lastSavedAt = now;
+            saveScanCache(cache).catch(() => {});
+          }
+        },
+      });
       await saveScanCache(cache);
     } catch (err) {
       // Mirrors buildSongIndex()'s boot-time handling of an unreachable
@@ -407,7 +438,13 @@ function createApp(
       // caching the last few drives' scan results keyed by volume if that's
       // ever needed.
       log.warn(`Library rescan failed to read ${mediaDir}: ${err.message}`);
+      scanStatus.writeStatus({ phase: 'Rescan failed', finished: true, error: err.message });
       return res.status(503).json({ error: `Media folder not reachable: ${mediaDir}` });
+    }
+    if (scanStatus.isCancelled()) {
+      scanStatus.clearCancelFlag();
+      scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
+      return res.json({ cancelled: true, songCount: songIndex.getAll().length });
     }
     const previousIds = new Set(songIndex.getAll().map((s) => s.id));
     const newIds = new Set(songs.map((s) => s.id));
@@ -415,6 +452,7 @@ function createApp(
     const removed = [...previousIds].filter((id) => !newIds.has(id)).length;
     songIndex.setSongs(songs);
     queue.pruneMissingSongs(newIds);
+    scanStatus.writeStatus({ phase: 'Rescan complete', finished: true });
     res.json({ songCount: songs.length, added, removed });
   }));
 
@@ -430,7 +468,8 @@ function createApp(
     const songs = songIndex.getAll().filter((s) => s.hasThumbnail);
     let lastLogAt = Date.now();
     let extracted = 0;
-    const results = await mapWithConcurrency(
+    let completed = 0;
+    await mapWithConcurrency(
       songs,
       DEFAULT_PROBE_CONCURRENCY,
       async (song) => {
@@ -439,14 +478,25 @@ function createApp(
         return path;
       },
       (done, total) => {
+        completed = done;
+        // Throttled to ~10s, same reasoning as the rescan route above —
+        // only the periodic/final tick writes status, not every song.
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
+          scanStatus.writeStatus({ phase: 'Optimizing library...', done, total });
           console.log(`Library optimize: extracting thumbnails... ${done}/${total}`);
           lastLogAt = now;
         }
       },
+      scanStatus.isCancelled,
     );
-    res.json({ songCount: songs.length, extracted, failed: results.length - extracted });
+    if (scanStatus.isCancelled()) {
+      scanStatus.clearCancelFlag();
+      scanStatus.writeStatus({ phase: 'Optimize cancelled', finished: true });
+      return res.json({ cancelled: true, songCount: songs.length, extracted, failed: completed - extracted });
+    }
+    scanStatus.writeStatus({ phase: 'Optimize complete', finished: true });
+    res.json({ songCount: songs.length, extracted, failed: completed - extracted });
   }));
 
   // Public, same reasoning as GET /api/settings — showPartyStats only gates
@@ -893,10 +943,11 @@ async function startMpv() {
 // question (fixed OS convention vs. first-run config UI) — there's no
 // frontend yet to drive a config step, so an env var is the simplest thing
 // that lets Phase 2 be testable end to end. Revisit once Phase 3 lands.
-async function buildSongIndex() {
+async function buildSongIndex({ statusPath } = {}) {
   const mediaDir = process.env.MEDIA_DIR;
   if (!mediaDir) {
     log.warn('MEDIA_DIR not set — starting with an empty song index.');
+    scanStatus.writeStatus({ phase: 'No media folder configured — starting with an empty library.' }, statusPath);
     return new SongIndex();
   }
   try {
@@ -928,11 +979,13 @@ async function buildSongIndex() {
             'Large libraries can take several minutes on first scan — this is normal ' +
             '(progress logs every ~10s below); repeat scans of the same files are much faster.',
         );
+        scanStatus.writeStatus({ phase: 'Scanning library...', done: 0, total }, statusPath);
       },
       onProgress: (done, total) => {
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
           console.log(`Song index: scanning... ${done}/${total} files`);
+          scanStatus.writeStatus({ phase: 'Scanning library...', done, total }, statusPath);
           lastLogAt = now;
         }
       },
@@ -942,6 +995,7 @@ async function buildSongIndex() {
     return new SongIndex(songs);
   } catch (err) {
     log.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
+    scanStatus.writeStatus({ phase: `Library scan failed: ${err.message}` }, statusPath);
     return new SongIndex();
   }
 }
@@ -980,6 +1034,7 @@ async function main() {
   if (!hasYtDlp) {
     log.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
   }
+  scanStatus.writeStatus({ phase: 'Starting mpv...' });
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
   // trustLoopback: true is what makes the host's own control-center tab
@@ -1052,6 +1107,7 @@ async function main() {
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
+  scanStatus.writeStatus({ phase: 'Starting web server...' });
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
     console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);

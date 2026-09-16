@@ -946,6 +946,11 @@ mid-request) — this fix is about the response, not data loss that was never ha
 > spawned by `scripts/tray.ps1` alongside the server process, torn down on the same
 > "server ready" signal that currently triggers the browser auto-open. Not implemented yet
 > — flagging as an open item per explicit request.
+>
+> **Implemented (2026-09-16):** a borderless splash window (see
+> `docs/superpowers/specs/2026-09-15-boot-scan-splash-design.md`) now shows live phase text
+> and a progress bar for boot, rescan, and optimize, with a working Cancel button for all
+> three.
 
 ### 9.4 Add an "Optimize library" batch thumbnail pre-extraction action
 
@@ -972,6 +977,11 @@ mid-request) — this fix is about the response, not data loss that was never ha
 > file-name display and added drag/swipe scrolling for long names (§9.3-adjacent work, see the
 > worktree's fix plan doc for the full picture — Fix A/B/C there are still open, pending live
 > confirmation of the thumbnail-slowness root cause).
+>
+> **Implemented (2026-09-16):** a borderless splash window (see
+> `docs/superpowers/specs/2026-09-15-boot-scan-splash-design.md`) now shows live phase text
+> and a progress bar for boot, rescan, and optimize, with a working Cancel button for all
+> three.
 
 ---
 

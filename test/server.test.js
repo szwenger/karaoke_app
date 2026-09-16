@@ -7,7 +7,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
-const { createApp, attachWebSocketServer } = require('../src/server');
+const { createApp, attachWebSocketServer, buildSongIndex } = require('../src/server');
+const scanStatus = require('../src/scanStatus');
 const { Queue } = require('../src/queue');
 const { SongIndex } = require('../src/songIndex');
 const { PlaybackController } = require('../src/playback');
@@ -1609,6 +1610,29 @@ test('POST /api/library/optimize: admin-gated, extracts thumbnails for songs mis
   }
 });
 
+test('POST /api/library/optimize: a pre-set cancel flag stops it before extracting anything', async () => {
+  const songIndex = new SongIndex([
+    { id: 'song-a', title: 'Song A', artist: null, hasThumbnail: true, thumbnailStreamIndex: 1 },
+  ]);
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const extractedFor = [];
+  const ensureThumbnail = async (song) => {
+    extractedFor.push(song.id);
+    return `/fake/${song.id}.jpg`;
+  };
+  const { server, baseUrl } = await startServer({ songIndex, adminAuth, ensureThumbnail });
+  try {
+    await fs.writeFile(scanStatus.DEFAULT_CANCEL_PATH, '');
+    const res = await request(baseUrl, 'POST', '/api/library/optimize', {}, { token });
+    assert.deepEqual(res.json(), { cancelled: true, songCount: 1, extracted: 0, failed: 0 });
+    assert.deepEqual(extractedFor, []);
+  } finally {
+    closeServer(server);
+    await fs.rm(scanStatus.DEFAULT_CANCEL_PATH, { force: true });
+  }
+});
+
 test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and does not wipe the existing index', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-missing-'));
   try {
@@ -1639,5 +1663,70 @@ test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and 
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('POST /api/library/rescan: a pre-set cancel flag stops the scan and leaves the existing index untouched', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-cancel-'));
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    const songIndex = new SongIndex();
+    const queue = new Queue();
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const youtubeDeps = { mediaDir: dir, probe: async () => null };
+    const { server, baseUrl } = await startServer({ songIndex, queue, adminAuth, youtubeDeps });
+    try {
+      const first = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(first.status, 200);
+      assert.equal(songIndex.getAll().length, 1);
+
+      await fs.writeFile(scanStatus.DEFAULT_CANCEL_PATH, '');
+      const second = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.deepEqual(second.json(), { cancelled: true, songCount: 1 });
+      assert.equal(songIndex.getAll().length, 1); // untouched
+
+      const stillFlagged = await fs.access(scanStatus.DEFAULT_CANCEL_PATH).then(() => true, () => false);
+      assert.equal(stillFlagged, false); // route clears the flag once honored
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(scanStatus.DEFAULT_CANCEL_PATH, { force: true });
+  }
+});
+
+test('buildSongIndex(): with MEDIA_DIR unset, writes a status entry explaining there is nothing to scan', async () => {
+  const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
+  const previousMediaDir = process.env.MEDIA_DIR;
+  delete process.env.MEDIA_DIR;
+  try {
+    await buildSongIndex({ statusPath });
+    const status = JSON.parse(await fs.readFile(statusPath, 'utf8'));
+    assert.match(status.phase, /no media folder/i);
+    assert.equal(status.finished, false);
+  } finally {
+    if (previousMediaDir === undefined) delete process.env.MEDIA_DIR; else process.env.MEDIA_DIR = previousMediaDir;
+    await fs.rm(statusPath, { force: true });
+  }
+});
+
+test('buildSongIndex(): with a real MEDIA_DIR, writes scan progress reaching done === total', async () => {
+  const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-boot-scan-'));
+  const previousMediaDir = process.env.MEDIA_DIR;
+  process.env.MEDIA_DIR = dir;
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    await buildSongIndex({ statusPath });
+    const status = JSON.parse(await fs.readFile(statusPath, 'utf8'));
+    assert.equal(status.phase, 'Scanning library...');
+    assert.equal(status.done, 1);
+    assert.equal(status.total, 1);
+  } finally {
+    if (previousMediaDir === undefined) delete process.env.MEDIA_DIR; else process.env.MEDIA_DIR = previousMediaDir;
+    await fs.rm(statusPath, { force: true });
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
