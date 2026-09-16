@@ -29,4 +29,7 @@ const MODE_PRESETS = [
   },
 ];
 
-module.exports = { MODE_PRESETS, MODE_SETTINGS_KEYS };
+// `pick` is also exported so server.js can build a *custom* preset's
+// `settings` snapshot from live Settings state the same way this file builds
+// the built-in ones above — same MODE_SETTINGS_KEYS filter, one definition.
+module.exports = { MODE_PRESETS, MODE_SETTINGS_KEYS, pick };

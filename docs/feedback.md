@@ -694,6 +694,19 @@ Advanced granular permissions can remain available underneath the presets.
 > section's original table — the mechanism to add them is built, the presets themselves
 > aren't.
 
+> **Custom presets + persistence fixed (2026-09-16):** two related gaps closed in the same
+> change. First, a real bug: `src/settings.js`'s live state was purely in-memory with no
+> save path at all — every admin-panel edit was lost on restart (`config.local.json`'s
+> `defaultSettings` is a static, hand-edited starting point, never written back to). Live
+> settings now auto-persist to `data/settings.json` (`src/settingsPersistence.js`) on every
+> change and re-seed on boot. Second, an admin can now save whatever settings are
+> currently live as a *named custom preset* (`POST/DELETE /api/modes`,
+> `src/modePresets.js`, persisted to `data/mode-presets.json`), selectable from the same
+> Mode Selector carousel as the built-in presets, with a delete action. **Still not done:**
+> the specific curated Party/Controlled/DJ permission presets from this section's original
+> table — an admin can now hand-build and save the equivalent themselves, but nothing
+> ships them out of the box.
+
 ### 6.1 Persist admin state per device
 
 The host laptop should automatically be an admin.

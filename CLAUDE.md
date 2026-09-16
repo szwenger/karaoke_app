@@ -120,11 +120,22 @@ containerized).
 - **Settings** (`src/settings.js`): EventEmitter, ~18 flags, all default to the
   permissive/classic option except `installBannerEnabled` (default off). Single
   `update(partial)` (PATCH, validates before applying, rejects unknown keys) — add new
-  settings to `DEFAULTS`/`VALIDATORS`, don't write dedicated setters.
-  `config.local.json`'s `defaultSettings` (seeded from `config.example.json`) sets boot-time
-  overrides on top of `DEFAULTS`, independent of the live admin panel. `conditionalAdmin()`
-  is a small generic factory wrapping routes with a given settings flag rather than one
-  bespoke middleware per setting.
+  settings to `DEFAULTS`/`VALIDATORS`, don't write dedicated setters. The class itself is
+  in-memory only; `main()` layers persistence on top (`src/settingsPersistence.js`):
+  every live change auto-saves to `data/settings.json` (chained, not fire-and-forget, so
+  rapid successive changes can't race each other's write), and boot seeds the constructor
+  from that file over `config.local.json`'s `defaultSettings` (seeded from
+  `config.example.json`) — the persisted live state wins where both set the same key.
+  `conditionalAdmin()` is a small generic factory wrapping routes with a given settings flag
+  rather than one bespoke middleware per setting.
+- **Mode presets** (`src/modes.js`, `src/modePresets.js`): the pre-launch Mode Selector
+  (gated by `showModeSelector`) offers built-in presets (`MODE_PRESETS`, hardcoded
+  data — "Non-Stop Karaoke" is the app's real `DEFAULTS`) plus admin-created custom ones.
+  `GET/POST/DELETE /api/modes` — POST snapshots the *current live* `settings.getState()`
+  (filtered to `MODE_SETTINGS_KEYS`, same as a built-in preset) under an admin-given name;
+  DELETE only ever matches a custom preset's id, since built-ins never enter that store.
+  Custom presets persist to `data/mode-presets.json` via `CustomModePresets`, same
+  not-disposable `/data` convention as the stats log and settings snapshot above.
 - **YouTube download fallback** (`src/youtube.js`, `src/musicbrainz.js`,
   `src/yandexMusic.js`): search-miss fallback, gated by `youtubeDownloadsEnabled` +
   `restrictDownloadsToAdmin`. Full detail: `docs/youtube-fallback.md`.
