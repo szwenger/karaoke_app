@@ -83,6 +83,9 @@ test('getPartyStats computes totals, unique devices, and session-based aggregate
   assert.equal(stats.avgSongsPerSession, 1.5); // 3 plays / 2 sessions
   assert.ok(stats.mostActiveDay);
   assert.ok(stats.busiestHour);
+  assert.equal(stats.hourlyDistribution.length, 24);
+  assert.equal(stats.hourlyDistribution.reduce((sum, n) => sum + n, 0), 3);
+  assert.equal(stats.hourlyDistribution[stats.busiestHour.hour], stats.busiestHour.count);
 });
 
 test('getPartyStats on an empty log returns zeroed/null aggregates, not a throw', () => {
@@ -91,6 +94,7 @@ test('getPartyStats on an empty log returns zeroed/null aggregates, not a throw'
   assert.equal(stats.uniqueDevices, 0);
   assert.equal(stats.mostActiveDay, null);
   assert.equal(stats.busiestHour, null);
+  assert.deepEqual(stats.hourlyDistribution, new Array(24).fill(0));
   assert.equal(stats.avgSongsPerSession, 0);
   assert.equal(stats.longestSession, 0);
 });

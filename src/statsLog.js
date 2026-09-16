@@ -117,6 +117,11 @@ class StatsLog {
     }
     const mostActiveDayEntry = topEntry(dayCounts);
     const busiestHourEntry = topEntry(hourCounts);
+    // 0-23, play count per hour-of-day summed across all days — powers the
+    // Stats view's activity chart (Stats view redesign). Built from the same
+    // hourCounts map busiestHour already aggregates, just exposed in full
+    // instead of collapsed to the single top entry.
+    const hourlyDistribution = Array.from({ length: 24 }, (_, h) => hourCounts.get(h) || 0);
 
     const sessions = groupSessions([...this.#entries].sort((a, b) => a.startedAt - b.startedAt));
     const longestSession = sessions.reduce((max, s) => Math.max(max, s.length), 0);
@@ -127,6 +132,7 @@ class StatsLog {
       uniqueDevices,
       mostActiveDay: mostActiveDayEntry ? { date: mostActiveDayEntry[0], count: mostActiveDayEntry[1] } : null,
       busiestHour: busiestHourEntry ? { hour: busiestHourEntry[0], count: busiestHourEntry[1] } : null,
+      hourlyDistribution,
       avgSongsPerSession,
       longestSession,
       topSongsWeek: this.getTopSongs({ windowDays: 7, limit: 5 }),

@@ -1477,18 +1477,341 @@ body.downloads-visible .downloads-only {
   margin-top: 1rem;
 }
 
-/* Sub-label inside a stats .settings-group (e.g. "This week" above a top-songs
-   list) — deliberately not another .settings-eyebrow: that's reserved for the
-   category title, this needs to read one level down from it. */
-.stats-subheading {
-  margin: 0.7rem 0 0.35rem;
-  font-size: 0.72rem;
-  font-weight: 600;
+/* ---- Stats view: hero tiles, hourly activity chart, ranked top songs —
+   replaces the old flat settings-style row list (see docs/ for the design
+   brief + mockup this was implemented from). Cards reuse the app's existing
+   --radius-row/--shadow-row look, the same shape .song-item already uses —
+   not a new component language, just applied to stats. ---- */
+
+.stats-tabs {
+  margin-bottom: 1rem;
+}
+
+/* .segmented sets display:flex itself (an author rule), which beats the UA
+   [hidden] rule — same gotcha as #stats-row below, needs its own explicit
+   override or toggling `hidden` on the tab strip would do nothing. */
+.stats-tabs[hidden] {
+  display: none;
+}
+
+/* .segmented itself (shared with the 3-way theme toggle) has no width, so
+   as a block-level flex container here it stretches to the sheet's full
+   width — fine for theme, which sits in a row next to a label that eats the
+   slack, but with nothing to share the row with, Party/Personal just sat
+   packed to the left with a dead strip of pill background past them. Making
+   the two options grow is what turns that into an actual two-way toggle. */
+.stats-tabs button {
+  flex: 1;
+  text-align: center;
+}
+
+#party-stats-content,
+#personal-stats-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.stats-hero-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.7rem;
+}
+
+.stats-hero-tile {
+  background: var(--surface);
+  border-radius: var(--radius-row);
+  box-shadow: var(--shadow-row);
+  padding: 0.85rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.stats-hero-n {
+  font-family: Unbounded, sans-serif;
+  font-weight: 800;
+  font-size: 1.6rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-hero-tile.accent .stats-hero-n {
+  color: var(--accent);
+}
+
+.stats-hero-tile.accent2 .stats-hero-n {
+  color: var(--accent-2);
+}
+
+.stats-hero-l {
+  font-family: "Space Mono", monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--text-dim);
 }
 
-.stats-subheading:first-child {
-  margin-top: 0.25rem;
+.stats-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.stats-chip {
+  background: var(--surface);
+  border-radius: 999px;
+  box-shadow: var(--shadow-row);
+  padding: 0.42rem 0.75rem;
+  font-size: 0.78rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+}
+
+.stats-chip-l {
+  color: var(--text-dim);
+}
+
+.stats-chip-v {
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-card {
+  background: var(--surface);
+  border-radius: var(--radius-row);
+  box-shadow: var(--shadow-row);
+  padding: 0.9rem 0.95rem 1rem;
+}
+
+.stats-card-title {
+  font-family: Unbounded, sans-serif;
+  font-weight: 600;
+  font-size: 0.86rem;
+  margin: 0 0 0.7rem;
+}
+
+/* Most-sung song card — same accent tint/inset-border treatment as the
+   settings sheet's own .mode-group "most important setting" highlight. */
+.stats-card.stats-highlight {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.stats-highlight-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.stats-highlight-count {
+  font-family: Unbounded, sans-serif;
+  font-weight: 800;
+  font-size: 1.4rem;
+  color: var(--accent);
+  flex: none;
+}
+
+/* ---- hourly activity chart ---- */
+
+.stats-chart-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 4rem;
+  border-bottom: 1px solid rgba(60, 48, 30, 0.07);
+}
+
+:root[data-theme="dark"] .stats-chart-bars {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .stats-chart-bars {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.stats-chart-bars i {
+  flex: 1;
+  background: var(--surface-2);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.stats-chart-bars i.peak {
+  background: var(--accent-2);
+}
+
+.stats-chart-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: "Space Mono", monospace;
+  font-size: 0.6rem;
+  color: var(--text-dim);
+  margin-top: 0.35rem;
+}
+
+.stats-chart-caption {
+  font-family: "Space Mono", monospace;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  margin: 0.4rem 0 0;
+}
+
+/* ---- top-songs mini tabs + ranked list ---- */
+
+.stats-mini-tabs {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.7rem;
+}
+
+.stats-mini-tabs button {
+  border: none;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font: inherit;
+  font-family: "Space Mono", monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.stats-mini-tabs button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.stats-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.stats-rank-list li {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr auto;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.stats-rank-badge {
+  font-family: "Space Mono", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.stats-rank-list li:first-child .stats-rank-badge {
+  color: var(--accent);
+}
+
+.stats-song-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stats-song-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stats-song-artist {
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stats-song-count {
+  text-align: right;
+}
+
+.stats-cnt {
+  font-family: "Space Mono", monospace;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-song-bar {
+  display: block;
+  width: 3rem;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  margin-top: 0.3rem;
+  overflow: hidden;
+}
+
+.stats-song-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.stats-list-empty {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+
+/* ---- top-artists pill cloud ---- */
+
+.stats-pill-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.stats-pill-cloud span {
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+}
+
+/* ---- empty state ---- */
+
+.stats-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.6rem;
+  padding: 2.5rem 1rem;
+  color: var(--text-dim);
+}
+
+.stats-empty svg {
+  width: 2.4rem;
+  height: 2.4rem;
+  color: var(--accent);
+  opacity: 0.7;
+}
+
+.stats-empty p {
+  margin: 0;
+  max-width: 15rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
 }
 
 .settings-group .control-row {
@@ -2262,8 +2585,12 @@ body.now-playing-bar-visible .toast {
     background: rgba(30, 24, 14, 0.55);
   }
 
+  /* 640px, same width as #modes-modal above — wide enough that Party's chart
+     and top-songs card can sit side by side instead of both stacking full-
+     width a second time (see docs/ mockup: 480px was tried and felt cramped
+     once those two cards stopped sharing a column with everything else). */
   #stats-modal .settings-sheet {
-    width: 480px;
+    width: 640px;
     max-width: 90vw;
     max-height: 85vh;
     border-radius: var(--radius-sheet);
@@ -2271,6 +2598,26 @@ body.now-playing-bar-visible .toast {
 
   #stats-modal .settings-sheet-handle {
     display: none; /* centered dialog, not a bottom sheet */
+  }
+
+  /* Party has enough distinct widgets to earn two columns: hero/chip rows
+     still span full width, then the chart and top-songs card fall into the
+     grid side by side. Personal doesn't — same widgets, just capped to a
+     comfortable reading width instead of stretching edge to edge. */
+  #stats-modal #party-stats-content {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+
+  #stats-modal #party-stats-content > .stats-hero-row,
+  #stats-modal #party-stats-content > .stats-chip-row {
+    grid-column: 1 / -1;
+  }
+
+  #stats-modal #personal-stats-content {
+    max-width: 30rem;
+    margin: 0 auto;
   }
 
   /* "Avatar grid is 5 columns on desktop, 4 on mobile" */
