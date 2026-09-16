@@ -36,7 +36,8 @@ $FontPath = Join-Path $RepoRoot "assets\fonts\Unbounded.ttf"
 $fonts = New-Object System.Drawing.Text.PrivateFontCollection
 try { $fonts.AddFontFile($FontPath) } catch {}
 $phaseFontFamily = if ($fonts.Families.Length -gt 0) { $fonts.Families[0] } else { [System.Drawing.FontFamily]::GenericSansSerif }
-$phaseFont = New-Object System.Drawing.Font($phaseFontFamily, 12, [System.Drawing.FontStyle]::Bold)
+$phaseFont = try { New-Object System.Drawing.Font($phaseFontFamily, 12, [System.Drawing.FontStyle]::Bold) }
+             catch { New-Object System.Drawing.Font($phaseFontFamily, 12) }
 
 # --- Colors: the same fixed dark-purple palette as the idle-screen overlay
 # (src/idleOverlayTemplates.js's COLORS) — this window, like that one, is a
@@ -85,6 +86,7 @@ $phaseLabel = New-Object System.Windows.Forms.Label
 $phaseLabel.ForeColor = $TextColor
 $phaseLabel.Font = $phaseFont
 $phaseLabel.AutoSize = $false
+$phaseLabel.UseCompatibleTextRendering = $true
 $phaseLabel.Location = New-Object System.Drawing.Point(16, 8)
 $phaseLabel.Size = New-Object System.Drawing.Size(($WindowWidth - 32), 24)
 $phaseLabel.Text = "Starting..."
@@ -147,6 +149,8 @@ function Invoke-Cancel {
         try {
             New-Item -Path (Join-Path $env:TEMP "karaoke-boot-cancelled.flag") -ItemType File -Force | Out-Null
         } catch {}
+        $pollTimer.Stop()
+        $form.Close()
     }
 }
 $cancelButton.add_Click({ Invoke-Cancel })
@@ -162,7 +166,7 @@ $pollTimer.Interval = 300
 $pollTimer.add_Tick({
     try {
         if (-not (Test-Path $StatusFile)) { return }
-        $status = Get-Content -Path $StatusFile -Raw | ConvertFrom-Json
+        $status = Get-Content -Path $StatusFile -Raw -Encoding UTF8 | ConvertFrom-Json
 
         if ($status.phase -and -not $script:cancelled) { $phaseLabel.Text = $status.phase }
 

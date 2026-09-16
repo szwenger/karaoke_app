@@ -239,9 +239,15 @@ function Invoke-RescanLibrary {
     $splash = Start-Splash -Mode 'Rescan'
     try {
         $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/rescan" -Method Post -TimeoutSec 300
-        $icon.ShowBalloonTip(6000, "Karaoke Server", `
-            "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
-            [System.Windows.Forms.ToolTipIcon]::Info)
+        if ($result.cancelled) {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library rescan cancelled: $($result.songCount) song(s) unchanged.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        } else {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        }
     } catch {
         # The server now returns a real JSON {error} body for an expected failure
         # (e.g. MEDIA_DIR unreachable) instead of a bare 500 - surface that instead
@@ -278,9 +284,15 @@ function Invoke-OptimizeLibrary {
     $splash = Start-Splash -Mode 'Optimize'
     try {
         $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/optimize" -Method Post -TimeoutSec 1800
-        $icon.ShowBalloonTip(6000, "Karaoke Server", `
-            "Library optimized: $($result.extracted)/$($result.songCount) thumbnail(s) extracted.", `
-            [System.Windows.Forms.ToolTipIcon]::Info)
+        if ($result.cancelled) {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library optimize cancelled: $($result.extracted)/$($result.songCount) thumbnail(s) extracted so far.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        } else {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library optimized: $($result.extracted)/$($result.songCount) thumbnail(s) extracted.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        }
     } catch {
         $message = $_.Exception.Message
         if ($_.ErrorDetails.Message) {
@@ -309,6 +321,11 @@ function Open-ConfigFile {
 function Invoke-Quit {
     $script:quitting = $true
     $icon.Visible = $false
+    try {
+        if ($script:splashProc -and -not $script:splashProc.HasExited) {
+            Stop-Process -Id $script:splashProc.Id -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
     $serverProc.Refresh()
     if (-not $serverProc.HasExited) {
         # Posting WM_CLOSE to the server's own console window is exactly
