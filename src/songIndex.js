@@ -177,12 +177,13 @@ async function walk(dir) {
 // improvement, i.e. this is I/O-bound past that point, not CPU-bound.
 const DEFAULT_PROBE_CONCURRENCY = 8;
 
-async function mapWithConcurrency(items, limit, fn, onItemDone) {
+async function mapWithConcurrency(items, limit, fn, onItemDone, isCancelled) {
   const results = new Array(items.length);
   let nextIndex = 0;
   let completed = 0;
   async function worker() {
     for (;;) {
+      if (isCancelled?.()) return;
       const index = nextIndex++;
       if (index >= items.length) return;
       results[index] = await fn(items[index], index);
@@ -210,7 +211,7 @@ async function mapWithConcurrency(items, limit, fn, onItemDone) {
 // on a cache hit. Mutated in place; the caller owns loading/saving it.
 async function scanMediaFolder(
   mediaDir,
-  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelOrderOverrides } = {},
+  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelOrderOverrides, isCancelled } = {},
 ) {
   const filePaths = await walk(mediaDir);
   onFilesFound?.(filePaths.length);
@@ -220,6 +221,7 @@ async function scanMediaFolder(
     concurrency,
     (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe, channelOrderOverrides),
     onProgress,
+    isCancelled,
   );
 }
 
