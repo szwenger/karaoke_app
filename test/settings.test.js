@@ -13,6 +13,7 @@ const DEFAULT_STATE = {
   installBannerEnabled: false,
   idleOverlayTemplate: 'rich',
   intermissionSeconds: 0,
+  intermissionMuted: false,
   singerIdentityDisplay: 'off',
   showQueueEta: false,
   showModeSelector: false,

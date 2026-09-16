@@ -102,7 +102,11 @@ not "waiting or playing"), sends `loadfile`; watches `end-file` to advance. Stat
   fade-out capped at half the intermission's duration so a short one can't overlap. Tested
   with Node's `t.mock.timers`, not real waits — see `tickAndFlush()` in
   `test/playbackOrchestrator.test.js` (fade is a chain of sequential awaited timers, so one
-  big `tick()` won't cascade through it).
+  big `tick()` won't cascade through it). `settings.intermissionMuted` (default `false`)
+  skips the fade entirely and just forces `volume` to 0 for the whole intermission instead —
+  it only silences mpv's live playback, not the ambient bed baked into the idle video itself
+  (`AMBIENT_VOLUME`/`AMBIENT_TONES_HZ` in `src/idleScreen.js`), so toggling it needs no
+  rebake.
 - **Play/pause**: no-ops (doesn't throw) when nothing's playing. mpv's `pause` is
   player-wide and doesn't reset on `loadfile`, so `#tryAdvance()` explicitly resets both the
   local flag and (best-effort) the mpv property on every new song.

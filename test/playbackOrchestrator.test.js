@@ -739,6 +739,29 @@ test('an intermission of 5s or more fades the idle audio in, then out again befo
   assert.equal(volumeCalls(mpv).at(-1), 100, '#tryAdvance() resets volume back to full regardless of fade state');
 });
 
+test('intermissionMuted skips the fade and holds flat silence for the whole intermission', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 10, intermissionMuted: true });
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  assert.deepEqual(volumeCalls(mpv), [0], 'volume forced to 0 once, no fade-in ramp');
+
+  await tickAndFlush(t, 9999);
+  assert.equal(orchestrator.getState().nowPlaying, null, 'still in the intermission just before it ends');
+  assert.deepEqual(volumeCalls(mpv), [0], 'no fade-out ramp either — still just the initial mute');
+
+  await tickAndFlush(t, 50);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  assert.equal(volumeCalls(mpv).at(-1), 100, '#tryAdvance() resets volume back to full for the real song');
+});
+
 test('next() during an active intermission cancels it and advances immediately', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
