@@ -457,7 +457,8 @@ function createApp(
     const songs = songIndex.getAll().filter((s) => s.hasThumbnail);
     let lastLogAt = Date.now();
     let extracted = 0;
-    const results = await mapWithConcurrency(
+    let completed = 0;
+    await mapWithConcurrency(
       songs,
       DEFAULT_PROBE_CONCURRENCY,
       async (song) => {
@@ -466,14 +467,23 @@ function createApp(
         return path;
       },
       (done, total) => {
+        completed = done;
+        scanStatus.writeStatus({ phase: 'Optimizing library...', done, total });
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
           console.log(`Library optimize: extracting thumbnails... ${done}/${total}`);
           lastLogAt = now;
         }
       },
+      scanStatus.isCancelled,
     );
-    res.json({ songCount: songs.length, extracted, failed: results.length - extracted });
+    if (scanStatus.isCancelled()) {
+      scanStatus.clearCancelFlag();
+      scanStatus.writeStatus({ phase: 'Optimize cancelled', finished: true });
+      return res.json({ cancelled: true, songCount: songs.length, extracted, failed: completed - extracted });
+    }
+    scanStatus.writeStatus({ phase: 'Optimize complete', finished: true });
+    res.json({ songCount: songs.length, extracted, failed: completed - extracted });
   }));
 
   // Public, same reasoning as GET /api/settings — showPartyStats only gates
