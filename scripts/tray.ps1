@@ -231,7 +231,7 @@ function Open-ControlCenter {
 
 function Show-AdminPin {
     try {
-        $info = Invoke-RestMethod -Uri "http://localhost:$Port/api/admin/display-info" -TimeoutSec 3
+        $info = Invoke-RestMethod -Uri "http://localhost:$Port/api/admin/pin" -TimeoutSec 3
         [System.Windows.Forms.MessageBox]::Show("Admin PIN: $($info.pin)", "Karaoke Server", `
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information) | Out-Null
     } catch {

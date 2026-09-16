@@ -145,10 +145,15 @@ function sanitizeFilenameComponent(str) {
 // single video like this (they matter more for the playlist/channel use this
 // recipe was written for) but kept for parity with the known-working command.
 // Never throws — resolves false on any failure (bad videoId, network error,
-// missing binary, disk full, etc.); a generous timeout since this is a real
-// download, not a metadata/thumbnail call like this codebase's other
-// execFile timeouts.
-function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}) {
+// missing binary, disk full, an aborted `signal`, etc.); a generous timeout
+// since this is a real download, not a metadata/thumbnail call like this
+// codebase's other execFile timeouts.
+//
+// `signal` (an AbortSignal, optional) lets a caller cancel an in-progress
+// download — passed straight through to execFile's own `signal` option,
+// which is the stdlib's own way to kill a child process on abort (supported
+// since Node 15.4), so no manual process-tracking/kill code is needed here.
+function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile, signal } = {}) {
   return new Promise((resolve) => {
     execFileImpl(
       'yt-dlp',
@@ -160,7 +165,7 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}
         '-o', outPath,
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
-      { timeout: 10 * 60_000 },
+      { timeout: 10 * 60_000, signal },
       (err, stdout, stderr) => {
         // The function itself still only ever resolves a boolean (never
         // throws — see the doc comment above), but a bare `false` gave no
@@ -170,13 +175,40 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile } = {}
         // error, etc.) on stderr, so log it here — this is what shows up in
         // the console window launch.bat opens (un-minimize it to read it).
         if (err) {
-          log.error(`YouTube download failed for video ${videoId}:`, err.message);
-          if (stderr) log.error(stderr.trim());
+          if (signal?.aborted) {
+            log.info(`YouTube download canceled for video ${videoId}`);
+          } else {
+            log.error(`YouTube download failed for video ${videoId}:`, err.message);
+            if (stderr) log.error(stderr.trim());
+          }
         }
         resolve(!err);
       },
     );
   });
+}
+
+// Cleans up every file a download attempt may have left behind under
+// `filenameStem` (the sanitized "Artist - Title" filename, minus extension):
+// the final merged file, or — if canceled mid-download via the `signal`
+// above — whatever fragment/part files yt-dlp had written so far. Matched by
+// filename prefix rather than an exact name since yt-dlp's own in-progress
+// suffixes (`.part`, `.fNNN.<ext>`, etc.) vary by format and aren't worth
+// enumerating up front. Never throws — used for a canceled or otherwise
+// abandoned download, so a cleanup failure just leaves an orphaned file
+// rather than compounding the original problem.
+async function cleanupPartialDownload(downloadDir, filenameStem) {
+  let entries;
+  try {
+    entries = await fs.readdir(downloadDir);
+  } catch {
+    return;
+  }
+  await Promise.all(
+    entries
+      .filter((name) => name.startsWith(filenameStem))
+      .map((name) => fs.rm(path.join(downloadDir, name), { force: true }).catch(() => {})),
+  );
 }
 
 // Best-effort — ffmpeg can't edit container metadata in place, so this remuxes
@@ -231,5 +263,6 @@ module.exports = {
   sanitizeFilenameComponent,
   stripYoutubeNoiseSuffix,
   downloadYoutubeVideo,
+  cleanupPartialDownload,
   applyMetadataTags,
 };

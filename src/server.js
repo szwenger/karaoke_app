@@ -26,6 +26,7 @@ const {
   checkYtDlpAvailable,
   searchYoutube,
   downloadYoutubeVideo,
+  cleanupPartialDownload,
   applyMetadataTags,
   getDownloadsDir,
   resolveDownloadsRoot,
@@ -196,6 +197,7 @@ function createApp(
   const {
     searchYoutube: searchYoutubeImpl = searchYoutube,
     downloadYoutubeVideo: downloadYoutubeVideoImpl = downloadYoutubeVideo,
+    cleanupPartialDownload: cleanupPartialDownloadImpl = cleanupPartialDownload,
     applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
     lookupRecording: lookupRecordingImpl = lookupRecording,
     lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
@@ -239,6 +241,17 @@ function createApp(
   app.get('/api/admin/display-info', (req, res) => {
     const showPin = settings.getState().showAdminPinInQrModal;
     res.json(showPin ? hostInfo : { ...hostInfo, pin: null });
+  });
+
+  // Admin-only PIN lookup for the tray's "Show admin PIN" menu item — kept
+  // separate from the public display-info above, which display-info's
+  // showAdminPinInQrModal gate is about hiding the PIN from *guests* in the
+  // in-app QR modal (see src/settings.js), not from the host sitting at the
+  // tray icon. Reusing display-info there meant turning that setting off
+  // silently broke the tray menu item too. requireAdmin auto-admits over
+  // loopback (trustLoopback, real boot only), same as every other tray call.
+  app.get('/api/admin/pin', adminAuth.middleware(), (req, res) => {
+    res.json({ pin: adminAuth.getPin() });
   });
 
   // Public read (every client needs to know the current restriction to
@@ -606,6 +619,21 @@ function createApp(
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
+    // Cancel support (real report: the confirm modal's Cancel button was
+    // disabled — and so entirely unusable — for the whole download): the
+    // frontend aborts its own fetch, which Node surfaces here as the
+    // *response's* 'close' event firing before it was ever finished. That's
+    // the actual signal a client gave up — no bespoke cancel protocol needed.
+    // Deliberately `res`, not `req`, on('close') — confirmed empirically:
+    // `req`'s 'close' means "the request body finished being received,"
+    // which for a small JSON POST fires almost immediately, well before any
+    // response is sent, and falsely aborted every single download attempt.
+    // The `signal` this drives is threaded into downloadYoutubeVideoImpl,
+    // which hands it straight to execFile (kills yt-dlp natively on abort).
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
     try {
       // MEDIA_DIR unset, or pointing at a drive that isn't actually mounted
       // right now (e.g. a USB library drive unplugged) — falls back to a
@@ -623,10 +651,18 @@ function createApp(
       const channelFolder = sanitizeFilenameComponent(channel || '') || 'YouTube';
       const downloadDir = path.join(downloadsDir, channelFolder);
       await fs.mkdir(downloadDir, { recursive: true });
-      const filename = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}.mp4`;
-      const outPath = path.join(downloadDir, filename);
+      const filenameStem = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}`;
+      const outPath = path.join(downloadDir, `${filenameStem}.mp4`);
 
-      const downloaded = await downloadYoutubeVideoImpl(videoId, outPath);
+      const downloaded = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
+      // Canceled mid-download: yt-dlp was killed (downloaded resolves false
+      // either way), and whatever it had written so far — the finished file,
+      // or in-progress fragments — must not linger. The client is already
+      // gone, so there's nothing to respond to.
+      if (controller.signal.aborted) {
+        await cleanupPartialDownloadImpl(downloadDir, filenameStem);
+        return;
+      }
       if (!downloaded) {
         return res.status(502).json({ error: 'download failed' });
       }
@@ -680,12 +716,22 @@ function createApp(
       await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => {});
       if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
 
+      // Canceled while the file was already fully downloaded, during the
+      // MusicBrainz/Yandex/tagging enrichment above (the exact case reported:
+      // Cancel clicked after the file existed but before it was queued) — the
+      // completed file must still not survive, and must never reach the song
+      // index or the queue.
+      if (controller.signal.aborted) {
+        await cleanupPartialDownloadImpl(downloadDir, filenameStem);
+        return;
+      }
+
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
       const queueItem = queue.add(record.id, addedBy, avatar, deviceId);
       res.status(201).json({ song: record, queueItem });
     } catch (err) {
-      res.status(502).json({ error: err.message });
+      if (!controller.signal.aborted) res.status(502).json({ error: err.message });
     }
   }));
 

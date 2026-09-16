@@ -308,11 +308,11 @@
     }
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, { signal } = {}) {
     const headers = {};
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (state.adminToken) headers.authorization = `Bearer ${state.adminToken}`;
-    const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal });
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
     if (!res.ok) {
@@ -532,16 +532,26 @@
     noLibraryText.hidden = !libraryEmpty;
     noLibraryYoutubeHint.hidden = !libraryEmpty || !state.settings.youtubeDownloadsEnabled;
 
-    empty.hidden = songs.length > 0;
-    emptyText.hidden = showRecommendations || libraryEmpty;
+    // Offered for any real query (>= 2 non-space characters, per explicit
+    // request — a 1-character query is too noisy to bother yt-dlp with) as
+    // long as the feature isn't fully disabled (the kill switch) —
+    // deliberately independent of whether local search found anything: a
+    // real report was a near-miss local match (title spelled slightly
+    // differently) hiding the YouTube option entirely, when the actual song
+    // still wasn't in the library.
+    const canOfferYoutube = nonSpaceLength(query) >= 2 && state.settings.youtubeDownloadsEnabled;
+
+    // #search-empty also hosts the "Search YouTube?" button, so it must stay
+    // visible whenever that's offered even alongside real local results —
+    // same box/button look as the classic zero-results case, just shown
+    // lower down the page now too. The "no results" text inside stays
+    // hidden whenever real results exist (below), so the zero-results look
+    // itself is unchanged.
+    empty.hidden = songs.length > 0 && !canOfferYoutube;
+    emptyText.hidden = showRecommendations || libraryEmpty || songs.length > 0;
     emptyText.textContent =
       showRecommendations || libraryEmpty || songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
 
-    // Only offer the YouTube fallback once local search has genuinely come
-    // up empty for a real query (>= 2 non-space characters, per explicit
-    // request — a 1-character query is too noisy to bother yt-dlp with) and
-    // the feature isn't fully disabled (the kill switch).
-    const canOfferYoutube = songs.length === 0 && nonSpaceLength(query) >= 2 && state.settings.youtubeDownloadsEnabled;
     youtubePrompt.hidden = !canOfferYoutube;
     if (!canOfferYoutube) {
       // Clear any stale YouTube results from a previous query/state — this
@@ -883,6 +893,11 @@
     const duplicateText = document.getElementById('youtube-confirm-duplicate-text');
     const useExistingButton = document.getElementById('youtube-confirm-use-existing');
 
+    // Tracks the in-flight download's fetch so Cancel can actually abort it
+    // (real report: Cancel used to just be disabled for the whole download,
+    // making it unusable) — null whenever there's nothing to cancel.
+    let activeDownloadController = null;
+
     const guess = splitYoutubeTitle(result.title);
     thumb.src = result.thumbnailUrl || '';
     artistInput.value = guess.artist;
@@ -963,39 +978,47 @@
         return;
       }
       downloadButton.disabled = true;
-      cancelButton.disabled = true;
       error.hidden = true;
       freezeWidth(downloadButton);
       downloadLabel.textContent = t('youtube.downloading');
       progressNote.hidden = false;
+      activeDownloadController = new AbortController();
       try {
         const profile = loadAccountProfile();
-        await api('POST', '/api/youtube/download', {
-          videoId: result.videoId,
-          artist,
-          title,
-          channel: result.channel || null,
-          addedBy: profile.name || null,
-          avatar: profile.avatar,
-          deviceId: getDeviceId(),
-        });
+        await api(
+          'POST',
+          '/api/youtube/download',
+          {
+            videoId: result.videoId,
+            artist,
+            title,
+            channel: result.channel || null,
+            addedBy: profile.name || null,
+            avatar: profile.avatar,
+            deviceId: getDeviceId(),
+          },
+          { signal: activeDownloadController.signal },
+        );
         modal.hidden = true;
         showToast(t('toast.downloadSuccess'));
         if (state.librarySize !== null) state.librarySize += 1;
         renderSearchResults(state.lastSongs);
       } catch (err) {
+        if (err.name === 'AbortError') return; // user canceled — modal is already closed
         error.textContent = err.message;
         error.hidden = false;
         downloadButton.disabled = false;
-        cancelButton.disabled = false;
         downloadLabel.textContent = t('youtube.downloadButton');
         progressNote.hidden = true;
         releaseWidth(downloadButton);
+      } finally {
+        activeDownloadController = null;
       }
     }
 
     downloadButton.onclick = download;
     cancelButton.onclick = () => {
+      if (activeDownloadController) activeDownloadController.abort();
       modal.hidden = true;
     };
   }
