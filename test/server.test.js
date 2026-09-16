@@ -220,6 +220,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
       lazyThumbnailsEnabled: true,
+      russianTransliterationSearch: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -274,6 +275,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
       lazyThumbnailsEnabled: true,
+      russianTransliterationSearch: true,
     });
 
     ws.close();
@@ -385,6 +387,13 @@ test('a WebSocket client that stops responding to pings gets pruned from wss.cli
     // Tick 2: server sees isAlive still false from tick 1 and terminates it.
     await sleep(30 * 4);
     assert.equal(wss.clients.size, 0);
+    // The client socket is paused, so it never observes the server's close
+    // frame/FIN and its own TCP handle would otherwise leak for the rest of
+    // the process's life (found via process.getActiveResourcesInfo() still
+    // showing 5 live TCPSocketWraps minutes after every other test in this
+    // file had finished) — terminate() force-closes it without needing the
+    // client to read anything first.
+    ws.terminate();
   } finally {
     closeServer(server);
   }
@@ -683,6 +692,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       allowRemoveOwnSong: false,
       duplicateVersionPicker: true,
       lazyThumbnailsEnabled: true,
+      russianTransliterationSearch: true,
     };
 
     // GET /api/settings is public.
