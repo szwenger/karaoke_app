@@ -263,6 +263,25 @@ test('scanMediaFolder probes files concurrently, not one at a time', async () =>
   }
 });
 
+test('mapWithConcurrency stops starting new items once isCancelled() returns true, without throwing', async () => {
+  const { mapWithConcurrency } = require('../src/songIndex');
+  let started = 0;
+  const items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const isCancelled = () => started >= 3;
+  const results = await mapWithConcurrency(
+    items,
+    1, // concurrency 1 keeps this deterministic
+    async (item) => {
+      started++;
+      return item * 2;
+    },
+    undefined,
+    isCancelled,
+  );
+  assert.equal(started, 3);
+  assert.equal(results.filter((r) => r !== undefined).length, 3);
+});
+
 test('scanMediaFolder reports progress via onProgress as files complete', async () => {
   // Regression: a real multi-minute scan produced zero console output until
   // it finished, which is indistinguishable from a hang (see plan.md Phase

@@ -75,6 +75,29 @@ Set-Location $RepoRoot
 
 $Port = if ($env:PORT) { $env:PORT } else { 3000 }
 
+$StatusFile = Join-Path $env:TEMP "karaoke-scan-status.json"
+$CancelFile = Join-Path $env:TEMP "karaoke-scan-cancel.flag"
+$BootCancelledFlag = Join-Path $env:TEMP "karaoke-boot-cancelled.flag"
+$SplashScript = Join-Path $RepoRoot "scripts\splash.ps1"
+
+# Never fatal — a splash-launch failure must not abort boot or a scan
+# (the actual node/HTTP work behind it doesn't depend on the splash at
+# all). Clears any stale files from a previous crashed run before
+# starting, so a leftover finished:true or cancel flag from last time
+# can't make the new splash close/cancel itself instantly.
+function Start-Splash([string]$Mode, [int]$NodeProcessId = 0) {
+    try { Remove-Item $StatusFile, $CancelFile, $BootCancelledFlag -ErrorAction SilentlyContinue } catch {}
+    $splashArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $SplashScript,
+        '-Title', 'Karaoke Server', '-StatusFile', $StatusFile, '-CancelFile', $CancelFile, '-Mode', $Mode)
+    if ($NodeProcessId -gt 0) { $splashArgs += @('-NodePid', $NodeProcessId) }
+    try {
+        return Start-Process -FilePath "powershell" -ArgumentList $splashArgs -WindowStyle Hidden -PassThru
+    } catch {
+        Log "Start-Splash failed (non-fatal): $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Show-FatalError($message) {
     Log "FATAL: $message"
     [System.Windows.Forms.MessageBox]::Show("$message`n`nLog: $LogPath", "Karaoke Server", `
@@ -134,6 +157,7 @@ try {
     Show-FatalError("Couldn't start the karaoke server:`n$($_.Exception.Message)")
     exit 1
 }
+$script:splashProc = Start-Splash -Mode 'Boot' -NodeProcessId $serverProc.Id
 
 # --- Tray icon: created immediately, before we know anything about whether
 # the server is actually up yet, so there's always something to right-click
@@ -212,11 +236,18 @@ function Invoke-RescanLibrary {
     # again and re-probes only files whose size/mtime actually changed
     # (src/scanCache.js), so a rescan after a handful of edits is fast, not a
     # full re-probe of the whole library.
+    $splash = Start-Splash -Mode 'Rescan'
     try {
         $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/rescan" -Method Post -TimeoutSec 300
-        $icon.ShowBalloonTip(6000, "Karaoke Server", `
-            "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
-            [System.Windows.Forms.ToolTipIcon]::Info)
+        if ($result.cancelled) {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library rescan cancelled: $($result.songCount) song(s) unchanged.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        } else {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library rescanned: $($result.songCount) song(s), $($result.added) added, $($result.removed) removed.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        }
     } catch {
         # The server now returns a real JSON {error} body for an expected failure
         # (e.g. MEDIA_DIR unreachable) instead of a bare 500 - surface that instead
@@ -230,6 +261,14 @@ function Invoke-RescanLibrary {
         }
         [System.Windows.Forms.MessageBox]::Show("Couldn't rescan the library: $message", `
             "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    } finally {
+        # Belt-and-suspenders: the route itself writes finished:true on every
+        # path (success/error/cancelled), but if Invoke-RestMethod never even
+        # reached it (server unreachable), nothing else would ever close the
+        # splash — so force it closed regardless of how the request ended.
+        try {
+            if ($splash -and -not $splash.HasExited) { Stop-Process -Id $splash.Id -Force -ErrorAction SilentlyContinue }
+        } catch {}
     }
 }
 
@@ -242,11 +281,18 @@ function Invoke-OptimizeLibrary {
     # (docs/feedback.md 9.4). Long-running on a large, never-optimized
     # library (real ffmpeg work per song) - generous timeout, matches the
     # rescan action's own 300s budget times a rough safety margin.
+    $splash = Start-Splash -Mode 'Optimize'
     try {
         $result = Invoke-RestMethod -Uri "http://localhost:$Port/api/library/optimize" -Method Post -TimeoutSec 1800
-        $icon.ShowBalloonTip(6000, "Karaoke Server", `
-            "Library optimized: $($result.extracted)/$($result.songCount) thumbnail(s) extracted.", `
-            [System.Windows.Forms.ToolTipIcon]::Info)
+        if ($result.cancelled) {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library optimize cancelled: $($result.extracted)/$($result.songCount) thumbnail(s) extracted so far.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        } else {
+            $icon.ShowBalloonTip(6000, "Karaoke Server", `
+                "Library optimized: $($result.extracted)/$($result.songCount) thumbnail(s) extracted.", `
+                [System.Windows.Forms.ToolTipIcon]::Info)
+        }
     } catch {
         $message = $_.Exception.Message
         if ($_.ErrorDetails.Message) {
@@ -257,6 +303,10 @@ function Invoke-OptimizeLibrary {
         }
         [System.Windows.Forms.MessageBox]::Show("Couldn't optimize the library: $message", `
             "Karaoke Server", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    } finally {
+        try {
+            if ($splash -and -not $splash.HasExited) { Stop-Process -Id $splash.Id -Force -ErrorAction SilentlyContinue }
+        } catch {}
     }
 }
 
@@ -271,6 +321,11 @@ function Open-ConfigFile {
 function Invoke-Quit {
     $script:quitting = $true
     $icon.Visible = $false
+    try {
+        if ($script:splashProc -and -not $script:splashProc.HasExited) {
+            Stop-Process -Id $script:splashProc.Id -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
     $serverProc.Refresh()
     if (-not $serverProc.HasExited) {
         # Posting WM_CLOSE to the server's own console window is exactly
@@ -340,6 +395,13 @@ $pollTimer.add_Tick({
     if ($serverProc.HasExited) {
         if ($script:quitting) { return } # Invoke-Quit already handles its own shutdown/messaging
         $pollTimer.Stop()
+        if (Test-Path $BootCancelledFlag) {
+            Log "boot was cancelled via the splash window; quitting tray with no crash balloon"
+            try { Remove-Item $BootCancelledFlag -ErrorAction SilentlyContinue } catch {}
+            $icon.Visible = $false
+            [System.Windows.Forms.Application]::Exit()
+            return
+        }
         $elapsed = [int]((Get-Date) - $script:startedAt).TotalSeconds
         # $serverProc.ExitCode is unreliable (comes back blank) specifically
         # when Start-Process was given -RedirectStandardOutput/-Error, as it
@@ -350,6 +412,10 @@ $pollTimer.add_Tick({
         # printing a misleading blank "(exit code )".
         $exitCodeSuffix = if ($null -ne $serverProc.ExitCode) { " (exit code $($serverProc.ExitCode))" } else { "" }
         Log "server process exited on its own after ${elapsed}s${exitCodeSuffix}; auto-quitting tray"
+        try {
+            @{ phase = "Server stopped unexpectedly"; done = 0; total = 0; finished = $true; error = "server exited" } |
+                ConvertTo-Json -Compress | Set-Content -Path $StatusFile
+        } catch {}
         $icon.ShowBalloonTip(8000, "Karaoke Server", `
             "The server stopped unexpectedly after ${elapsed}s${exitCodeSuffix}. " + `
             "Check $ServerStderrLog for the reason.", [System.Windows.Forms.ToolTipIcon]::Error)
@@ -370,6 +436,9 @@ $pollTimer.add_Tick({
                 $script:ready = $true
                 Log "server ready"
                 $icon.Text = "Karaoke Server"
+                try {
+                    @{ phase = "Ready"; done = 0; total = 0; finished = $true; error = $null } | ConvertTo-Json -Compress | Set-Content -Path $StatusFile
+                } catch {}
                 Start-Process "http://localhost:$Port/"
                 Log "browser opened"
                 $icon.ShowBalloonTip(3000, "Karaoke Server", "Running - right-click this icon for options.", `
