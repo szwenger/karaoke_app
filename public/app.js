@@ -2441,41 +2441,129 @@
     updateHeaderAvatar(loadAccountProfile().avatar);
   }
 
-  // ---- Party & personal stats (settings.showPartyStats/showPersonalStats, both admin opt-in) ----
+  // ---- Party & personal stats (settings.showPartyStats/showPersonalStats, both
+  // admin opt-in) — hero tiles, an hourly activity chart, and a ranked top-songs
+  // list instead of a flat settings-style row list. See docs/ for the design
+  // brief/mockup this was implemented from.
 
-  function statsRowHtml(label, value) {
-    return `<li><span class="position-label">${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></li>`;
+  const STATS_ICON_MUSIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+  const STATS_ICON_MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19v3M8 22h8"/><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/></svg>';
+
+  function statsHeroRowHtml(tiles) {
+    const html = tiles.map((tile) => `<div class="stats-hero-tile ${tile.variant}"><span class="stats-hero-n">${escapeHtml(tile.n)}</span><span class="stats-hero-l">${escapeHtml(tile.l)}</span></div>`).join('');
+    return `<div class="stats-hero-row">${html}</div>`;
   }
 
-  // Wraps a set of stat rows (<li> strings, already-escaped) as one settings-group
-  // category, matching the admin settings sheet's own group/eyebrow look — so a
-  // category header reads as a section title, never as just another stat row.
-  function statsGroupHtml(title, rowsHtml) {
-    if (!rowsHtml) return '';
-    return `<div class="settings-group"><p class="settings-eyebrow">${escapeHtml(title)}</p><ul>${rowsHtml}</ul></div>`;
+  function statsChipHtml(label, value) {
+    return `<span class="stats-chip"><span class="stats-chip-l">${escapeHtml(label)}</span><span class="stats-chip-v">${escapeHtml(value)}</span></span>`;
   }
 
-  // A song list's own "This week"/"This month" label sits as a plain dim
-  // subheading above its row list, not as a row itself — the bug this fixes
-  // was a header <li> visually identical to the song rows under it.
-  function statsSongListHtml(subheading, songs) {
-    if (songs.length === 0) return '';
-    const rows = songs.map((s) => statsRowHtml(`${s.title}${s.artist ? ` — ${s.artist}` : ''}`, String(s.count))).join('');
-    return `<p class="stats-subheading">${escapeHtml(subheading)}</p><ul>${rows}</ul>`;
+  function statsChipRowHtml(chips) {
+    const html = chips.filter(Boolean).join('');
+    return html ? `<div class="stats-chip-row">${html}</div>` : '';
+  }
+
+  function statsCardHtml(title, innerHtml, extraClass) {
+    return `<div class="stats-card${extraClass ? ` ${extraClass}` : ''}"><p class="stats-card-title">${escapeHtml(title)}</p>${innerHtml}</div>`;
+  }
+
+  // One song row: rank badge, title/artist, count with a bar scaled relative
+  // to this list's own top count (not shared across week/month/year, since
+  // each window's own leader is what "full bar" should mean for it).
+  function statsRankListHtml(songs) {
+    if (songs.length === 0) return `<p class="stats-list-empty">—</p>`;
+    const max = songs[0].count;
+    const rows = songs
+      .map((s, i) => {
+        const pct = Math.max(4, Math.round((s.count / max) * 100));
+        return `<li><span class="stats-rank-badge">${String(i + 1).padStart(2, '0')}</span><span class="stats-song-name"><span class="stats-song-title">${escapeHtml(s.title)}</span>${s.artist ? `<span class="stats-song-artist">${escapeHtml(s.artist)}</span>` : ''}</span><span class="stats-song-count"><span class="stats-cnt">${s.count}</span><span class="stats-song-bar"><i style="width:${pct}%"></i></span></span></li>`;
+      })
+      .join('');
+    return `<ol class="stats-rank-list">${rows}</ol>`;
+  }
+
+  // Week/month/year share one card, switched by an inline mini-tab strip
+  // instead of three separate stacked lists — see the delegated click
+  // handler on #stats-modal in initStatsModal().
+  function statsTopSongsCardHtml(windows) {
+    const tabs = `<div class="stats-mini-tabs" role="tablist">
+      <button type="button" class="active" data-window="week">${escapeHtml(t('stats.topWeek'))}</button>
+      <button type="button" data-window="month">${escapeHtml(t('stats.topMonth'))}</button>
+      <button type="button" data-window="year">${escapeHtml(t('stats.topYear'))}</button>
+    </div>`;
+    const panels = ['week', 'month', 'year']
+      .map((w) => `<div data-window-panel="${w}" ${w === 'week' ? '' : 'hidden'}>${statsRankListHtml(windows[w])}</div>`)
+      .join('');
+    return statsCardHtml(t('stats.topSongsTitle'), tabs + panels);
+  }
+
+  // 24 bars, one per hour-of-day, scaled to that hour's own share of the
+  // busiest hour — a real chart instead of a single "busiest hour: N" row.
+  function statsChartHtml(hourlyDistribution, busiestHour) {
+    const max = Math.max(1, ...hourlyDistribution);
+    const bars = hourlyDistribution
+      .map((v, h) => `<i class="${h === busiestHour.hour ? 'peak' : ''}" style="height:${Math.max(6, Math.round((v / max) * 100))}%"></i>`)
+      .join('');
+    const caption = t('stats.peaksAt')
+      .replace('{hour}', `${String(busiestHour.hour).padStart(2, '0')}:00`)
+      .replace('{count}', String(busiestHour.count));
+    const inner = `<div class="stats-chart-bars">${bars}</div>
+      <div class="stats-chart-ticks"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span></div>
+      <p class="stats-chart-caption">${escapeHtml(caption)}</p>`;
+    return statsCardHtml(t('stats.busiestHoursTitle'), inner);
+  }
+
+  function statsMostSungCardHtml(song) {
+    const inner = `<div class="stats-highlight-row">
+      <span class="stats-highlight-count">${song.count}</span>
+      <span class="stats-song-name"><span class="stats-song-title">${escapeHtml(song.title)}</span>${song.artist ? `<span class="stats-song-artist">${escapeHtml(song.artist)}</span>` : ''}</span>
+    </div>`;
+    return statsCardHtml(t('stats.mostSung'), inner, 'stats-highlight');
+  }
+
+  function statsPillCloudHtml(artists) {
+    if (artists.length === 0) return '';
+    const pills = artists.map((a) => `<span>${escapeHtml(a.artist)}</span>`).join('');
+    return statsCardHtml(t('stats.topArtists'), `<div class="stats-pill-cloud">${pills}</div>`);
+  }
+
+  // Compact "Xh Ym" / "Xm" form for a stat total — formatDuration() above is
+  // mm:ss for the live playback seek readout, unsuitable for a total that can
+  // run into hours over a night.
+  function formatStatsDuration(totalSeconds) {
+    const totalMinutes = Math.round(Math.max(0, totalSeconds || 0) / 60);
+    const h = Math.floor(totalMinutes / 60);
+    const m = totalMinutes % 60;
+    return h === 0 ? `${m}m` : `${h}h ${m}m`;
   }
 
   // Both panels read the same play log (src/statsLog.js), so with
   // logServerStats off neither can ever have data — treat that combo as
   // "unavailable" too, not just each show*Stats flag on its own.
-  // Drives both the settings-sheet entry row (hidden entirely when neither
-  // panel is available, so a party using neither sees no stats clutter at all)
-  // and the two independently-gated sections inside #stats-modal.
+  // Drives the settings-sheet entry row (hidden entirely when neither panel
+  // is available), the Party/Personal tab strip (only shown when BOTH panels
+  // are — a lone panel shows directly with no tabs), and which of the two
+  // independently-gated sections inside #stats-modal is visible.
   function updateStatsRowVisibility() {
     const partyVisible = state.settings.logServerStats && state.settings.showPartyStats;
     const personalVisible = state.settings.logServerStats && state.settings.showPersonalStats;
     document.getElementById('stats-row').hidden = !(partyVisible || personalVisible);
-    document.getElementById('party-stats-section').hidden = !partyVisible;
-    document.getElementById('personal-stats-section').hidden = !personalVisible;
+
+    const tabsEl = document.getElementById('stats-tabs');
+    const bothVisible = partyVisible && personalVisible;
+    tabsEl.hidden = !bothVisible;
+
+    if (bothVisible) {
+      // Tabs own which section shows once both are available — reset to
+      // Party whenever this recomputes (e.g. an admin just turned Personal
+      // on mid-party and this sheet happens to be open).
+      tabsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.statsTab === 'party'));
+      document.getElementById('party-stats-section').hidden = false;
+      document.getElementById('personal-stats-section').hidden = true;
+    } else {
+      document.getElementById('party-stats-section').hidden = !partyVisible;
+      document.getElementById('personal-stats-section').hidden = !personalVisible;
+    }
   }
 
   function openStatsModal() {
@@ -2490,12 +2578,32 @@
   function initStatsModal() {
     document.getElementById('stats-row').addEventListener('click', openStatsModal);
     document.getElementById('stats-close').addEventListener('click', closeStatsModal);
+
+    document.getElementById('stats-tabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-stats-tab]');
+      if (!btn) return;
+      document.querySelectorAll('#stats-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('party-stats-section').hidden = btn.dataset.statsTab !== 'party';
+      document.getElementById('personal-stats-section').hidden = btn.dataset.statsTab !== 'personal';
+    });
+
+    // Delegated on the whole modal (not the rebuilt content div) so it keeps
+    // working across every loadPartyStats() re-render.
+    document.getElementById('stats-modal').addEventListener('click', (e) => {
+      const btn = e.target.closest('.stats-mini-tabs button[data-window]');
+      if (!btn) return;
+      const card = btn.closest('.stats-card');
+      card.querySelectorAll('.stats-mini-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      card.querySelectorAll('[data-window-panel]').forEach((p) => {
+        p.hidden = p.dataset.windowPanel !== btn.dataset.window;
+      });
+    });
   }
 
   // Shared by both panels' "nothing to show" paths (no plays yet, or the
-  // fetch itself failed) — a friendly one-liner beats a blank sheet.
-  function renderStatsEmpty(container, emptyKey) {
-    container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), statsRowHtml(t(emptyKey), ''));
+  // fetch itself failed) — an icon + friendly one-liner beats a blank sheet.
+  function renderStatsEmpty(container, icon, emptyKey) {
+    container.innerHTML = `<div class="stats-empty">${icon}<p>${escapeHtml(t(emptyKey))}</p></div>`;
   }
 
   async function loadPartyStats() {
@@ -2504,30 +2612,27 @@
     try {
       stats = await api('GET', '/api/stats/party');
     } catch {
-      renderStatsEmpty(container, 'stats.partyEmpty');
+      renderStatsEmpty(container, STATS_ICON_MUSIC, 'stats.partyEmpty');
       return;
     }
     if (stats.totalPlaysAllTime === 0) {
-      renderStatsEmpty(container, 'stats.partyEmpty');
+      renderStatsEmpty(container, STATS_ICON_MUSIC, 'stats.partyEmpty');
       return;
     }
-    const overviewRows = [statsRowHtml(t('stats.totalPlays'), String(stats.totalPlaysAllTime)), statsRowHtml(t('stats.uniqueSingers'), String(stats.uniqueDevices))].join('');
-    const activityRows = [
-      stats.mostActiveDay ? statsRowHtml(t('stats.mostActiveDay'), `${stats.mostActiveDay.date} (${stats.mostActiveDay.count})`) : '',
-      stats.busiestHour ? statsRowHtml(t('stats.busiestHour'), `${stats.busiestHour.hour}:00 (${stats.busiestHour.count})`) : '',
-      statsRowHtml(t('stats.avgPerSession'), String(stats.avgSongsPerSession)),
-      statsRowHtml(t('stats.longestSession'), String(stats.longestSession)),
-    ].join('');
-    const topSongsHtml = [
-      statsSongListHtml(t('stats.topWeek'), stats.topSongsWeek),
-      statsSongListHtml(t('stats.topMonth'), stats.topSongsMonth),
-      statsSongListHtml(t('stats.topYear'), stats.topSongsYear),
-    ].join('');
-    container.innerHTML = [
-      statsGroupHtml(t('stats.overviewGroup'), overviewRows),
-      statsGroupHtml(t('stats.activityGroup'), activityRows),
-      topSongsHtml ? `<div class="settings-group">${topSongsHtml}</div>` : '',
-    ].join('');
+    const heroRow = statsHeroRowHtml([
+      { n: String(stats.totalPlaysAllTime), l: t('stats.totalPlays'), variant: 'accent' },
+      { n: String(stats.uniqueDevices), l: t('stats.uniqueSingers'), variant: 'accent2' },
+    ]);
+    const chipRow = statsChipRowHtml([
+      stats.mostActiveDay ? statsChipHtml(t('stats.mostActiveDay'), `${stats.mostActiveDay.date} (${stats.mostActiveDay.count})`) : '',
+      statsChipHtml(t('stats.avgPerSession'), String(stats.avgSongsPerSession)),
+      statsChipHtml(t('stats.longestSession'), String(stats.longestSession)),
+    ]);
+    // busiestHour is only ever null alongside totalPlaysAllTime === 0, which
+    // already returned above — this check is just belt-and-suspenders.
+    const chart = stats.busiestHour ? statsChartHtml(stats.hourlyDistribution, stats.busiestHour) : '';
+    const topSongs = statsTopSongsCardHtml({ week: stats.topSongsWeek, month: stats.topSongsMonth, year: stats.topSongsYear });
+    container.innerHTML = heroRow + chipRow + chart + topSongs;
   }
 
   async function loadPersonalStats() {
@@ -2538,22 +2643,24 @@
     try {
       stats = await api('GET', `/api/stats/personal?deviceId=${encodeURIComponent(deviceId)}`);
     } catch {
-      renderStatsEmpty(container, 'stats.personalEmpty');
+      renderStatsEmpty(container, STATS_ICON_MIC, 'stats.personalEmpty');
       return;
     }
     if (stats.totalSongs === 0) {
-      renderStatsEmpty(container, 'stats.personalEmpty');
+      renderStatsEmpty(container, STATS_ICON_MIC, 'stats.personalEmpty');
       return;
     }
-    const rows = [
-      statsRowHtml(t('stats.totalSongs'), String(stats.totalSongs)),
-      statsRowHtml(t('stats.totalTime'), formatDuration(stats.totalSeconds)),
-      stats.mostSungSong ? statsRowHtml(t('stats.mostSung'), `${stats.mostSungSong.title} (${stats.mostSungSong.count})`) : '',
-      stats.firstSungAt ? statsRowHtml(t('stats.firstSung'), new Date(stats.firstSungAt).toLocaleDateString()) : '',
-      stats.biggestNight ? statsRowHtml(t('stats.biggestNight'), `${stats.biggestNight.date} (${stats.biggestNight.count})`) : '',
-      stats.topArtists.length ? statsRowHtml(t('stats.topArtists'), stats.topArtists.map((a) => a.artist).join(', ')) : '',
-    ].join('');
-    container.innerHTML = statsGroupHtml(t('stats.overviewGroup'), rows);
+    const heroRow = statsHeroRowHtml([
+      { n: String(stats.totalSongs), l: t('stats.totalSongs'), variant: 'accent' },
+      { n: formatStatsDuration(stats.totalSeconds), l: t('stats.totalTime'), variant: 'accent2' },
+    ]);
+    const highlight = stats.mostSungSong ? statsMostSungCardHtml(stats.mostSungSong) : '';
+    const chipRow = statsChipRowHtml([
+      stats.firstSungAt ? statsChipHtml(t('stats.firstSung'), new Date(stats.firstSungAt).toLocaleDateString()) : '',
+      stats.biggestNight ? statsChipHtml(t('stats.biggestNight'), `${stats.biggestNight.date} (${stats.biggestNight.count})`) : '',
+    ]);
+    const artists = statsPillCloudHtml(stats.topArtists);
+    container.innerHTML = heroRow + highlight + chipRow + artists;
   }
 
   // ---- Install banner ("Add to Home Screen") ----

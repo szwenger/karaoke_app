@@ -487,10 +487,12 @@
   <!-- Stats submenu — pulled out of the main settings sheet (see the
        #stats-row entry point above) so a party with neither panel enabled
        sees no stats-related clutter at all. Personal (settings.showPersonalStats)
-       and party (settings.showPartyStats) sections are independently hidden,
-       each loaded fresh on open — see openStatsModal() in app.js. -->
+       and party (settings.showPartyStats) sections are independently hidden;
+       #stats-tabs (Party/Personal) only shows when both are — see
+       updateStatsRowVisibility() in app.js. Each panel's content is built
+       fresh on open by loadPartyStats()/loadPersonalStats(). -->
   <div id="stats-modal" class="modal-overlay sheet-overlay" hidden>
-    <div class="settings-sheet">
+    <div class="settings-sheet stats-sheet">
       <div class="settings-sheet-handle"></div>
       <div class="settings-sheet-head">
         <h2 data-i18n="stats.rowLabel">Stats</h2>
@@ -498,13 +500,15 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
         </button>
       </div>
-      <div id="personal-stats-section" hidden>
-        <p class="settings-eyebrow" data-i18n="stats.personalTitle">Your Stats</p>
-        <div class="account-queue-status" id="personal-stats-content"></div>
+      <div class="segmented stats-tabs" id="stats-tabs" role="tablist" hidden>
+        <button type="button" class="active" data-stats-tab="party" data-i18n="stats.tabParty">Party</button>
+        <button type="button" data-stats-tab="personal" data-i18n="stats.tabPersonal">Personal</button>
       </div>
-      <div id="party-stats-section" hidden>
-        <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="stats.partyTitle">Party Stats</p>
-        <div class="account-queue-status" id="party-stats-content"></div>
+      <div id="party-stats-section" class="stats-panel" hidden>
+        <div id="party-stats-content"></div>
+      </div>
+      <div id="personal-stats-section" class="stats-panel" hidden>
+        <div id="personal-stats-content"></div>
       </div>
     </div>
   </div>

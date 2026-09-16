@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Stats View Redesign Brief</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;800&family=Manrope:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap">
+<style>
+  /* ---- Tokens: lifted directly from the karaoke app's own public/styles.css,
+     so this brief reads in the same visual language as the thing it's about. ---- */
+  :root {
+    --bg: #f4f0e9;
+    --surface: #fffdf9;
+    --surface-2: #ebe5da;
+    --surface-3: #e2dbcc;
+    --text: #221f1a;
+    --text-dim: #6f6759;
+    --accent: #6b4fd0;
+    --accent-2: #d98a2b;
+    --line: rgba(34, 31, 26, 0.12);
+    --radius-lg: 1.1rem;
+    --radius-md: 0.7rem;
+    --shadow-soft: 0 12px 30px -18px rgba(60, 48, 30, 0.35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16140f;
+      --surface: #201d17;
+      --surface-2: #2d2922;
+      --surface-3: #383226;
+      --text: #f3efe6;
+      --text-dim: #a49a88;
+      --accent: #a894ff;
+      --accent-2: #e8a94f;
+      --line: rgba(243, 239, 230, 0.12);
+      --shadow-soft: 0 12px 30px -16px rgba(0, 0, 0, 0.55);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #16140f;
+    --surface: #201d17;
+    --surface-2: #2d2922;
+    --surface-3: #383226;
+    --text: #f3efe6;
+    --text-dim: #a49a88;
+    --accent: #a894ff;
+    --accent-2: #e8a94f;
+    --line: rgba(243, 239, 230, 0.12);
+    --shadow-soft: 0 12px 30px -16px rgba(0, 0, 0, 0.55);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    padding-block: clamp(2.5rem, 6vw, 4.5rem) 5rem;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 62rem;
+    margin: 0 auto;
+    padding-inline: clamp(1.1rem, 4vw, 2.5rem);
+    display: flex;
+    flex-direction: column;
+    gap: clamp(2.5rem, 5vw, 3.75rem);
+  }
+
+  .eyebrow {
+    font-family: "Space Mono", ui-monospace, monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent-2);
+    font-weight: 700;
+  }
+  h1 {
+    font-family: Unbounded, sans-serif;
+    font-weight: 800;
+    font-size: clamp(2rem, 5vw, 3.1rem);
+    line-height: 1.05;
+    margin: 0.4rem 0 0;
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-family: Unbounded, sans-serif;
+    font-weight: 600;
+    font-size: clamp(1.25rem, 2.6vw, 1.55rem);
+    margin: 0 0 0.85rem;
+    text-wrap: balance;
+    letter-spacing: -0.005em;
+  }
+  h3 {
+    font-family: Unbounded, sans-serif;
+    font-weight: 600;
+    font-size: 1rem;
+    margin: 0 0 0.6rem;
+  }
+  p { margin: 0 0 0.85rem; max-width: 42rem; }
+  p:last-child { margin-bottom: 0; }
+  .lede { font-size: 1.08rem; color: var(--text-dim); max-width: 40rem; }
+  strong { color: var(--text); font-weight: 700; }
+  a { color: var(--accent); }
+  code {
+    font-family: "Space Mono", ui-monospace, monospace;
+    font-size: 0.85em;
+    background: var(--surface-2);
+    padding: 0.1em 0.4em;
+    border-radius: 0.35em;
+  }
+
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .section-num {
+    font-family: "Space Mono", monospace;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+  }
+
+  header.hero {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: clamp(1.5rem, 3vw, 2.25rem);
+  }
+  .hero-meta {
+    display: flex;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+    margin-top: 1.1rem;
+    font-family: "Space Mono", monospace;
+    font-size: 0.78rem;
+    color: var(--text-dim);
+  }
+  .hero-meta span { display: inline-flex; align-items: baseline; gap: 0.4em; }
+  .hero-meta b { color: var(--accent); font-weight: 700; }
+
+  /* ---- Figure: live reproduction of today's listy stats UI ---- */
+  .figure {
+    display: grid;
+    grid-template-columns: minmax(0, 300px) 1fr;
+    gap: clamp(1.5rem, 4vw, 2.75rem);
+    align-items: center;
+  }
+  @media (max-width: 640px) {
+    .figure { grid-template-columns: 1fr; }
+  }
+  .phone {
+    background: var(--surface-3);
+    border-radius: 1.6rem;
+    padding: 0.9rem;
+    box-shadow: var(--shadow-soft);
+  }
+  .phone-screen {
+    background: var(--bg);
+    border-radius: 1.1rem;
+    padding: 1rem 1rem 1.3rem;
+  }
+  .phone-sheet-handle {
+    width: 2.25rem; height: 4px; border-radius: 4px;
+    background: var(--line); margin: 0 auto 0.85rem;
+  }
+  .phone-title {
+    font-family: Unbounded, sans-serif;
+    font-weight: 600;
+    font-size: 0.95rem;
+    margin-bottom: 0.9rem;
+  }
+  .repro-group { margin-bottom: 0.9rem; }
+  .repro-eyebrow {
+    font-family: "Space Mono", monospace;
+    font-size: 0.62rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin: 0 0 0.4rem;
+  }
+  .repro-list {
+    list-style: none;
+    margin: 0; padding: 0;
+    background: var(--surface);
+    border-radius: 0.85rem;
+    box-shadow: var(--shadow-soft);
+    overflow: hidden;
+  }
+  .repro-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.82rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .repro-list li:last-child { border-bottom: none; }
+  .repro-list li span:first-child { color: var(--text-dim); }
+  .repro-list li span:last-child { font-family: "Space Mono", monospace; font-variant-numeric: tabular-nums; }
+  .repro-sub { font-size: 0.62rem; color: var(--text-dim); margin: 0.7rem 0 0.3rem 0.2rem; letter-spacing: 0.02em; }
+
+  .figure-callout {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+  .callout-tag {
+    display: inline-flex;
+    align-self: flex-start;
+    font-family: "Space Mono", monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    padding: 0.3rem 0.7rem;
+    border-radius: 999px;
+  }
+  .figure-callout p { color: var(--text-dim); }
+  .figure-callout p strong { color: var(--text); }
+
+  /* ---- Data tables ---- */
+  .table-card {
+    background: var(--surface);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-soft);
+    padding: 0.4rem clamp(0.8rem, 2vw, 1.3rem);
+    overflow-x: auto;
+  }
+  table { border-collapse: collapse; width: 100%; min-width: 34rem; }
+  caption {
+    text-align: left;
+    font-family: Unbounded, sans-serif;
+    font-weight: 600;
+    font-size: 0.92rem;
+    padding: 0.9rem 0.3rem 0.7rem;
+  }
+  th {
+    text-align: left;
+    font-family: "Space Mono", monospace;
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    padding: 0.5rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  td {
+    padding: 0.65rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.88rem;
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  td:first-child, td.shape {
+    font-family: "Space Mono", monospace;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+  td.shape { color: var(--accent-2); }
+  td.desc { color: var(--text-dim); }
+
+  .empty-note {
+    display: inline-block;
+    margin-top: 0.6rem;
+    font-size: 0.82rem;
+    color: var(--text-dim);
+    font-style: italic;
+  }
+
+  /* ---- Token swatches ---- */
+  .tokens {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    gap: 0.9rem;
+  }
+  .swatch {
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    box-shadow: var(--shadow-soft);
+    border: 1px solid var(--line);
+  }
+  .swatch-color { height: 3.4rem; }
+  .swatch-label {
+    background: var(--surface);
+    padding: 0.55rem 0.7rem;
+    font-family: "Space Mono", monospace;
+    font-size: 0.7rem;
+  }
+  .swatch-label b { display: block; font-family: Manrope, sans-serif; font-weight: 700; font-size: 0.78rem; margin-bottom: 0.15rem; }
+
+  .type-rows { display: flex; flex-direction: column; gap: 1.1rem; }
+  .type-row {
+    display: grid;
+    grid-template-columns: 8.5rem 1fr;
+    align-items: baseline;
+    gap: 1rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .type-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .type-role {
+    font-family: "Space Mono", monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+  .type-sample.display { font-family: Unbounded, sans-serif; font-weight: 800; font-size: 1.7rem; }
+  .type-sample.body { font-family: Manrope, sans-serif; font-size: 1.05rem; }
+  .type-sample.mono { font-family: "Space Mono", monospace; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+  @media (max-width: 560px) {
+    .type-row { grid-template-columns: 1fr; gap: 0.3rem; }
+  }
+
+  /* ---- Constraint checklist ---- */
+  .checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+  .checklist li {
+    display: grid;
+    grid-template-columns: 1.4rem 1fr;
+    gap: 0.7rem;
+    padding: 0.9rem 1rem;
+    background: var(--surface);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-soft);
+  }
+  .checklist .mark {
+    font-family: "Space Mono", monospace;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .checklist b { display: block; margin-bottom: 0.15rem; }
+  .checklist span.detail { color: var(--text-dim); font-size: 0.92rem; }
+
+  /* ---- The ask ---- */
+  .ask-card {
+    background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 10%, var(--surface)), var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    border-radius: var(--radius-lg);
+    padding: clamp(1.3rem, 3vw, 2rem);
+    box-shadow: var(--shadow-soft);
+  }
+  .ask-card h2 { margin-bottom: 0.6rem; }
+  .deliverables {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .deliverables span {
+    font-family: "Space Mono", monospace;
+    font-size: 0.74rem;
+    background: var(--surface-2);
+    border-radius: 999px;
+    padding: 0.35rem 0.75rem;
+    color: var(--text);
+  }
+
+  footer {
+    border-top: 1px solid var(--line);
+    padding-top: 1.25rem;
+    font-family: "Space Mono", monospace;
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+
+  ul.plain { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+  ul.plain li { margin-bottom: 0.3rem; color: var(--text-dim); }
+  ul.plain li strong { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <span class="eyebrow">Design brief — karaoke app</span>
+    <h1>The Stats view needs a reason to open it.</h1>
+    <p class="lede">Every number is correct. Nothing about how it's shown says "look at this." Handoff below: what exists, what data you have to work with, and the constraints of the app it has to live in.</p>
+    <div class="hero-meta">
+      <span>Surface: <b>#stats-modal</b></span>
+      <span>Sections: <b>Personal · Party</b></span>
+      <span>Stack: <b>vanilla JS, no bundler</b></span>
+    </div>
+  </header>
+
+  <section>
+    <span class="section-num">01 — Context</span>
+    <h2>What this app is</h2>
+    <p>A self-hosted karaoke system for parties. One host machine plays video on a TV; guests join over local WiFi on their phones and use a mobile-first webapp — no install, no accounts — to search songs and queue up. The Stats screen is a party-favor extra, not core flow: guests open it out of curiosity between songs. It should reward that curiosity, not look like the admin settings panel it's currently built out of.</p>
+  </section>
+
+  <section>
+    <span class="section-num">02 — The problem</span>
+    <h2>It's the settings list, wearing a stats costume</h2>
+    <p>Every stat — a hero number like total plays, a "most active day," a top-5 song ranking — renders as the identical <code>label · value</code> row, grouped under small uppercase headers. Below is a live reproduction of the actual current markup and styling, not a mockup of it:</p>
+
+    <div class="figure">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="phone-sheet-handle"></div>
+          <p class="phone-title">Party Stats</p>
+          <div class="repro-group">
+            <p class="repro-eyebrow">Overview</p>
+            <ul class="repro-list">
+              <li><span>Total plays</span><span>214</span></li>
+              <li><span>Unique singers</span><span>17</span></li>
+            </ul>
+          </div>
+          <div class="repro-group">
+            <p class="repro-eyebrow">Activity</p>
+            <ul class="repro-list">
+              <li><span>Most active day</span><span>Sat (41)</span></li>
+              <li><span>Busiest hour</span><span>23:00 (28)</span></li>
+              <li><span>Avg per session</span><span>6</span></li>
+              <li><span>Longest session</span><span>19</span></li>
+            </ul>
+          </div>
+          <div class="repro-group">
+            <p class="repro-sub">This week</p>
+            <ul class="repro-list">
+              <li><span>Don't Stop Believin' — Journey</span><span>9</span></li>
+              <li><span>Total Eclipse of the Heart — Bonnie Tyler</span><span>7</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="figure-callout">
+        <span class="callout-tag">Actual current UI</span>
+        <p><strong>Nine rows, zero hierarchy.</strong> A total-plays count and a single top-song title read at the exact same visual weight. There's no chart, no icon, no color coding — it's an admin config sheet that happens to hold numbers instead of toggles.</p>
+        <p>Source: <code>public/app.js</code> — <code>statsRowHtml()</code>, <code>statsGroupHtml()</code>, <code>statsSongListHtml()</code>, <code>loadPartyStats()</code> / <code>loadPersonalStats()</code> (~line 2446 on).</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <span class="section-num">03 — Raw material</span>
+    <h2>Data available to design against</h2>
+    <p>Fixed as-is — the redesign is a front-end rework of these two endpoints' output, not a request for new backend computation. Flag it if a specific new field would unlock something worth the trade.</p>
+
+    <div class="table-card">
+      <table>
+        <caption>Party Stats — <code>GET /api/stats/party</code></caption>
+        <thead><tr><th>Field</th><th>Shape</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>totalPlaysAllTime</td><td class="shape">number</td><td class="desc">Total songs ever played, all time</td></tr>
+          <tr><td>uniqueDevices</td><td class="shape">number</td><td class="desc">Distinct singers/devices seen</td></tr>
+          <tr><td>mostActiveDay</td><td class="shape">{date,count} | null</td><td class="desc">Single busiest calendar day</td></tr>
+          <tr><td>busiestHour</td><td class="shape">{hour,count} | null</td><td class="desc">Hour of day (0–23) with the most plays, summed across all days</td></tr>
+          <tr><td>avgSongsPerSession</td><td class="shape">number</td><td class="desc">Mean songs per session (a burst of plays close together in time)</td></tr>
+          <tr><td>longestSession</td><td class="shape">number</td><td class="desc">Longest session, in songs</td></tr>
+          <tr><td>topSongsWeek</td><td class="shape">{title,artist,count}[]</td><td class="desc">Top songs, rolling 7 days</td></tr>
+          <tr><td>topSongsMonth</td><td class="shape">{title,artist,count}[]</td><td class="desc">Top songs, rolling 30 days</td></tr>
+          <tr><td>topSongsYear</td><td class="shape">{title,artist,count}[]</td><td class="desc">Top songs, rolling 365 days</td></tr>
+        </tbody>
+      </table>
+      <span class="empty-note">totalPlaysAllTime === 0 → today's empty state is one flat row. A fresh party starts here — design this state deliberately, it's a common first-open, not an edge case.</span>
+    </div>
+
+    <div class="table-card">
+      <table>
+        <caption>Personal Stats — <code>GET /api/stats/personal?deviceId=</code></caption>
+        <thead><tr><th>Field</th><th>Shape</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>totalSongs</td><td class="shape">number</td><td class="desc">Songs this device has sung</td></tr>
+          <tr><td>totalSeconds</td><td class="shape">number</td><td class="desc">Total singing time (format client-side)</td></tr>
+          <tr><td>mostSungSong</td><td class="shape">{title,count} | null</td><td class="desc">This device's most-repeated song</td></tr>
+          <tr><td>firstSungAt</td><td class="shape">ISO string | null</td><td class="desc">First-ever play from this device</td></tr>
+          <tr><td>biggestNight</td><td class="shape">{date,count} | null</td><td class="desc">This device's busiest single day</td></tr>
+          <tr><td>topArtists</td><td class="shape">{artist}[]</td><td class="desc">Artists sung — currently just comma-joined text</td></tr>
+        </tbody>
+      </table>
+      <span class="empty-note">Scoped by an anonymous locally-stored deviceId — no login, no name unless the guest separately set a display name elsewhere in the app.</span>
+    </div>
+  </section>
+
+  <section>
+    <span class="section-num">04 — System</span>
+    <h2>Stay in the app's existing visual language</h2>
+    <p>Pulled straight from <code>public/styles.css</code>. Treat the rest of the app as reference, not a blank canvas — this is a redesign of one screen inside an app with an already-established identity.</p>
+
+    <h3 style="margin-top:0.6rem;">Palette (light shown — full dark variants already defined as CSS custom properties)</h3>
+    <div class="tokens">
+      <div class="swatch"><div class="swatch-color" style="background:#f4f0e9"></div><div class="swatch-label"><b>--bg</b>#f4f0e9</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#fffdf9"></div><div class="swatch-label"><b>--surface</b>#fffdf9</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#ebe5da"></div><div class="swatch-label"><b>--surface-2</b>#ebe5da</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#221f1a"></div><div class="swatch-label" style="background:#221f1a;color:#f4f0e9"><b style="color:#f4f0e9">--text</b>#221f1a</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#6f6759"></div><div class="swatch-label"><b>--text-dim</b>#6f6759</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#6b4fd0"></div><div class="swatch-label" style="background:#6b4fd0;color:#fff"><b style="color:#fff">--accent</b>#6b4fd0</div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#d98a2b"></div><div class="swatch-label" style="background:#d98a2b;color:#221f1a"><b style="color:#221f1a">--accent-2</b>#d98a2b</div></div>
+    </div>
+
+    <h3 style="margin-top:1.6rem;">Type</h3>
+    <div class="type-rows">
+      <div class="type-row">
+        <span class="type-role">Display · Unbounded</span>
+        <span class="type-sample display">214 songs sung</span>
+      </div>
+      <div class="type-row">
+        <span class="type-role">Body · Manrope</span>
+        <span class="type-sample body">Your most-repeated song this month, and who else was singing along.</span>
+      </div>
+      <div class="type-row">
+        <span class="type-role">Data · Space Mono</span>
+        <span class="type-sample mono">23:00 · busiest hour (28 plays)</span>
+      </div>
+    </div>
+    <p style="margin-top:1rem;">Precedent for a livelier, non-listy treatment already exists elsewhere in the app — the now-playing bar and avatar picker use bigger illustrative/iconic elements rather than plain rows. Worth a look for tone.</p>
+  </section>
+
+  <section>
+    <span class="section-num">05 — Constraints</span>
+    <h2>Guardrails</h2>
+    <ul class="checklist">
+      <li><span class="mark">1</span><div><b>Mobile-first, ~360–430px primary target.</b><span class="detail">Desktop is a secondary, wider centered dialog (~480px) — design the phone width first.</span></div></li>
+      <li><span class="mark">2</span><div><b>No build step, no new dependencies.</b><span class="detail">Vanilla JS, hand-written CSS, no bundler, no charting library installed. Plain SVG/CSS bars or a sparkline are fair game; flag it explicitly if you think a real chart library earns the exception.</span></div></li>
+      <li><span class="mark">3</span><div><b>Every string is translatable.</b><span class="detail">English, German, Russian via <code>data-i18n</code>. Don't design copy that only works at one length or one grammatical shape.</span></div></li>
+      <li><span class="mark">4</span><div><b>Personal and Party sections are independently toggled.</b><span class="detail">A guest may see either one alone, or both — each section has to stand on its own.</span></div></li>
+      <li><span class="mark">5</span><div><b>Design the empty state on purpose.</b><span class="detail">Zero data is a first-open case, not an edge case.</span></div></li>
+      <li><span class="mark">6</span><div><b>Light and dark, automatically.</b><span class="detail">Via the existing CSS custom properties — no separate dark-mode asset pass.</span></div></li>
+      <li><span class="mark">7</span><div><b>Read-only screen.</b><span class="detail">No interactivity required beyond open/close, unless the design proposes something like tab-switching between the two sections instead of stacking them.</span></div></li>
+    </ul>
+  </section>
+
+  <div class="ask-card">
+    <span class="eyebrow">06 — The ask</span>
+    <h2>Redesign the contents, not the shell</h2>
+    <p>The bottom-sheet / centered-dialog container is reusable as-is — this is about what fills it. Replace the flat label/value list with real hierarchy: a couple of hero tiles for the headline numbers, a lightweight chart or bar treatment for the top-songs and activity-by-hour data, icons per stat type. Open to restructuring the grouping itself (tabs instead of stacked sections, for instance) if it serves the goal, within the guardrails above.</p>
+    <div class="deliverables">
+      <span>Mobile — empty state</span>
+      <span>Mobile — populated</span>
+      <span>Desktop — populated</span>
+    </div>
+  </div>
+
+  <footer>
+    docs/stats-redesign-brief.md — companion source · karaoke_app
+  </footer>
+
+</div>
+</body>
+</html>
