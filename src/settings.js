@@ -144,12 +144,41 @@ const DEFAULTS = {
   // hatch is turning it off if the fuzzy-matching heuristic misfires on a
   // real library, unlike the opt-in-reveal flags elsewhere in this file.
   duplicateVersionPicker: true,
-  // Worst-case escape hatch for lazy per-song thumbnail extraction
-  // (src/thumbnails.js) tanking search responsiveness on a large library —
-  // off skips thumbnail rendering (and so the extraction-triggering
-  // requests) everywhere. Default on since it's classic behavior to
+  // Global "show song thumbnails at all" switch — every thumbnail in the
+  // app (search/queue/recommendations/picker, one shared render path, see
+  // public/app.js's songThumbHtml), not just search despite this flag's
+  // former name (lazyThumbnailsEnabled — renamed because it leaked the
+  // "extraction is lazy" implementation detail into a name that also wrongly
+  // implied "just search"). Default on since it's classic behavior to
   // preserve, same shape as duplicateVersionPicker above.
-  lazyThumbnailsEnabled: true,
+  thumbnailsEnabled: true,
+  // Child of thumbnailsEnabled: gates only the on-the-go extraction that
+  // GET /api/songs/:id/thumbnail does on a cache miss (src/thumbnails.js) —
+  // off still serves whatever's already cached (e.g. from "Optimize
+  // library"), it just stops spawning ffmpeg live mid-party. Default on,
+  // same classic-behavior-preserved shape. Unlike every other
+  // parent/child pair in this file (parent off just greys the child out in
+  // the UI, see updateSettingsDependencies() in public/app.js — the child's
+  // stored value is never touched), thumbnailsEnabled is a hard "no
+  // thumbnails" switch: turning it off also forces this off (see update()
+  // below), since leaving extraction silently enabled underneath a
+  // fully-hidden feature serves no purpose. thumbnailExtractionEnabledMemory
+  // is what lets turning thumbnailsEnabled back on restore whatever this was
+  // explicitly set to beforehand, instead of resetting to the default.
+  thumbnailExtractionEnabled: true,
+  // Not a real setting of its own — no UI control, never read by any
+  // feature directly. Exists purely as update()'s scratch space for the
+  // thumbnailsEnabled/thumbnailExtractionEnabled pair described above.
+  thumbnailExtractionEnabledMemory: true,
+  // The in-app "Scan to join" QR modal (public/index.html's qr-modal, opened
+  // from the "This device" group — reachable by every guest, not just an
+  // admin) shows the admin PIN alongside the QR code so a phone that's
+  // already in the room can read it off without walking up to the TV. off
+  // hides that block client-side *and* omits the pin field server-side (see
+  // GET /api/admin/display-info) — an admin opting out of guests being able
+  // to self-promote via that modal. Default on: unchanged from the
+  // behavior before this flag existed.
+  showAdminPinInQrModal: true,
   // Lets a Latin-letter query match a Cyrillic title/artist via a
   // precomputed transliterated field (src/transliterate.js, e.g. "Lazarev"
   // finds "Лазарев") — default ON, same shape as duplicateVersionPicker: it
@@ -183,7 +212,10 @@ const VALIDATORS = {
   requireSingerIdentity: (v) => typeof v === 'boolean',
   allowRemoveOwnSong: (v) => typeof v === 'boolean',
   duplicateVersionPicker: (v) => typeof v === 'boolean',
-  lazyThumbnailsEnabled: (v) => typeof v === 'boolean',
+  thumbnailsEnabled: (v) => typeof v === 'boolean',
+  thumbnailExtractionEnabled: (v) => typeof v === 'boolean',
+  thumbnailExtractionEnabledMemory: (v) => typeof v === 'boolean',
+  showAdminPinInQrModal: (v) => typeof v === 'boolean',
   russianTransliterationSearch: (v) => typeof v === 'boolean',
 };
 
@@ -232,7 +264,20 @@ class Settings extends EventEmitter {
       if (!(key in VALIDATORS)) throw new RangeError(`unknown setting: ${key}`);
       if (!VALIDATORS[key](partial[key])) throw new RangeError(`invalid value for ${key}`);
     }
-    this.#state = { ...this.#state, ...partial };
+    const next = { ...this.#state, ...partial };
+    // Exception to the grey-out-only dependency pattern (see
+    // thumbnailExtractionEnabled's own comment above): force the child off
+    // with its parent, remembering the prior value so re-enabling the parent
+    // restores it instead of resetting to the default.
+    if ('thumbnailsEnabled' in partial && partial.thumbnailsEnabled !== this.#state.thumbnailsEnabled) {
+      if (partial.thumbnailsEnabled === false) {
+        next.thumbnailExtractionEnabledMemory = this.#state.thumbnailExtractionEnabled;
+        next.thumbnailExtractionEnabled = false;
+      } else {
+        next.thumbnailExtractionEnabled = this.#state.thumbnailExtractionEnabledMemory;
+      }
+    }
+    this.#state = next;
     this.emit('change', this.getState());
     return this.getState();
   }

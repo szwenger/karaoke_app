@@ -231,9 +231,14 @@ function createApp(
   // TV/host side no longer does — mpv shows its own generated idle screen
   // now, see src/idleScreen.js, not a separate public/host.html page). The
   // PIN it carries is only ever rendered in that in-app modal, not anywhere
-  // room-visible, so there's nothing to gate here.
+  // room-visible — but that modal is reachable by every guest (see
+  // index.html's "This device" group), not just an admin, so an admin can
+  // opt out of handing out the PIN this way via showAdminPinInQrModal. Only
+  // gates this endpoint's own field, not mpv's TV-facing idle-screen QR
+  // (src/idleScreen.js), which the request didn't ask to change.
   app.get('/api/admin/display-info', (req, res) => {
-    res.json(hostInfo);
+    const showPin = settings.getState().showAdminPinInQrModal;
+    res.json(showPin ? hostInfo : { ...hostInfo, pin: null });
   });
 
   // Public read (every client needs to know the current restriction to
@@ -387,7 +392,9 @@ function createApp(
   app.get('/api/songs/:id/thumbnail', asyncRoute(async (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song?.hasThumbnail) return res.status(404).end();
-    const thumbPath = await withThumbnailConcurrencyLimit(() => ensureThumbnail(song));
+    const { thumbnailExtractionEnabled } = settings.getState();
+    const thumbPath = await withThumbnailConcurrencyLimit(() =>
+      ensureThumbnail(song, { allowExtraction: thumbnailExtractionEnabled }));
     if (!thumbPath) return res.status(404).end();
     res.sendFile(thumbPath);
   }));

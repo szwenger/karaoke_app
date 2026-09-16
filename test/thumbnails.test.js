@@ -222,6 +222,44 @@ test('ensureThumbnailExtracted returns null without calling extract when neither
   }
 });
 
+test('ensureThumbnailExtracted with allowExtraction:false serves an already-cached thumbnail without re-checking staleness', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'cached', mtimeMs: 222, filePath: '/media/Song.mp4', thumbnailStreamIndex: null, videoStreamIndex: 0 };
+    const outPath = getThumbnailCachePath(song, dir);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(outPath, 'stale-but-cached');
+    // Sidecar records a different (stale) mtime — would normally trigger a
+    // re-extraction, but allowExtraction:false must serve the stale file as-is
+    // instead of spawning ffmpeg to refresh it.
+    await fs.writeFile(path.join(dir, `${song.id}.meta.json`), JSON.stringify({ mtimeMs: 111, seekSeconds: 30 }));
+
+    let calls = 0;
+    const extract = async () => { calls++; return true; };
+
+    const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir, allowExtraction: false });
+    assert.equal(result, outPath);
+    assert.equal(calls, 0, 'allowExtraction:false must never spawn a new extraction, even for a stale cache entry');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureThumbnailExtracted with allowExtraction:false returns null on a cache miss instead of extracting', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
+  try {
+    const song = { id: 'never-extracted', mtimeMs: 111, filePath: '/media/Song.mp4', thumbnailStreamIndex: 2 };
+    let calls = 0;
+    const extract = async () => { calls++; return true; };
+
+    const result = await ensureThumbnailExtracted(song, { extract, cacheDir: dir, allowExtraction: false });
+    assert.equal(result, null);
+    assert.equal(calls, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('ensureThumbnailExtracted skips re-extraction if the cache file already exists', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-thumbnails-'));
   try {
