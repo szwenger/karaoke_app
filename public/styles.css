@@ -15,6 +15,7 @@
   --surface-2: #ebe5da;
   --text: #221f1a;
   --text-dim: #6f6759;
+  --text-faint: #948a78;
   --accent: #6b4fd0;
   --accent-2: #d98a2b;
   --danger: #c2413c;
@@ -24,6 +25,7 @@
   --shadow-row: 0 1px 2px rgba(60, 48, 30, 0.05), 0 12px 24px -16px rgba(60, 48, 30, 0.4);
   --shadow-sheet: 0 2px 6px rgba(60, 48, 30, 0.08), 0 30px 60px -20px rgba(60, 48, 30, 0.45);
   --shadow-card: 0 2px 4px rgba(60, 48, 30, 0.06), 0 24px 50px -24px rgba(60, 48, 30, 0.3);
+  --switch-disabled: #b9b2a2;
   font-size: 16px;
 }
 
@@ -36,6 +38,7 @@
     --surface-2: #2d2922;
     --text: #f3efe6;
     --text-dim: #a49a88;
+    --text-faint: #7c7361;
     --accent: #a894ff;
     --accent-2: #e8a94f;
     --danger: #ef7b6f;
@@ -43,6 +46,7 @@
     --shadow-row: none;
     --shadow-sheet: none;
     --shadow-card: none;
+    --switch-disabled: #5c5648;
   }
 }
 
@@ -52,6 +56,7 @@
   --surface-2: #2d2922;
   --text: #f3efe6;
   --text-dim: #a49a88;
+  --text-faint: #7c7361;
   --accent: #a894ff;
   --accent-2: #e8a94f;
   --danger: #ef7b6f;
@@ -59,6 +64,7 @@
   --shadow-row: none;
   --shadow-sheet: none;
   --shadow-card: none;
+  --switch-disabled: #5c5648;
 }
 
 /* Dark mode trades shadows for a 1px hairline (see the spec sheet's "Shape &
@@ -702,6 +708,105 @@ button.settings-row {
   font: inherit;
   font-weight: 600;
   font-size: 0.85rem;
+}
+
+/* Secondary explanatory copy under a row's main label — smaller and dimmer
+   than .option-label so a row's name and its explanation are never confused
+   at a glance. See docs/feedback.md's settings redesign. */
+.option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.option-hint {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+/* A dependent setting lives inside a lighter inset card, one step further in
+   than its group — a smaller radius than --radius-row reads as "nested",
+   the same idiom the group itself uses sitting on --bg one level up. The
+   card boundary alone signals the dependency, so rows inside it stay
+   full-weight, no indentation needed. */
+.settings-subcard {
+  background: var(--surface);
+  border-radius: 14px;
+  margin: 0.5rem 0 0.7rem;
+  padding: 0 0.85rem;
+  box-shadow: var(--shadow-row);
+}
+
+:root[data-theme="dark"] .settings-subcard {
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .settings-subcard {
+    border: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}
+
+.settings-subcard > .settings-row,
+.settings-subcard > .switch-row,
+.settings-subcard > .control-row {
+  border-bottom: 1px solid rgba(60, 48, 30, 0.07);
+}
+:root[data-theme="dark"] .settings-subcard > .settings-row,
+:root[data-theme="dark"] .settings-subcard > .switch-row,
+:root[data-theme="dark"] .settings-subcard > .control-row {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .settings-subcard > .settings-row,
+  :root:not([data-theme="light"]) .settings-subcard > .switch-row,
+  :root:not([data-theme="light"]) .settings-subcard > .control-row {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
+}
+.settings-subcard > .settings-row:last-child,
+.settings-subcard > .switch-row:last-child,
+.settings-subcard > .control-row:last-child {
+  border-bottom: none;
+}
+
+/* .settings-group's own .control-row:last-of-type override (see its comment
+   further down) exists to clear the *group's* rounded bottom edge — nested
+   one level deeper inside a subcard, the intermission slider no longer
+   touches that edge, so those margins are cleared here instead in favor of
+   the subcard's own hairline-divider spacing between its rows. */
+.settings-group .settings-subcard .control-row,
+.settings-group .settings-subcard .control-row:last-of-type {
+  margin-bottom: 0.5rem;
+}
+
+/* Disabled dependent: value is untouched (its checkbox/select is merely
+   .disabled, patchSettings never fires) — only color changes, from accent to
+   a neutral grey, so a checked switch reads "on, but inert" instead of
+   implying it moved. See public/app.js's updateSettingsDependencies(). */
+.is-disabled {
+  cursor: not-allowed;
+}
+.is-disabled span,
+.is-disabled .settings-row-value {
+  color: var(--text-faint) !important;
+}
+.is-disabled input[type="checkbox"],
+.is-disabled select,
+.is-disabled input[type="range"] {
+  pointer-events: none;
+}
+.is-disabled input[type="checkbox"]:checked {
+  background: var(--switch-disabled) !important;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12) !important;
+}
+.is-disabled input[type="checkbox"]:checked::after {
+  background: var(--surface) !important;
+}
+.is-disabled input[type="range"] {
+  background: var(--surface-2) !important;
 }
 
 .modal-overlay {

@@ -300,10 +300,14 @@ class PlaybackOrchestrator extends EventEmitter {
     await this.#refreshIdleScreen();
     if (generation !== this.#intermissionGeneration) return; // cancelled while the loadfile was in flight
 
-    if (this.#settings.getState().intermissionMuted) {
+    const { intermissionMuted, idleScreenMuted } = this.#settings.getState();
+    if (intermissionMuted || idleScreenMuted) {
       // Flat silence for the whole intermission — no fade needed since
       // there's nothing to ramp to/from. #tryAdvance() unconditionally
-      // resets volume back to full once the next real song loads.
+      // resets volume back to full once the next real song loads. Muted via
+      // idleScreenMuted too: fading back up would otherwise briefly defeat a
+      // "mute the idle screen" setting, since the intermission IS the idle
+      // screen showing.
       await this.#mpv?.setProperty('volume', 0).catch(() => {});
     } else if (seconds >= INTERMISSION_FADE_MIN_SECONDS) {
       const fadeMs = Math.min(INTERMISSION_FADE_MS, (seconds * 1000) / 2);
@@ -366,6 +370,18 @@ class PlaybackOrchestrator extends EventEmitter {
       // failure here just means the idle screen won't loop past its ~20s
       // length, not that the load itself failed).
       await this.#mpv.setProperty('loop-file', 'inf').catch(() => {});
+      // Only touch volume here when muted — leaving it alone otherwise
+      // preserves whatever #tryAdvance() already left it at (always
+      // MPV_DEFAULT_VOLUME once a real song has played, mpv's own default
+      // before that), same as before this setting existed. Covers every
+      // idle screen show this class ever triggers: boot, empty queue,
+      // auto-advance off, and the initial load #startIntermission also does
+      // below (which then layers its own intermissionMuted/fade logic on
+      // top). Re-evaluated only when the idle screen (re)loads, not live
+      // while it's already showing — #idleScreenShowing below short-circuits
+      // a second load, so flipping this setting mid-idle-screen takes effect
+      // on the next natural reload, not instantly.
+      if (this.#settings.getState().idleScreenMuted) await this.#mpv.setProperty('volume', 0).catch(() => {});
       this.#idleScreenShowing = true;
       this.#scheduleOverlayRefresh();
     } catch {

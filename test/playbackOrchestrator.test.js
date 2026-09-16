@@ -762,6 +762,45 @@ test('intermissionMuted skips the fade and holds flat silence for the whole inte
   assert.equal(volumeCalls(mpv).at(-1), 100, '#tryAdvance() resets volume back to full for the real song');
 });
 
+test('idleScreenMuted silences the idle screen outside of any intermission', async (t) => {
+  const { mpv, settings, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  settings.update({ idleScreenMuted: true });
+  mpv.calls = [];
+
+  await orchestrator.initialize(); // auto-advance off, empty queue — falls straight to the idle screen
+
+  assert.deepEqual(mpv.calls, [
+    ['loadfile', IDLE_PATH, 'replace'],
+    ['set_property', 'loop-file', 'inf'],
+    ['set_property', 'volume', 0],
+  ]);
+});
+
+test('idleScreenMuted holds an intermission silent even without intermissionMuted, skipping the fade', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 10, idleScreenMuted: true });
+  mpv.calls = [];
+
+  endFile(mpv, 'eof');
+  await new Promise((r) => setImmediate(r));
+
+  // Two separate calls, both to 0: #refreshIdleScreen()'s own idleScreenMuted
+  // baseline, then #startIntermission's — belt-and-suspenders, same as this
+  // file's other doubled-up volume resets (see #tryAdvance()'s comment).
+  assert.deepEqual(volumeCalls(mpv), [0, 0], 'muted via idleScreenMuted, not intermissionMuted — still no fade-in ramp');
+
+  await tickAndFlush(t, 9999);
+  assert.deepEqual(volumeCalls(mpv), [0, 0], 'no fade-out ramp either');
+
+  await tickAndFlush(t, 50);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  assert.equal(volumeCalls(mpv).at(-1), 100, '#tryAdvance() resets volume back to full for the real song');
+});
+
 test('next() during an active intermission cancels it and advances immediately', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });

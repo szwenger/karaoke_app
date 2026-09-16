@@ -1573,6 +1573,7 @@
     'lazy-thumbnails-enabled-checkbox': 'lazyThumbnailsEnabled',
     'russian-transliteration-search-checkbox': 'russianTransliterationSearch',
     'log-server-stats-checkbox': 'logServerStats',
+    'idle-screen-muted-checkbox': 'idleScreenMuted',
     'show-party-stats-checkbox': 'showPartyStats',
     'show-personal-stats-checkbox': 'showPersonalStats',
     'show-recommendations-checkbox': 'showRecommendations',
@@ -1590,6 +1591,30 @@
     if (document.activeElement !== intermissionSlider) intermissionSlider.value = String(state.settings.intermissionSeconds);
     document.getElementById('intermission-value').textContent = formatIntermission(state.settings.intermissionSeconds, t('settings.intermissionNonStop'));
     setRangeFill(intermissionSlider, { color: '--accent-2' });
+    updateSettingsDependencies();
+  }
+
+  // Dependent settings grey out (without changing their own stored value)
+  // when their parent is off — see docs/feedback.md's settings redesign.
+  // Driven entirely from state.settings, same as the rest of
+  // updateAdminSettingsPanel() above, so it stays correct across admin
+  // login/logout, this device's own toggles, and another admin's changes
+  // arriving over WebSocket.
+  function setRowDisabled(id, disabled) {
+    const el = document.getElementById(id);
+    el.classList.toggle('is-disabled', disabled);
+    el.querySelectorAll('input, select').forEach((input) => {
+      input.disabled = disabled;
+    });
+  }
+
+  function updateSettingsDependencies() {
+    const s = state.settings;
+    setRowDisabled('intermission-subcard', !s.autoAdvance);
+    setRowDisabled('intermission-muted-row', !s.autoAdvance || Number(s.intermissionSeconds) === 0);
+    setRowDisabled('now-playing-bar-subcard', !s.showNowPlayingBar);
+    setRowDisabled('downloads-subcard', !s.youtubeDownloadsEnabled);
+    setRowDisabled('stats-subcard', !s.logServerStats);
   }
 
   // Generic yes/no confirmation matching the app's own modal look (dimmed

@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   idleOverlayTemplate: 'rich',
   intermissionSeconds: 0,
   intermissionMuted: false,
+  idleScreenMuted: false,
   singerIdentityDisplay: 'off',
   showQueueEta: false,
   showModeSelector: false,

@@ -71,6 +71,13 @@ const DEFAULTS = {
   // Off by default: same classic-behavior-stays-reachable principle as
   // intermissionSeconds: 0 above.
   intermissionMuted: false,
+  // Same idea as intermissionMuted above, but for every other time the idle
+  // screen shows its ambient audio bed — empty queue, boot, and auto-advance
+  // off (see PlaybackOrchestrator#refreshIdleScreen) — cases intermissionMuted
+  // deliberately doesn't cover, since that one only ever applies during the
+  // pause an active intermission creates. Off by default, same
+  // classic-behavior-stays-reachable principle.
+  idleScreenMuted: false,
   // Whether/how the queue UI shows who added each song (Queue.add's
   // addedBy/avatar fields — see docs/feedback.md 1.1). 'off' (default)
   // keeps the queue exactly as it looked before this feature existed; an
@@ -163,6 +170,7 @@ const VALIDATORS = {
   idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
   intermissionMuted: (v) => typeof v === 'boolean',
+  idleScreenMuted: (v) => typeof v === 'boolean',
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
   showQueueEta: (v) => typeof v === 'boolean',
   showModeSelector: (v) => typeof v === 'boolean',
