@@ -402,14 +402,25 @@ function createApp(
         channelOrderOverrides: loadConfig().channelFilenameOrder,
         isCancelled: scanStatus.isCancelled,
         onProgress: (done, total) => {
-          scanStatus.writeStatus({ phase: 'Rescanning library...', done, total });
-          // Piggybacks on the same throttle as the progress log below — a
-          // cancelled rescan still keeps whatever files it already
-          // re-probed cached for next time, rather than only saving once
-          // at the very end. Fire-and-forget: the final `await
-          // saveScanCache(cache)` after the loop is the authoritative save.
+          // Throttled to ~10s (matching buildSongIndex()'s own status-write
+          // throttle) rather than firing on every file — a large library
+          // rescan can tick hundreds of times a second, which was hammering
+          // the status file with an unthrottled synchronous write per file.
+          // The final (done === total) tick always writes so the splash
+          // still gets an accurate last update.
           const now = Date.now();
-          if (now - lastSavedAt >= 10_000 || done === total) {
+          const dueToSave = now - lastSavedAt >= 10_000;
+          if (dueToSave || done === total) {
+            scanStatus.writeStatus({ phase: 'Rescanning library...', done, total });
+          }
+          // Piggybacks on the same throttle — a cancelled rescan still
+          // keeps whatever files it already re-probed cached for next time,
+          // rather than only saving once at the very end. Fire-and-forget:
+          // the final `await saveScanCache(cache)` after the loop is the
+          // authoritative save, so this doesn't also need a done === total
+          // branch (that would just be a redundant concurrent save right at
+          // the end).
+          if (dueToSave) {
             lastSavedAt = now;
             saveScanCache(cache).catch(() => {});
           }
@@ -468,9 +479,11 @@ function createApp(
       },
       (done, total) => {
         completed = done;
-        scanStatus.writeStatus({ phase: 'Optimizing library...', done, total });
+        // Throttled to ~10s, same reasoning as the rescan route above —
+        // only the periodic/final tick writes status, not every song.
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
+          scanStatus.writeStatus({ phase: 'Optimizing library...', done, total });
           console.log(`Library optimize: extracting thumbnails... ${done}/${total}`);
           lastLogAt = now;
         }
