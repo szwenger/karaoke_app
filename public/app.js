@@ -1812,8 +1812,13 @@
     ],
   ];
 
+  // Built-in presets (src/modes.js) carry i18n keys; a custom preset
+  // (mode.custom === true, see src/modePresets.js) carries a raw admin-typed
+  // `name` instead — it has no translations to look up.
   function renderModeCard(mode) {
     const isActive = state.modeState.selectedModeId === mode.id;
+    const name = mode.custom ? mode.name : t(mode.nameKey);
+    const description = mode.custom ? '' : t(mode.descriptionKey);
     const rows = mode.settings
       ? MODE_SUMMARY_ROWS.filter(([key]) => key in mode.settings)
           .map(([key, labelKey, format]) => `<li><span>${escapeHtml(t(labelKey))}</span><span>${escapeHtml(format(mode.settings[key]))}</span></li>`)
@@ -1823,14 +1828,15 @@
     return `
       <li class="mode-card${isActive ? ' is-active' : ''}" data-mode-id="${mode.id}">
         <div class="mode-card-head">
-          <span class="mode-card-name">${escapeHtml(t(mode.nameKey))}</span>
+          <span class="mode-card-name">${escapeHtml(name)}</span>
           ${isActive ? `<span class="mode-card-badge">${escapeHtml(t('modes.active'))}</span>` : ''}
         </div>
-        <p class="mode-card-description">${escapeHtml(t(mode.descriptionKey))}</p>
+        ${description ? `<p class="mode-card-description">${escapeHtml(description)}</p>` : ''}
         ${rows ? `<ul class="mode-card-settings">${rows}</ul>` : ''}
         <div class="mode-card-actions">
           <button type="button" class="modal-button primary admin-only" data-mode-select="${mode.id}">${escapeHtml(t('modes.select'))}</button>
           ${showReset ? `<button type="button" class="modal-button secondary admin-only" data-mode-reset="${mode.id}">${escapeHtml(t('modes.reset'))}</button>` : ''}
+          ${mode.custom ? `<button type="button" class="modal-button secondary admin-only" data-mode-delete="${mode.id}">${escapeHtml(t('modes.delete'))}</button>` : ''}
         </div>
         <p class="mode-card-hint admin-only-hint">${escapeHtml(t('modes.adminOnlyHint'))}</p>
       </li>`;
@@ -1917,6 +1923,43 @@
     else renderModesCarousel();
   }
 
+  // Saves whatever settings are live *right now* (server-side, via
+  // settings.getState() — see POST /api/modes in src/server.js) as a new
+  // named preset, not whatever's in `state.settings` client-side, so this
+  // works the same whether the current mode is a preset or "Customized".
+  // Native prompt() for the name, same lightweight-native-dialog convention
+  // as the window.confirm() used for the duplicate-queue-add check above —
+  // a single text field doesn't warrant a new custom modal.
+  async function saveCurrentAsNewMode() {
+    const name = window.prompt(t('modes.saveNamePrompt'));
+    if (!name || !name.trim()) return;
+    try {
+      await api('POST', '/api/modes', { name: name.trim() });
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    state.modesLoaded = false;
+    await fetchModes();
+    renderModesCarousel();
+    showToast(t('modes.savedToast'));
+  }
+
+  async function deleteCustomMode(modeId) {
+    const mode = state.modes.find((m) => m.id === modeId);
+    const ok = await confirmDialog(t('confirm.deleteModeMessage').replace('{mode}', mode ? mode.name : ''));
+    if (!ok) return;
+    try {
+      await api('DELETE', `/api/modes/${modeId}`);
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    state.modesLoaded = false;
+    await fetchModes();
+    renderModesCarousel();
+  }
+
   async function openModesModal() {
     try {
       await fetchModes();
@@ -1942,6 +1985,7 @@
     });
     document.getElementById('modes-close').addEventListener('click', closeModesModal);
     document.getElementById('modes-continue').addEventListener('click', closeModesModal);
+    document.getElementById('modes-save-new').addEventListener('click', saveCurrentAsNewMode);
     modal.addEventListener('click', (e) => {
       if (e.target === modal) closeModesModal();
     });
@@ -1963,15 +2007,18 @@
     carousel.addEventListener('click', async (e) => {
       const selectBtn = e.target.closest('[data-mode-select]');
       const resetBtn = e.target.closest('[data-mode-reset]');
+      const deleteBtn = e.target.closest('[data-mode-delete]');
       if (selectBtn) {
         const modeId = selectBtn.dataset.modeSelect;
         if (modeId === state.modeState.selectedModeId) return; // already active, nothing to confirm
         const mode = allModeCards().find((m) => m.id === modeId);
-        const modeName = mode ? t(mode.nameKey) : '';
+        const modeName = mode ? (mode.custom ? mode.name : t(mode.nameKey)) : '';
         const ok = await confirmDialog(t('confirm.modeChangeMessage').replace('{mode}', modeName));
         if (ok) applyMode(modeId);
       } else if (resetBtn) {
         resetCustomized();
+      } else if (deleteBtn) {
+        deleteCustomMode(deleteBtn.dataset.modeDelete);
       }
     });
   }

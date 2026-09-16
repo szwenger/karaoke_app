@@ -16,8 +16,9 @@ const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
 const { StatsLog } = require('../src/statsLog');
+const { CustomModePresets } = require('../src/modePresets');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -31,7 +32,7 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog);
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -299,6 +300,70 @@ test('GET /api/modes is public and returns the preset list', async () => {
       assert.equal(typeof mode.nameKey, 'string');
       assert.equal(typeof mode.settings, 'object');
     }
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/modes saves the current live settings as a named custom preset, requires admin, and GET /api/modes then includes it', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const settings = new Settings();
+  const modePresets = new CustomModePresets([], path.join(os.tmpdir(), `karaoke-test-mode-presets-${Date.now()}.json`));
+  const { server, baseUrl } = await startServer({ adminAuth, settings, modePresets });
+  try {
+    // Requires admin.
+    const unauthed = await request(baseUrl, 'POST', '/api/modes', { name: 'Late Night' });
+    assert.equal(unauthed.status, 401);
+
+    // Missing name is rejected.
+    const noName = await request(baseUrl, 'POST', '/api/modes', {}, { token });
+    assert.equal(noName.status, 400);
+
+    // Captures live settings state, not the request body.
+    await request(baseUrl, 'POST', '/api/settings', { autoAdvance: false, intermissionSeconds: 12 }, { token });
+    const created = await request(baseUrl, 'POST', '/api/modes', { name: 'Late Night' }, { token });
+    assert.equal(created.status, 201);
+    const preset = created.json();
+    assert.equal(preset.id, 'custom-late-night');
+    assert.equal(preset.name, 'Late Night');
+    assert.equal(preset.custom, true);
+    assert.equal(preset.settings.autoAdvance, false);
+    assert.equal(preset.settings.intermissionSeconds, 12);
+    assert.ok(!('showModeSelector' in preset.settings), 'a preset must never carry the meta showModeSelector flag');
+
+    const modes = (await request(baseUrl, 'GET', '/api/modes')).json();
+    assert.ok(modes.some((m) => m.id === 'custom-late-night'));
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('DELETE /api/modes/:id removes a custom preset, requires admin, and 404s for an unknown/built-in id', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const modePresets = new CustomModePresets([], path.join(os.tmpdir(), `karaoke-test-mode-presets-${Date.now()}-b.json`));
+  const { server, baseUrl } = await startServer({ adminAuth, modePresets });
+  try {
+    const created = (await request(baseUrl, 'POST', '/api/modes', { name: 'Party' }, { token })).json();
+
+    // Requires admin.
+    const unauthed = await request(baseUrl, 'DELETE', `/api/modes/${created.id}`);
+    assert.equal(unauthed.status, 401);
+
+    // A built-in preset's id can never be deleted (it isn't in the store).
+    const builtIn = await request(baseUrl, 'DELETE', '/api/modes/non-stop-karaoke', undefined, { token });
+    assert.equal(builtIn.status, 404);
+
+    const deleted = await request(baseUrl, 'DELETE', `/api/modes/${created.id}`, undefined, { token });
+    assert.equal(deleted.status, 204);
+
+    const modes = (await request(baseUrl, 'GET', '/api/modes')).json();
+    assert.ok(!modes.some((m) => m.id === created.id));
+
+    // Deleting again 404s.
+    const again = await request(baseUrl, 'DELETE', `/api/modes/${created.id}`, undefined, { token });
+    assert.equal(again.status, 404);
   } finally {
     closeServer(server);
   }

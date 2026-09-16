@@ -1,8 +1,12 @@
 const { EventEmitter } = require('node:events');
 const { log } = require('./log');
 
-// In-memory, like everything else in this app (see plan.md) — resets to
-// defaults on restart, no persistence needed.
+// This class itself is in-memory only, same as everything else in this app
+// (see plan.md) — it never touches disk. Durable persistence across a
+// restart is layered on top of it by the caller: main() in src/server.js
+// seeds the constructor from src/settingsPersistence.js's saved snapshot and
+// re-saves it on every 'change' event, so this class doesn't need to know
+// persistence exists at all.
 const DEFAULTS = {
   // Open to everyone by default, per explicit user request: queue
   // reorder/remove start unrestricted, and an admin can restrict them to
@@ -169,13 +173,18 @@ const VALIDATORS = {
 class Settings extends EventEmitter {
   #state;
 
-  // `overrides` lets config.local.json (see src/config.js's `defaultSettings`
-  // key) change what these flags boot up as, without touching the built-in
-  // DEFAULTS above — an admin can still change any of them live afterward via
-  // POST /api/settings, same as always; this only affects the starting
-  // point. Invalid or unrecognized keys are dropped with a warning rather
-  // than thrown, since this is a hand-edited JSON file (same
-  // graceful-degradation convention as loadConfig() itself never throwing).
+  // `overrides` lets the caller change what these flags boot up as, without
+  // touching the built-in DEFAULTS above — an admin can still change any of
+  // them live afterward via POST /api/settings, same as always; this only
+  // affects the starting point. main() in src/server.js builds `overrides`
+  // by spreading config.local.json's hand-edited `defaultSettings` (see
+  // src/config.js) under the previous boot's auto-saved live state (see
+  // src/settingsPersistence.js) — the persisted state wins where both set
+  // the same key, since it reflects what the admin actually last had live,
+  // not just a static starting point. Invalid or unrecognized keys are
+  // dropped with a warning rather than thrown, since both sources can be
+  // hand-edited/stale (same graceful-degradation convention as loadConfig()
+  // itself never throwing).
   constructor(overrides = {}) {
     super();
     this.#state = { ...DEFAULTS };

@@ -17,7 +17,9 @@ const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
 const { loadConfig } = require('./config');
-const { MODE_PRESETS } = require('./modes');
+const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
+const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
+const { CustomModePresets } = require('./modePresets');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -186,6 +188,7 @@ function createApp(
   ensureThumbnail = ensureThumbnailExtracted,
   youtubeDeps = {},
   statsLog = new StatsLog(),
+  modePresets = new CustomModePresets(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -244,8 +247,29 @@ function createApp(
   // needs to see the mode list even without being an admin — only actually
   // *applying* one requires admin, via the existing POST /api/settings below.
   app.get('/api/modes', (req, res) => {
-    res.json(MODE_PRESETS);
+    res.json([...MODE_PRESETS, ...modePresets.list()]);
   });
+
+  // Saves the party's *current* live settings (not the request body — a
+  // custom preset is always "what's active right now", named) as a new
+  // selectable preset. Same MODE_SETTINGS_KEYS filter as the built-in
+  // presets in src/modes.js, so a custom preset can never carry
+  // showModeSelector either.
+  app.post('/api/modes', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) return res.status(400).json({ error: 'name is required' });
+    const preset = await modePresets.add(name, pick(settings.getState(), MODE_SETTINGS_KEYS));
+    res.status(201).json(preset);
+  }));
+
+  // Only ever matches a custom preset's id — built-in presets (src/modes.js)
+  // never live in `modePresets`, so trying to delete one 404s here with no
+  // special-case check needed.
+  app.delete('/api/modes/:id', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const removed = await modePresets.remove(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'preset not found' });
+    res.status(204).end();
+  }));
 
   app.post('/api/settings', adminAuth.middleware(), (req, res) => {
     try {
@@ -1048,7 +1072,27 @@ async function main() {
   // the flags below with different boot-time defaults; an admin can still
   // change any of them live afterward via the settings panel regardless.
   const config = loadConfig();
-  const settings = new Settings(config.defaultSettings);
+  // data/settings.json (src/settingsPersistence.js) wins over config.local.json's
+  // static defaultSettings when both are present — it's a snapshot of the
+  // admin's actual last-known live state, not a hand-edited starting point,
+  // so it should survive a restart rather than be shadowed by it. Every
+  // subsequent live change re-saves this same file (see the settings.on('change')
+  // listener below), which is what makes admin-panel edits durable at all —
+  // previously nothing ever persisted them (see CLAUDE.md's Settings entry).
+  const persistedSettings = await loadPersistedSettings();
+  const settings = new Settings({ ...config.defaultSettings, ...persistedSettings });
+  // Chained rather than fired independently per change: two 'change' events
+  // in quick succession (e.g. a preset applying several keys right after a
+  // manual edit) would otherwise race two concurrent writes to the same
+  // file with no guarantee the temporally later state wins on disk.
+  // Chaining off the previous save forces write order to match change order.
+  let settingsSaveChain = Promise.resolve();
+  settings.on('change', (state) => {
+    settingsSaveChain = settingsSaveChain
+      .then(() => savePersistedSettings(state))
+      .catch((err) => log.warn('Failed to persist settings:', err.message));
+  });
+  const modePresets = await CustomModePresets.load();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1103,7 +1147,7 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
