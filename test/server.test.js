@@ -1643,6 +1643,37 @@ test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and 
   }
 });
 
+test('POST /api/library/rescan: a pre-set cancel flag stops the scan and leaves the existing index untouched', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-cancel-'));
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    const songIndex = new SongIndex();
+    const queue = new Queue();
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const youtubeDeps = { mediaDir: dir, probe: async () => null };
+    const { server, baseUrl } = await startServer({ songIndex, queue, adminAuth, youtubeDeps });
+    try {
+      const first = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.equal(first.status, 200);
+      assert.equal(songIndex.getAll().length, 1);
+
+      await fs.writeFile(scanStatus.DEFAULT_CANCEL_PATH, '');
+      const second = await request(baseUrl, 'POST', '/api/library/rescan', {}, { token });
+      assert.deepEqual(second.json(), { cancelled: true, songCount: 1 });
+      assert.equal(songIndex.getAll().length, 1); // untouched
+
+      const stillFlagged = await fs.access(scanStatus.DEFAULT_CANCEL_PATH).then(() => true, () => false);
+      assert.equal(stillFlagged, false); // route clears the flag once honored
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(scanStatus.DEFAULT_CANCEL_PATH, { force: true });
+  }
+});
+
 test('buildSongIndex(): with MEDIA_DIR unset, writes a status entry explaining there is nothing to scan', async () => {
   const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
   const previousMediaDir = process.env.MEDIA_DIR;
