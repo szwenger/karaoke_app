@@ -13,9 +13,9 @@ function tmpPath(name) {
 test('writeStatus writes the given fields as JSON to the given path', () => {
   const statusPath = tmpPath('write');
   try {
-    writeStatus({ phase: 'Scanning...', done: 3, total: 10, finished: false, error: null }, statusPath);
+    writeStatus({ phase: 'Scanning...', done: 3, total: 10, finished: false, error: null, progress: 0.5 }, statusPath);
     const parsed = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
-    assert.deepEqual(parsed, { phase: 'Scanning...', done: 3, total: 10, finished: false, error: null });
+    assert.deepEqual(parsed, { phase: 'Scanning...', done: 3, total: 10, finished: false, error: null, progress: 0.5 });
   } finally {
     fs.rmSync(statusPath, { force: true });
   }
@@ -26,7 +26,7 @@ test('writeStatus defaults done/total/finished/error when omitted', () => {
   try {
     writeStatus({ phase: 'Starting...' }, statusPath);
     const parsed = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
-    assert.deepEqual(parsed, { phase: 'Starting...', done: 0, total: 0, finished: false, error: null });
+    assert.deepEqual(parsed, { phase: 'Starting...', done: 0, total: 0, finished: false, error: null, progress: null });
   } finally {
     fs.rmSync(statusPath, { force: true });
   }

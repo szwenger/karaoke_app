@@ -85,11 +85,24 @@ $SplashScript = Join-Path $RepoRoot "scripts\splash.ps1"
 # all). Clears any stale files from a previous crashed run before
 # starting, so a leftover finished:true or cancel flag from last time
 # can't make the new splash close/cancel itself instantly.
+#
+# Real bug found via live testing: Start-Process -ArgumentList, given a
+# string[], just joins the elements with spaces in Windows PowerShell 5.1 -
+# it does NOT quote elements containing spaces. 'Karaoke Server' split into
+# two bare tokens on the child's command line, so splash.ps1's own parameter
+# binder mis-bound the stray "Server" token onto -NodePid (which only takes
+# an int) and the child crashed on a parameter-binding error before ever
+# creating the window - completely silently, since (unlike the node process
+# above) this child's stdout/stderr was never redirected anywhere. Building
+# one already-quoted string ourselves, instead of leaning on Start-Process to
+# quote each array element, is what actually avoids this.
+function Quote-Arg([string]$Value) { '"' + ($Value -replace '"', '""') + '"' }
 function Start-Splash([string]$Mode, [int]$NodeProcessId = 0) {
     try { Remove-Item $StatusFile, $CancelFile, $BootCancelledFlag -ErrorAction SilentlyContinue } catch {}
-    $splashArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $SplashScript,
-        '-Title', 'Karaoke Server', '-StatusFile', $StatusFile, '-CancelFile', $CancelFile, '-Mode', $Mode)
-    if ($NodeProcessId -gt 0) { $splashArgs += @('-NodePid', $NodeProcessId) }
+    $splashArgs = "-NoProfile -ExecutionPolicy Bypass -File $(Quote-Arg $SplashScript)" +
+        " -Title $(Quote-Arg 'Karaoke Server') -StatusFile $(Quote-Arg $StatusFile)" +
+        " -CancelFile $(Quote-Arg $CancelFile) -Mode $(Quote-Arg $Mode)"
+    if ($NodeProcessId -gt 0) { $splashArgs += " -NodePid $NodeProcessId" }
     try {
         return Start-Process -FilePath "powershell" -ArgumentList $splashArgs -WindowStyle Hidden -PassThru
     } catch {
@@ -437,7 +450,7 @@ $pollTimer.add_Tick({
                 Log "server ready"
                 $icon.Text = "Karaoke Server"
                 try {
-                    @{ phase = "Ready"; done = 0; total = 0; finished = $true; error = $null } | ConvertTo-Json -Compress | Set-Content -Path $StatusFile
+                    @{ phase = "Ready"; done = 0; total = 0; finished = $true; error = $null; progress = 1 } | ConvertTo-Json -Compress | Set-Content -Path $StatusFile
                 } catch {}
                 Start-Process "http://localhost:$Port/"
                 Log "browser opened"

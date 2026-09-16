@@ -11,9 +11,13 @@ const DEFAULT_CANCEL_PATH = path.join(os.tmpdir(), 'karaoke-scan-cancel.flag');
 // Best-effort, same graceful-degradation convention as scanCache.js/log.js —
 // a failed write just means the splash window (if one is even open) shows
 // stale progress for one tick; it must never affect the real operation.
-function writeStatus({ phase, done = 0, total = 0, finished = false, error = null }, statusPath = DEFAULT_STATUS_PATH) {
+// `progress` (0..1, boot only) is the splash's cue to render one continuous
+// bar across the whole boot sequence instead of a per-step indeterminate
+// sweep — see BOOT_STAGES in server.js. Rescan/optimize never pass it, so
+// splash.ps1 falls back to their own done/total file-count fraction.
+function writeStatus({ phase, done = 0, total = 0, finished = false, error = null, progress = null }, statusPath = DEFAULT_STATUS_PATH) {
   try {
-    fs.writeFileSync(statusPath, JSON.stringify({ phase, done, total, finished, error }));
+    fs.writeFileSync(statusPath, JSON.stringify({ phase, done, total, finished, error, progress }));
   } catch {
     // disk full/permissions/missing dir — nothing watching it is worse off than before this existed
   }

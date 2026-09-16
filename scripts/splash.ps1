@@ -16,7 +16,16 @@ Add-Type -AssemblyName System.Drawing
 # Same AttachConsole/PostMessage WM_CLOSE pattern tray.ps1's own Invoke-Quit
 # already uses — duplicated here rather than shared, since there's no
 # PowerShell-module infrastructure in this repo for ~15 lines.
-Add-Type @"
+#
+# Compiled lazily (only when Cancel is actually clicked, see Ensure-Win32Type
+# below) rather than eagerly here at the top — this C# compile step alone
+# measured ~1.5s+ of this script's startup on a real run, which on a fast
+# (cache-hit) boot was long enough that the whole song-index-scan phase
+# finished and got overwritten by the next phase before this window had even
+# been created to show it. The window/poll-timer no longer waits on it.
+function Ensure-Win32Type {
+    if (-not ('KaraokeSplashWin32' -as [type])) {
+        Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class KaraokeSplashWin32 {
@@ -26,6 +35,8 @@ public class KaraokeSplashWin32 {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }
 "@
+    }
+}
 $WM_CLOSE = 0x0010
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -70,6 +81,11 @@ $background.Dock = [System.Windows.Forms.DockStyle]::Fill
 $background.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::StretchImage
 try { $background.Image = [System.Drawing.Image]::FromFile($ImagePath) } catch {}
 $form.Controls.Add($background)
+# Add-order alone did NOT put this behind the strip in practice (confirmed via
+# an actual screenshot: the strip/label/bar/Cancel button were all real,
+# correctly-positioned controls per UI Automation, but never visibly painted —
+# this Dock=Fill PictureBox was drawing over them). SendToBack forces it.
+$background.SendToBack()
 
 # --- Bottom strip: a solid dark band (not the artwork) so the phase label,
 # progress bar, and Cancel button stay legible no matter where they land
@@ -81,6 +97,7 @@ $strip.BackColor = $StripColor
 $strip.Size = New-Object System.Drawing.Size($WindowWidth, $StripHeight)
 $strip.Location = New-Object System.Drawing.Point(0, ($WindowHeight - $StripHeight))
 $form.Controls.Add($strip)
+$strip.BringToFront()
 
 $phaseLabel = New-Object System.Windows.Forms.Label
 $phaseLabel.ForeColor = $TextColor
@@ -132,6 +149,7 @@ function Invoke-Cancel {
         # cancel-check point of their own) — so Boot cancel is a direct
         # kill, mirroring tray.ps1's own Invoke-Quit.
         try {
+            Ensure-Win32Type
             $proc = Get-Process -Id $NodePid -ErrorAction SilentlyContinue
             if ($proc -and -not $proc.HasExited) {
                 [KaraokeSplashWin32]::FreeConsole() | Out-Null
@@ -168,17 +186,38 @@ $pollTimer.add_Tick({
         if (-not (Test-Path $StatusFile)) { return }
         $status = Get-Content -Path $StatusFile -Raw -Encoding UTF8 | ConvertFrom-Json
 
-        if ($status.phase -and -not $script:cancelled) { $phaseLabel.Text = $status.phase }
+        if ($status.phase -and -not $script:cancelled) {
+            $phaseLabel.Text = if ($status.total -and $status.total -gt 0) {
+                "$($status.phase) ($($status.done) / $($status.total))"
+            } else {
+                $status.phase
+            }
+        }
 
         $trackWidth = $track.Width
-        if ($status.total -and $status.total -gt 0) {
+        if ($null -ne $status.progress) {
+            # Boot: one continuous bar across the whole boot sequence (scan
+            # -> mpv -> web server), not just the current sub-step — see
+            # BOOT_PROGRESS in server.js. Takes priority over done/total,
+            # which during Boot's own scan phase still describes only that
+            # one sub-step's file count, not overall boot progress.
+            $fraction = [Math]::Min(1.0, [Math]::Max(0.0, [double]$status.progress))
+            $fill.Location = New-Object System.Drawing.Point(0, 0)
+            $fill.Size = New-Object System.Drawing.Size([int]($trackWidth * $fraction), 10)
+        } elseif ($status.total -and $status.total -gt 0) {
+            # Rescan/Optimize: no overall multi-stage sequence, so their own
+            # file-count fraction *is* the whole picture.
             $fraction = [Math]::Min(1.0, $status.done / $status.total)
             $fill.Location = New-Object System.Drawing.Point(0, 0)
             $fill.Size = New-Object System.Drawing.Size([int]($trackWidth * $fraction), 10)
         } else {
-            # Indeterminate: a fixed-width block sweeping left-to-right.
+            # Indeterminate: a fixed-width block sweeping left-to-right. At
+            # +6px/tick (the original value) a full sweep took ~30s at this
+            # timer's 300ms interval — imperceptibly slow for any phase
+            # (mpv/web-server startup) that isn't itself that long; +40px/tick
+            # gives a full cycle every ~4s, clearly readable as motion.
             $sweepWidth = [int]($trackWidth * 0.25)
-            $script:marqueePos = ($script:marqueePos + 6) % ($trackWidth + $sweepWidth)
+            $script:marqueePos = ($script:marqueePos + 40) % ($trackWidth + $sweepWidth)
             $fill.Size = New-Object System.Drawing.Size($sweepWidth, 10)
             $fill.Location = New-Object System.Drawing.Point(([int]$script:marqueePos - $sweepWidth), 0)
         }

@@ -967,11 +967,23 @@ async function startMpv() {
 // question (fixed OS convention vs. first-run config UI) — there's no
 // frontend yet to drive a config step, so an env var is the simplest thing
 // that lets Phase 2 be testable end to end. Revisit once Phase 3 lands.
+// Rough relative weights for the boot splash's progress bar (see
+// scanStatus.js's `progress` field) — not measured percentages, just enough
+// to make the bar advance continuously across boot's three real phases
+// instead of resetting/sweeping at each one. The library scan gets the bulk
+// of the range since it's by far the most variable-duration phase (seconds
+// on a cache hit, minutes on a cold scan of a large library); startMpv() and
+// the web server coming up are comparatively quick and fixed-ish.
+const BOOT_PROGRESS = { scanStart: 0.05, scanEnd: 0.7, mpvEnd: 0.9 };
+
 async function buildSongIndex({ statusPath } = {}) {
   const mediaDir = process.env.MEDIA_DIR;
   if (!mediaDir) {
     log.warn('MEDIA_DIR not set — starting with an empty song index.');
-    scanStatus.writeStatus({ phase: 'No media folder configured — starting with an empty library.' }, statusPath);
+    scanStatus.writeStatus(
+      { phase: 'No media folder configured — starting with an empty library.', progress: BOOT_PROGRESS.scanEnd },
+      statusPath,
+    );
     return new SongIndex();
   }
   try {
@@ -1003,13 +1015,18 @@ async function buildSongIndex({ statusPath } = {}) {
             'Large libraries can take several minutes on first scan — this is normal ' +
             '(progress logs every ~10s below); repeat scans of the same files are much faster.',
         );
-        scanStatus.writeStatus({ phase: 'Scanning library...', done: 0, total }, statusPath);
+        scanStatus.writeStatus(
+          { phase: 'Scanning library...', done: 0, total, progress: BOOT_PROGRESS.scanStart },
+          statusPath,
+        );
       },
       onProgress: (done, total) => {
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
           console.log(`Song index: scanning... ${done}/${total} files`);
-          scanStatus.writeStatus({ phase: 'Scanning library...', done, total }, statusPath);
+          const scanFraction = total > 0 ? done / total : 0;
+          const progress = BOOT_PROGRESS.scanStart + scanFraction * (BOOT_PROGRESS.scanEnd - BOOT_PROGRESS.scanStart);
+          scanStatus.writeStatus({ phase: 'Scanning library...', done, total, progress }, statusPath);
           lastLogAt = now;
         }
       },
@@ -1019,7 +1036,7 @@ async function buildSongIndex({ statusPath } = {}) {
     return new SongIndex(songs);
   } catch (err) {
     log.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
-    scanStatus.writeStatus({ phase: `Library scan failed: ${err.message}` }, statusPath);
+    scanStatus.writeStatus({ phase: `Library scan failed: ${err.message}`, progress: BOOT_PROGRESS.scanEnd }, statusPath);
     return new SongIndex();
   }
 }
@@ -1058,7 +1075,7 @@ async function main() {
   if (!hasYtDlp) {
     log.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
   }
-  scanStatus.writeStatus({ phase: 'Starting mpv...' });
+  scanStatus.writeStatus({ phase: 'Starting mpv...', progress: BOOT_PROGRESS.scanEnd });
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
   // trustLoopback: true is what makes the host's own control-center tab
@@ -1151,7 +1168,7 @@ async function main() {
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
-  scanStatus.writeStatus({ phase: 'Starting web server...' });
+  scanStatus.writeStatus({ phase: 'Starting web server...', progress: BOOT_PROGRESS.mpvEnd });
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
     console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);
