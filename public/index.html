@@ -311,14 +311,56 @@
         </div>
       </div>
 
-      <p class="settings-eyebrow admin-only" data-i18n="settings.groupQueueGuests">Queue &amp; Guests</p>
+      <p class="settings-eyebrow admin-only" data-i18n="settings.groupQueue">Queue</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
-          <span data-i18n="settings.restrictQueueControls">Restrict queue controls to admins only</span>
+          <div class="option-copy">
+            <span data-i18n="settings.restrictQueueControls">Admin-only queue controls</span>
+            <span class="option-hint" data-i18n="settings.restrictQueueControlsHint">Reordering the queue or removing others' songs requires admin sign-in</span>
+          </div>
           <input type="checkbox" id="restrict-queue-controls-checkbox" />
         </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.confirmDuplicateQueueAdd">Confirm duplicate adds</span>
+            <span class="option-hint" data-i18n="settings.confirmDuplicateQueueAddHint">Ask before a guest re-queues a song that's already waiting</span>
+          </div>
+          <input type="checkbox" id="confirm-duplicate-queue-add-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.duplicateVersionPicker">Duplicate version picker</span>
+            <span class="option-hint" data-i18n="settings.duplicateVersionPickerHint">When a song has multiple rips in the library, let guests choose which one to queue</span>
+          </div>
+          <input type="checkbox" id="duplicate-version-picker-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.lazyThumbnailsEnabled">Search thumbnails</span>
+            <span class="option-hint" data-i18n="settings.lazyThumbnailsEnabledHint">Turn off if search feels slow on a large library</span>
+          </div>
+          <input type="checkbox" id="lazy-thumbnails-enabled-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.russianTransliterationSearch">Cyrillic-aware search</span>
+            <span class="option-hint" data-i18n="settings.russianTransliterationSearchHint">e.g. "Lazarev" also finds "Лазарев"</span>
+          </div>
+          <input type="checkbox" id="russian-transliteration-search-checkbox" />
+        </label>
+      </div>
+
+      <p class="settings-eyebrow admin-only" data-i18n="settings.groupGuests">Guests</p>
+      <div class="settings-group admin-only">
+        <label class="switch-row">
+          <span data-i18n="settings.requireSingerIdentity">Require a nickname before joining</span>
+          <input type="checkbox" id="require-singer-identity-checkbox" />
+        </label>
         <div class="settings-row">
-          <span data-i18n="settings.singerIdentityDisplay">Show who added each song</span>
+          <div class="option-copy">
+            <span data-i18n="settings.singerIdentityDisplay">Song submitter display</span>
+            <span class="option-hint" data-i18n="settings.singerIdentityDisplayHint">Show which guest queued each song, and how</span>
+          </div>
           <select id="singer-identity-select" class="settings-select">
             <option value="off" data-i18n="settings.singerIdentityOff">Off</option>
             <option value="name" data-i18n="settings.singerIdentityName">Name only</option>
@@ -327,55 +369,53 @@
           </select>
         </div>
         <label class="switch-row">
-          <span data-i18n="settings.requireSingerIdentity">Require a nickname before joining</span>
-          <input type="checkbox" id="require-singer-identity-checkbox" />
-        </label>
-        <label class="switch-row">
           <span data-i18n="settings.allowRemoveOwnSong">Let guests remove their own songs</span>
           <input type="checkbox" id="allow-remove-own-song-checkbox" />
         </label>
         <label class="switch-row">
-          <span data-i18n="settings.showQueueEta">Show guests their queue position/ETA</span>
+          <div class="option-copy">
+            <span data-i18n="settings.showQueueEta">Queue position &amp; ETA</span>
+            <span class="option-hint" data-i18n="settings.showQueueEtaHint">Let guests see where their song sits in line and about when it'll play</span>
+          </div>
           <input type="checkbox" id="show-queue-eta-checkbox" />
         </label>
         <label class="switch-row">
-          <span data-i18n="settings.confirmDuplicateQueueAdd">Ask before re-adding an already-queued song</span>
-          <input type="checkbox" id="confirm-duplicate-queue-add-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.duplicateVersionPicker">Group duplicate rips, let guests pick a version</span>
-          <input type="checkbox" id="duplicate-version-picker-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.lazyThumbnailsEnabled">Show song thumbnails (turn off if search feels slow)</span>
-          <input type="checkbox" id="lazy-thumbnails-enabled-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.russianTransliterationSearch">Let Latin-letter searches find Cyrillic songs (e.g. "Lazarev" finds "Лазарев")</span>
-          <input type="checkbox" id="russian-transliteration-search-checkbox" />
+          <div class="option-copy">
+            <span data-i18n="settings.allowHideThumbnailsToggle">Personal thumbnail hiding</span>
+            <span class="option-hint" data-i18n="settings.allowHideThumbnailsToggleHint">Lets each guest hide thumbnails on their own device, everywhere they appear, without changing it for anyone else</span>
+          </div>
+          <input type="checkbox" id="allow-hide-thumbnails-checkbox" />
         </label>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupPlayback">Playback</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
-          <span data-i18n="settings.autoAdvance">Auto-advance to the next song</span>
+          <div class="option-copy">
+            <span data-i18n="settings.autoAdvance">Auto-advance to the next song</span>
+            <span class="option-hint" data-i18n="settings.autoAdvanceHint">Off requires an explicit Next between songs</span>
+          </div>
           <input type="checkbox" id="auto-advance-checkbox" />
         </label>
-        <label class="switch-row">
-          <span data-i18n="settings.restrictPlaybackControls">Restrict play/pause/skip to admins only</span>
-          <input type="checkbox" id="restrict-playback-controls-checkbox" />
-        </label>
-        <div class="control-row">
-          <label for="intermission-slider">
-            <span data-i18n="settings.intermissionSeconds">Intermission between songs</span>
-            <span id="intermission-value">0s</span>
+        <div class="settings-subcard" id="intermission-subcard">
+          <div class="control-row">
+            <label for="intermission-slider">
+              <span data-i18n="settings.intermissionSeconds">Intermission between songs</span>
+              <span id="intermission-value">0s</span>
+            </label>
+            <input id="intermission-slider" type="range" min="0" max="30" step="1" value="0" />
+          </div>
+          <label class="switch-row" id="intermission-muted-row">
+            <div class="option-copy">
+              <span data-i18n="settings.intermissionMuted">Mute intermission audio</span>
+              <span class="option-hint" data-i18n="settings.intermissionMutedHint">Silences the pause between songs. Doesn't affect the idle screen's own audio otherwise — see Idle Screen below.</span>
+            </div>
+            <input type="checkbox" id="intermission-muted-checkbox" />
           </label>
-          <input id="intermission-slider" type="range" min="0" max="30" step="1" value="0" />
         </div>
         <label class="switch-row">
-          <span data-i18n="settings.intermissionMuted">Mute intermission audio</span>
-          <input type="checkbox" id="intermission-muted-checkbox" />
+          <span data-i18n="settings.restrictPlaybackControls">Admin-only playback controls</span>
+          <input type="checkbox" id="restrict-playback-controls-checkbox" />
         </label>
       </div>
 
@@ -385,63 +425,90 @@
           <span data-i18n="settings.showNowPlayingBar">Show the now-playing bar</span>
           <input type="checkbox" id="show-now-playing-bar-checkbox" />
         </label>
-        <label class="switch-row">
-          <span data-i18n="settings.showThumbnail">Show song thumbnail in the now-playing bar</span>
-          <input type="checkbox" id="show-thumbnail-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.allowHideThumbnailsToggle">Let guests personally hide song thumbnails</span>
-          <input type="checkbox" id="allow-hide-thumbnails-checkbox" />
-        </label>
+        <div class="settings-subcard" id="now-playing-bar-subcard">
+          <label class="switch-row">
+            <span data-i18n="settings.showThumbnail">Song thumbnail</span>
+            <input type="checkbox" id="show-thumbnail-checkbox" />
+          </label>
+        </div>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupIdleScreen">Idle Screen</p>
       <div class="settings-group admin-only">
         <div class="settings-row">
-          <span data-i18n="settings.idleOverlayTemplate">Idle screen "up next" panel style</span>
+          <span data-i18n="settings.idleOverlayTemplate">"Up next" panel style</span>
           <select id="idle-overlay-template-select" class="settings-select">
             <option value="rich" data-i18n="settings.idleOverlayTemplateRich">Rich</option>
             <option value="minimal" data-i18n="settings.idleOverlayTemplateMinimal">Minimal</option>
           </select>
         </div>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.idleScreenMuted">Mute idle screen audio</span>
+            <span class="option-hint" data-i18n="settings.idleScreenMutedHint">Silences the idle screen's background audio when the queue is empty, at boot, or during the pause between songs</span>
+          </div>
+          <input type="checkbox" id="idle-screen-muted-checkbox" />
+        </label>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupDownloads">Downloads</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
-          <span data-i18n="settings.youtubeDownloadsEnabled">Enable YouTube download fallback</span>
+          <div class="option-copy">
+            <span data-i18n="settings.youtubeDownloadsEnabled">YouTube download fallback</span>
+            <span class="option-hint" data-i18n="settings.youtubeDownloadsEnabledHint">When a song isn't found in the library, fetch it from YouTube automatically</span>
+          </div>
           <input type="checkbox" id="youtube-downloads-enabled-checkbox" />
         </label>
-        <label class="switch-row">
-          <span data-i18n="settings.restrictDownloads">Restrict YouTube downloads to admins only</span>
-          <input type="checkbox" id="restrict-downloads-checkbox" />
-        </label>
+        <div class="settings-subcard" id="downloads-subcard">
+          <label class="switch-row">
+            <span data-i18n="settings.restrictDownloads">Admin-only downloads</span>
+            <input type="checkbox" id="restrict-downloads-checkbox" />
+          </label>
+        </div>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupStats">Stats &amp; Recommendations</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
-          <span data-i18n="settings.logServerStats">Log plays for party stats</span>
+          <div class="option-copy">
+            <span data-i18n="settings.logServerStats">Log plays for party stats</span>
+            <span class="option-hint" data-i18n="settings.logServerStatsHint">Powers the three settings below — leave off and they'll have nothing to show</span>
+          </div>
           <input type="checkbox" id="log-server-stats-checkbox" />
         </label>
-        <label class="switch-row">
-          <span data-i18n="settings.showPartyStats">Show party stats to everyone</span>
-          <input type="checkbox" id="show-party-stats-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.showPersonalStats">Show personal stats to guests</span>
-          <input type="checkbox" id="show-personal-stats-checkbox" />
-        </label>
-        <label class="switch-row">
-          <span data-i18n="settings.showRecommendations">Show song recommendations on empty search</span>
-          <input type="checkbox" id="show-recommendations-checkbox" />
-        </label>
+        <div class="settings-subcard" id="stats-subcard">
+          <label class="switch-row">
+            <div class="option-copy">
+              <span data-i18n="settings.showPartyStats">Party stats</span>
+              <span class="option-hint" data-i18n="settings.showPartyStatsHint">Aggregate play stats visible to every guest</span>
+            </div>
+            <input type="checkbox" id="show-party-stats-checkbox" />
+          </label>
+          <label class="switch-row">
+            <div class="option-copy">
+              <span data-i18n="settings.showPersonalStats">Personal stats</span>
+              <span class="option-hint" data-i18n="settings.showPersonalStatsHint">Each guest can view their own play history</span>
+            </div>
+            <input type="checkbox" id="show-personal-stats-checkbox" />
+          </label>
+          <label class="switch-row">
+            <div class="option-copy">
+              <span data-i18n="settings.showRecommendations">Recommendations</span>
+              <span class="option-hint" data-i18n="settings.showRecommendationsHint">Suggest songs when a guest's search box is empty</span>
+            </div>
+            <input type="checkbox" id="show-recommendations-checkbox" />
+          </label>
+        </div>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupApp">App</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
-          <span data-i18n="settings.installBannerEnabled">Show the "Add to Home Screen" banner</span>
+          <div class="option-copy">
+            <span data-i18n="settings.installBannerEnabled">Install banner</span>
+            <span class="option-hint" data-i18n="settings.installBannerEnabledHint">Nudges guests to add the app to their home screen</span>
+          </div>
           <input type="checkbox" id="install-banner-enabled-checkbox" />
         </label>
       </div>
