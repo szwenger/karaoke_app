@@ -13,6 +13,7 @@ const { AdminAuth } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
+const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
 const { loadConfig } = require('./config');
@@ -893,10 +894,11 @@ async function startMpv() {
 // question (fixed OS convention vs. first-run config UI) — there's no
 // frontend yet to drive a config step, so an env var is the simplest thing
 // that lets Phase 2 be testable end to end. Revisit once Phase 3 lands.
-async function buildSongIndex() {
+async function buildSongIndex({ statusPath } = {}) {
   const mediaDir = process.env.MEDIA_DIR;
   if (!mediaDir) {
     log.warn('MEDIA_DIR not set — starting with an empty song index.');
+    scanStatus.writeStatus({ phase: 'No media folder configured — starting with an empty library.' }, statusPath);
     return new SongIndex();
   }
   try {
@@ -928,11 +930,13 @@ async function buildSongIndex() {
             'Large libraries can take several minutes on first scan — this is normal ' +
             '(progress logs every ~10s below); repeat scans of the same files are much faster.',
         );
+        scanStatus.writeStatus({ phase: 'Scanning library...', done: 0, total }, statusPath);
       },
       onProgress: (done, total) => {
         const now = Date.now();
         if (now - lastLogAt >= 10_000 || done === total) {
           console.log(`Song index: scanning... ${done}/${total} files`);
+          scanStatus.writeStatus({ phase: 'Scanning library...', done, total }, statusPath);
           lastLogAt = now;
         }
       },
@@ -942,6 +946,7 @@ async function buildSongIndex() {
     return new SongIndex(songs);
   } catch (err) {
     log.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
+    scanStatus.writeStatus({ phase: `Library scan failed: ${err.message}` }, statusPath);
     return new SongIndex();
   }
 }

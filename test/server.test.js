@@ -7,7 +7,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
-const { createApp, attachWebSocketServer } = require('../src/server');
+const { createApp, attachWebSocketServer, buildSongIndex } = require('../src/server');
+const scanStatus = require('../src/scanStatus');
 const { Queue } = require('../src/queue');
 const { SongIndex } = require('../src/songIndex');
 const { PlaybackController } = require('../src/playback');
@@ -1639,5 +1640,39 @@ test('POST /api/library/rescan: MEDIA_DIR unreachable returns a clean error and 
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('buildSongIndex(): with MEDIA_DIR unset, writes a status entry explaining there is nothing to scan', async () => {
+  const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
+  const previousMediaDir = process.env.MEDIA_DIR;
+  delete process.env.MEDIA_DIR;
+  try {
+    await buildSongIndex({ statusPath });
+    const status = JSON.parse(await fs.readFile(statusPath, 'utf8'));
+    assert.match(status.phase, /no media folder/i);
+    assert.equal(status.finished, false);
+  } finally {
+    if (previousMediaDir === undefined) delete process.env.MEDIA_DIR; else process.env.MEDIA_DIR = previousMediaDir;
+    await fs.rm(statusPath, { force: true });
+  }
+});
+
+test('buildSongIndex(): with a real MEDIA_DIR, writes scan progress reaching done === total', async () => {
+  const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-boot-scan-'));
+  const previousMediaDir = process.env.MEDIA_DIR;
+  process.env.MEDIA_DIR = dir;
+  try {
+    await fs.writeFile(path.join(dir, 'Artist One - Song One.mp4'), '');
+    await buildSongIndex({ statusPath });
+    const status = JSON.parse(await fs.readFile(statusPath, 'utf8'));
+    assert.equal(status.phase, 'Scanning library...');
+    assert.equal(status.done, 1);
+    assert.equal(status.total, 1);
+  } finally {
+    if (previousMediaDir === undefined) delete process.env.MEDIA_DIR; else process.env.MEDIA_DIR = previousMediaDir;
+    await fs.rm(statusPath, { force: true });
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
