@@ -985,6 +985,7 @@ async function main() {
   if (!hasYtDlp) {
     log.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
   }
+  scanStatus.writeStatus({ phase: 'Starting mpv...' });
   const { mpv, stopMpv } = await startMpv();
   const playback = new PlaybackController(mpv);
   // trustLoopback: true is what makes the host's own control-center tab
@@ -1057,6 +1058,7 @@ async function main() {
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
+  scanStatus.writeStatus({ phase: 'Starting web server...' });
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
     console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);
