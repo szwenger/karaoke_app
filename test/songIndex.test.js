@@ -197,6 +197,17 @@ test('channel parser rules turn over-threshold files into compilations, or drop 
   assert.equal(await parseMusisi('TOP 5 Adele Songs (Karaoke Songs With Lyrics).mkv', hour, excluded), null);
 });
 
+test('buildSongRecord flags compilations with isCompilation, everything else false', async () => {
+  const hour = async () => ({ artist: 'Musisi Karaoke', duration: 70.5 * 60 });
+  const song = async () => ({ artist: 'Musisi Karaoke', duration: 240 });
+  const compilation = await buildSongRecord('/media', '/media/MusisiKaraoke/TOP 5 Adele Songs (Karaoke Songs With Lyrics).mkv', hour, MUSISI_RULES);
+  assert.equal(compilation.isCompilation, true);
+  const regular = await buildSongRecord('/media', '/media/MusisiKaraoke/Hello - Adele (Karaoke Songs With Lyrics - Higher Key).mkv', song, MUSISI_RULES);
+  assert.equal(regular.isCompilation, false);
+  const noRules = await buildSongRecord('/media', '/media/Queen - Bohemian Rhapsody.mp4', async () => ({ duration: 240 }));
+  assert.equal(noRules.isCompilation, false);
+});
+
 test('scanMediaFolder drops files a parser rule excludes', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-rules-'));
   try {
