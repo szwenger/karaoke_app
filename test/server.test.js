@@ -104,6 +104,23 @@ test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async
   }
 });
 
+test('GET /api/songs/channels returns distinct channels, sorted, omitting songs with no channel', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'One', artist: 'X', channel: 'ChannelB' },
+    { id: 'b', title: 'Two', artist: 'Y', channel: 'ChannelA' },
+    { id: 'c', title: 'Three', artist: 'Z', channel: 'ChannelA' },
+    { id: 'd', title: 'Four', artist: 'W', channel: null },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/channels');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json(), ['ChannelA', 'ChannelB']);
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('POST /api/queue adds an item, GET reflects it', async () => {
   const { server, baseUrl } = await startServer();
   try {
@@ -233,6 +250,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showSearchResultChannel: true,
       showSearchResultDuration: true,
       catalogueEnabled: false,
+      searchFiltersEnabled: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -298,6 +316,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showSearchResultChannel: true,
       showSearchResultDuration: true,
       catalogueEnabled: false,
+      searchFiltersEnabled: false,
     });
 
     ws.close();
@@ -789,6 +808,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showSearchResultChannel: true,
       showSearchResultDuration: true,
       catalogueEnabled: false,
+      searchFiltersEnabled: false,
     };
 
     // GET /api/settings is public.

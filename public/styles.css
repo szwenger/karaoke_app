@@ -385,6 +385,7 @@ body.queue-controls-visible .queue-controls-only {
   max-width: 26rem;
   max-height: min(85vh, 44rem);
   overflow-y: auto;
+  overflow-x: hidden;
   text-align: left;
 }
 
@@ -1395,6 +1396,52 @@ main {
 .search-field svg {
   flex-shrink: 0;
   color: var(--text-dim);
+}
+
+/* Sits inside the .search-field pill itself (far right, after the input),
+   not as a standalone header icon-button — transparent/no-shadow so it
+   doesn't look like a second button floating inside the pill. */
+.search-filter-toggle {
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+  width: 1.9rem;
+  height: 1.9rem;
+}
+
+/* .icon-button sets its own `display: inline-flex` — author CSS beats the
+   UA's [hidden] rule, so without this override the button stayed visible
+   regardless of the admin searchFiltersEnabled toggle (same documented
+   gotcha as #catalogue-toggle[hidden] below). */
+#search-filter-toggle[hidden] {
+  display: none;
+}
+
+.search-filter-badge {
+  position: absolute;
+  top: -0.2rem;
+  right: -0.2rem;
+  background: var(--accent);
+  color: #fff;
+}
+
+.search-filter-channel-list {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+/* Desktop-only popover open animation, see the #search-filters-modal
+   override inside the 900px media query below — scales/fades in from the
+   filter icon's top-right corner (transform-origin: top right there). */
+@keyframes search-filters-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 #search-input,
@@ -2772,6 +2819,34 @@ body.now-playing-bar-visible .toast {
   }
 
   #account-modal .settings-sheet-handle {
+    display: none; /* a popover, not a bottom sheet */
+  }
+
+  /* ---- Main-search filters: a floating popover pinned at the filter
+     icon's top-right corner, opening with a scale/fade animation from that
+     corner, instead of a bottom sheet. Unlike the header avatar behind
+     #account-modal above, the filter icon isn't at a fixed screen position
+     (it lives inside the Search tab's search bar), so top/right are set
+     inline by positionSearchFiltersPopover() in app.js rather than fixed
+     padding here. Mobile is untouched — this whole block only applies at
+     this 900px+ breakpoint. ---- */
+  #search-filters-modal {
+    align-items: stretch;
+    justify-content: stretch;
+    background: transparent;
+  }
+
+  #search-filters-modal .settings-sheet {
+    position: fixed;
+    width: 320px;
+    max-width: 320px;
+    max-height: calc(100vh - 100px);
+    border-radius: 20px;
+    transform-origin: top right;
+    animation: search-filters-pop-in 0.16s ease-out;
+  }
+
+  #search-filters-modal .settings-sheet-handle {
     display: none; /* a popover, not a bottom sheet */
   }
 

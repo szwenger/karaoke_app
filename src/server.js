@@ -365,6 +365,19 @@ function createApp(
     res.json(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch));
   });
 
+  // Main-search filters (settings.searchFiltersEnabled — see CLAUDE.md's
+  // "Next up" #2 and public/app.js's filterSongsForDisplay). Public and
+  // ungated, same convention as /api/artists above: the setting only gates
+  // whether the frontend shows the filter icon that fetches this. Distinct
+  // channel names only (no per-channel song counts needed by the toggle
+  // list) — songs with no channel (root-level files) are omitted since
+  // they're never individually toggleable, only "hide compilations" covers
+  // those that also happen to be compilations.
+  app.get('/api/songs/channels', (req, res) => {
+    const channels = [...new Set(songIndex.getAll().map((s) => s.channel).filter(Boolean))].sort();
+    res.json(channels);
+  });
+
   // Registered BEFORE the /api/songs/:id route below — Express matches in
   // registration order, so "recommendations" would otherwise be swallowed as
   // an :id lookup (404, since no real song has that id) and this route would

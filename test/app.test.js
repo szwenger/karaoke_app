@@ -15,6 +15,7 @@ const {
   normalizeForMatch,
   findMatchingSong,
   collapseDuplicatesForDisplay,
+  filterSongsForDisplay,
   deriveFileDisplayName,
   artistLabel,
   filterArtists,
@@ -119,6 +120,31 @@ test('collapseDuplicatesForDisplay keeps one representative per duplicate group,
   ];
   assert.deepEqual(collapseDuplicatesForDisplay(songs, true).map((s) => s.id), ['a', 'b', 'd']);
   assert.deepEqual(collapseDuplicatesForDisplay(songs, false).map((s) => s.id), ['a', 'b', 'c', 'd']);
+});
+
+test('filterSongsForDisplay drops hidden channels and/or compilations, and is a no-op when neither filter is active', () => {
+  const songs = [
+    { id: 'a', channel: 'ChannelA', isCompilation: false },
+    { id: 'b', channel: 'ChannelB', isCompilation: true },
+    { id: 'c', channel: null, isCompilation: false },
+    { id: 'd', channel: 'ChannelA', isCompilation: true },
+  ];
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: [], hideCompilations: false }).map((s) => s.id),
+    ['a', 'b', 'c', 'd'],
+  );
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: ['ChannelA'], hideCompilations: false }).map((s) => s.id),
+    ['b', 'c'],
+  );
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: [], hideCompilations: true }).map((s) => s.id),
+    ['a', 'c'],
+  );
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: ['ChannelA'], hideCompilations: true }).map((s) => s.id),
+    ['c'],
+  );
 });
 
 test('deriveFileDisplayName strips a known extension and keeps just the file name', () => {

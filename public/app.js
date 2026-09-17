@@ -85,6 +85,24 @@
     return result;
   }
 
+  // ---- Main-search filters (settings.searchFiltersEnabled, CLAUDE.md's
+  // "Next up" #2) — per-guest/per-device channel + compilation filtering of
+  // main search results only (not the catalogue, not recommendations).
+
+  // Pure filter, no-op (returns songs as-is) when neither filter is active —
+  // so a guest who's never touched the controls sees search behave exactly
+  // as it did before this feature existed.
+  function filterSongsForDisplay(songs, filterState) {
+    const { hiddenChannels, hideCompilations } = filterState;
+    if ((!hiddenChannels || hiddenChannels.length === 0) && !hideCompilations) return songs;
+    const hidden = new Set(hiddenChannels);
+    return songs.filter((song) => {
+      if (hideCompilations && song.isCompilation) return false;
+      if (song.channel && hidden.has(song.channel)) return false;
+      return true;
+    });
+  }
+
   // ---- Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md) ----
 
   // Special entries arrive from GET /api/artists with name null (unknown) or
@@ -220,6 +238,7 @@
       deriveFileDisplayName,
       artistLabel,
       filterArtists,
+      filterSongsForDisplay,
     };
     return;
   }
@@ -568,8 +587,13 @@
     list.insertAdjacentHTML('beforeend', batch.map(songItemHtml).join(''));
   }
 
-  function renderSearchResults(songs) {
-    state.lastSongs = songs;
+  function renderSearchResults(rawSongs) {
+    state.lastSongs = rawSongs;
+    // searchFilterState (channels/compilations, see the "Main-search filters"
+    // section below) is applied here, not at fetch time, so a guest changing
+    // a filter can just re-call renderSearchResults(state.lastSongs) to
+    // re-filter in place with no re-fetch.
+    const songs = state.settings.searchFiltersEnabled ? filterSongsForDisplay(rawSongs, searchFilterState) : rawSongs;
     const list = document.getElementById('search-results');
     const empty = document.getElementById('search-empty');
     const emptyText = document.getElementById('search-empty-text');
@@ -1675,6 +1699,125 @@
     initNowPlayingCoverTilt();
   }
 
+  // ---- Main-search filters UI (settings.searchFiltersEnabled) ----
+  //
+  // Choices (which channels are hidden, whether compilations are hidden) are
+  // per-device, in localStorage — same convention as HIDE_THUMBNAILS_KEY
+  // above — and outlive the admin setting being toggled off, same as that
+  // one. The channel list itself is fetched once per page load and cached,
+  // not re-fetched every time the panel opens (it only changes on a rescan).
+
+  const SEARCH_FILTERS_KEY = 'karaoke.searchFilters';
+
+  function loadSearchFilterState() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SEARCH_FILTERS_KEY));
+      if (!parsed || typeof parsed !== 'object') throw new Error('no stored filters');
+      return {
+        hiddenChannels: Array.isArray(parsed.hiddenChannels) ? parsed.hiddenChannels : [],
+        hideCompilations: parsed.hideCompilations === true,
+      };
+    } catch {
+      return { hiddenChannels: [], hideCompilations: false };
+    }
+  }
+
+  function saveSearchFilterState() {
+    try {
+      localStorage.setItem(SEARCH_FILTERS_KEY, JSON.stringify(searchFilterState));
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+  }
+
+  const searchFilterState = loadSearchFilterState();
+  let searchFilterChannels = null; // null = not fetched yet; see openSearchFiltersModal()
+
+  function updateSearchFilterVisibility() {
+    document.getElementById('search-filter-toggle').hidden = !state.settings.searchFiltersEnabled;
+    if (!state.settings.searchFiltersEnabled) document.getElementById('search-filters-modal').hidden = true;
+  }
+
+  function updateSearchFilterBadge() {
+    const count = searchFilterState.hiddenChannels.length + (searchFilterState.hideCompilations ? 1 : 0);
+    const badge = document.getElementById('search-filter-badge');
+    badge.hidden = count === 0;
+    badge.textContent = String(count);
+  }
+
+  function renderSearchFilterChannels() {
+    document.getElementById('search-filters-channels-empty').hidden = (searchFilterChannels || []).length > 0;
+    document.getElementById('search-filters-channel-list').innerHTML = (searchFilterChannels || [])
+      .map((channel) => {
+        const checked = searchFilterState.hiddenChannels.includes(channel) ? '' : 'checked';
+        const safeChannel = escapeHtml(channel);
+        return `<label class="switch-row"><span>${safeChannel}</span><input type="checkbox" data-channel="${safeChannel}" ${checked} /></label>`;
+      })
+      .join('');
+  }
+
+  // Checkbox checked = channel visible (the natural reading), so it's the
+  // *unchecked* ones that get added to hiddenChannels.
+  function applySearchFilterChange() {
+    saveSearchFilterState();
+    updateSearchFilterBadge();
+    renderSearchResults(state.lastSongs); // re-filter in place, no re-fetch
+  }
+
+  // Desktop only (see styles.css's #search-filters-modal override in the
+  // 900px media query) — positions the sheet as a floating popover anchored
+  // at the filter icon's top-right corner. Mobile keeps the plain CSS-only
+  // bottom sheet, so this clears any stale inline position left over from a
+  // wider viewport rather than ever positioning it there.
+  function positionSearchFiltersPopover() {
+    const sheet = document.querySelector('#search-filters-modal .settings-sheet');
+    if (!isDesktopLayout()) {
+      sheet.style.top = '';
+      sheet.style.right = '';
+      return;
+    }
+    const rect = document.getElementById('search-filter-toggle').getBoundingClientRect();
+    sheet.style.top = `${rect.bottom + 8}px`;
+    sheet.style.right = `${window.innerWidth - rect.right}px`;
+  }
+
+  async function openSearchFiltersModal() {
+    document.getElementById('search-filters-modal').hidden = false;
+    positionSearchFiltersPopover();
+    document.getElementById('search-filter-hide-compilations').checked = searchFilterState.hideCompilations;
+    if (searchFilterChannels === null) {
+      try {
+        searchFilterChannels = await api('GET', '/api/songs/channels');
+      } catch {
+        searchFilterChannels = [];
+      }
+    }
+    renderSearchFilterChannels();
+  }
+
+  function closeSearchFiltersModal() {
+    document.getElementById('search-filters-modal').hidden = true;
+  }
+
+  function initSearchFilters() {
+    document.getElementById('search-filter-toggle').addEventListener('click', openSearchFiltersModal);
+    document.getElementById('search-filters-close').addEventListener('click', closeSearchFiltersModal);
+    document.getElementById('search-filter-hide-compilations').addEventListener('change', (e) => {
+      searchFilterState.hideCompilations = e.target.checked;
+      applySearchFilterChange();
+    });
+    document.getElementById('search-filters-channel-list').addEventListener('change', (e) => {
+      const checkbox = e.target.closest('input[data-channel]');
+      if (!checkbox) return;
+      const channel = checkbox.dataset.channel;
+      searchFilterState.hiddenChannels = checkbox.checked
+        ? searchFilterState.hiddenChannels.filter((c) => c !== channel)
+        : [...searchFilterState.hiddenChannels, channel];
+      applySearchFilterChange();
+    });
+    updateSearchFilterBadge();
+  }
+
   // ---- Artist catalogue overlay (settings.catalogueEnabled) ----
   //
   // Two views swapped in place: the artist index (pinned artist search bar,
@@ -1999,6 +2142,7 @@
         updateHideThumbnailsRowVisibility();
         updateStatsRowVisibility();
         updateCatalogueVisibility();
+        updateSearchFilterVisibility();
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
@@ -2204,6 +2348,7 @@
     'require-singer-identity-checkbox': 'requireSingerIdentity',
     'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
     'catalogue-enabled-checkbox': 'catalogueEnabled',
+    'search-filters-enabled-checkbox': 'searchFiltersEnabled',
   };
 
   function updateAdminSettingsPanel() {
@@ -3672,6 +3817,7 @@
     initNowPlaying();
     initNowPlayingFullscreen();
     initCatalogue();
+    initSearchFilters();
     initSettingsSheet();
     initAccountModal();
     initAdmin();
