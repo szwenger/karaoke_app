@@ -12,6 +12,20 @@ done, plus a YouTube-download fallback. `plan.md` is the authoritative design do
 in full before starting implementation work; this file is a fast-reference summary, defer
 to `plan.md` if anything here goes stale.
 
+## Next up (start of next session)
+
+1. **Fix the metallic sheen flip animation** — added for the full-screen now-playing cover
+   flip, but looks broken in real use (not just "not visually verified," actually wrong).
+   Re-check `.np-fs-cover-sheen`/`.np-fs-cover-glare` in `public/styles.css` against the
+   Claude Design source.
+2. **Search perf when thumbnail-on-the-go extraction is enabled**: search becomes "REALLY
+   REALLY unresponsive" and can crash the app hard enough to force a page reload — bad
+   enough to be the priority item. Suspect the synchronous embedded-vs-extracted thumbnail
+   presence check is also heavy, not just the extraction itself. Investigate moving
+   extraction to a subprocess/background worker so search, the duplicate-version picker,
+   and general navigation stay responsive while thumbnails extract in the background —
+   look at `src/thumbnails.js` and wherever search calls into it synchronously.
+
 ## Rules
 
 - **Feature toggles**: most guest/party-facing behavior is gated by a `Settings` flag — that's
