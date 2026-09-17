@@ -85,6 +85,31 @@
     return result;
   }
 
+  // ---- Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md) ----
+
+  // Special entries arrive from GET /api/artists with name null (unknown) or
+  // the bare channel name (compilations); their wording is client-side i18n.
+  function artistLabel(artist, unknownText, compilationsSuffix) {
+    if (artist.special === 'unknown') return unknownText;
+    if (artist.special === 'compilations') return `${artist.name} ${compilationsSuffix}`;
+    return artist.name;
+  }
+
+  function foldForArtistMatch(text) {
+    return String(text ?? '').toLowerCase().replace(/ё/g, 'е');
+  }
+
+  // The catalogue's pinned search bar — narrows the artist list only (not the
+  // main-search filters feature). Substring, not fuzzy: ~3,500 short names,
+  // instant per keystroke on a phone.
+  function filterArtists(artists, query, useTranslit) {
+    const q = foldForArtistMatch(query).trim();
+    if (!q) return artists;
+    return artists.filter(
+      (artist) => foldForArtistMatch(artist.label).includes(q) || (useTranslit && foldForArtistMatch(artist.nameTranslit).includes(q)),
+    );
+  }
+
   // Fix D (docs/feedback.md, duplicate picker post-ship fixes): candidate
   // rows show the raw file name, not the parsed title — same supported
   // extensions as src/songIndex.js's SUPPORTED_EXTENSIONS, duplicated here
@@ -193,6 +218,8 @@
       findMatchingSong,
       collapseDuplicatesForDisplay,
       deriveFileDisplayName,
+      artistLabel,
+      filterArtists,
     };
     return;
   }
