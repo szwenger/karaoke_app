@@ -27,6 +27,11 @@ const DEFAULTS = {
   // the TV-adjacent control laptop) without losing the bar itself.
   showNowPlayingBar: true,
   showThumbnailInNowPlayingBar: true,
+  // Tapping the cover (in the bar, or its queue-row stand-in when the bar is
+  // hidden) opens a full-screen now-playing view with a flip-to-reveal-metadata
+  // cover — independent of showNowPlayingBar since the queue's own now-playing
+  // row cover is a valid trigger too when the bar is off.
+  nowPlayingFullscreenEnabled: true,
   // Two independent flags, not one, for the YouTube-download fallback (see
   // src/youtube.js) — explicit user request: a full kill switch (off means
   // off for everyone, including admins, not just "restricted") plus a
@@ -193,6 +198,7 @@ const VALIDATORS = {
   restrictPlaybackControlsToAdmin: (v) => typeof v === 'boolean',
   showNowPlayingBar: (v) => typeof v === 'boolean',
   showThumbnailInNowPlayingBar: (v) => typeof v === 'boolean',
+  nowPlayingFullscreenEnabled: (v) => typeof v === 'boolean',
   youtubeDownloadsEnabled: (v) => typeof v === 'boolean',
   restrictDownloadsToAdmin: (v) => typeof v === 'boolean',
   installBannerEnabled: (v) => typeof v === 'boolean',

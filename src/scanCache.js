@@ -28,7 +28,7 @@ async function saveScanCache(cache, cachePath = DEFAULT_CACHE_PATH) {
 // (real bug: files scanned before that change never got a thumbnail because
 // `probed.videoStreamIndex` was `undefined` on every cache hit, and nothing
 // about size/mtime ever changes to invalidate it).
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 // relativePath + size + mtime, not the file's content — content-hashing
 // thousands of media files would defeat the entire point (avoiding

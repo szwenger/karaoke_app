@@ -34,6 +34,14 @@ to `plan.md` if anything here goes stale.
   `<svg>` doesn't reflect to the `hidden` attribute at all in Chromium/Firefox, so
   `[hidden]`-based CSS never fires for svg elements regardless — drive svg visibility via a
   class instead. See `docs/frontend-notes.md`.
+- **Running `npm test` in the background**: never pipe it through `tail`
+  (`npm test 2>&1 | tail -80`) — `tail` buffers its entire input and only prints once the
+  upstream process exits, so a backgrounded run like that shows *zero* output the whole time
+  it's running, indistinguishable from a hang. Redirect straight to a file instead
+  (`npm test > out.log 2>&1`) so output streams and can be polled. Also pass
+  `-- --test-timeout=30000` (or similar) so one wedged test fails instead of blocking the
+  whole suite indefinitely — see `docs/testing-gotchas.md` for the known WS/async patterns
+  that can hang a test.
 
 ## Commands
 

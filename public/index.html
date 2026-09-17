@@ -447,6 +447,13 @@
             <input type="checkbox" id="show-thumbnail-checkbox" />
           </label>
         </div>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.nowPlayingFullscreen">Full-screen now-playing view</span>
+            <span class="option-hint" data-i18n="settings.nowPlayingFullscreenHint">Tap the cover art (bar or queue) to open a full-screen view with a flip-to-reveal-details cover</span>
+          </div>
+          <input type="checkbox" id="now-playing-fullscreen-checkbox" />
+        </label>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupIdleScreen">Idle Screen</p>
@@ -712,7 +719,10 @@
   </main>
 
   <div id="now-playing-bar" class="now-playing-bar" hidden>
-    <img id="now-playing-thumb" class="now-playing-thumb" alt="" hidden />
+    <button type="button" id="now-playing-cover-button" class="now-playing-cover-button" data-i18n-aria-label="nowPlaying.openFullscreen" aria-label="Open full-screen view">
+      <img id="now-playing-thumb" class="now-playing-thumb" alt="" hidden />
+      <div id="now-playing-thumb-placeholder" class="now-playing-thumb-placeholder" aria-hidden="true"></div>
+    </button>
     <div class="now-playing-bar-info">
       <span class="now-playing-label" data-i18n="nowPlaying.label">Now Playing</span>
       <div id="now-playing-bar-title" class="now-playing-bar-title"></div>
@@ -737,6 +747,56 @@
         <div id="now-playing-seek-fill" class="now-playing-seek-fill"></div>
       </div>
       <span id="now-playing-total" class="now-playing-seek-time">0:00</span>
+    </div>
+  </div>
+
+  <!-- Full-screen now-playing view (settings.nowPlayingFullscreenEnabled) —
+       opened by tapping the cover in the bar above or the queue's own
+       now-playing row (see initNowPlayingFullscreen in app.js). Always
+       dark/immersive regardless of the app's light/dark theme, like the
+       idle screen already is — not themed via the --surface/--text tokens
+       used elsewhere. -->
+  <div id="now-playing-fullscreen" class="np-fs" hidden>
+    <div class="np-fs-topbar">
+      <button type="button" id="np-fs-flip-button" class="np-fs-icon-button" data-i18n-aria-label="nowPlaying.flipCover" aria-label="Flip cover">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.4"></circle><line x1="12" y1="11" x2="12" y2="16.3"></line><circle cx="12" cy="7.6" r="1" fill="currentColor" stroke="none"></circle></svg>
+      </button>
+      <button type="button" id="np-fs-close-button" class="np-fs-icon-button" data-i18n-aria-label="nowPlaying.close" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="np-fs-body">
+      <div id="np-fs-cover-wrap" class="np-fs-cover-wrap">
+        <div id="np-fs-cover" class="np-fs-cover">
+          <!-- .no-thumb (default here, before JS decides) drives which child
+               shows via CSS, not [hidden] on the svg — el.hidden=true never
+               reflects to the hidden attribute for an inline <svg> in
+               Chromium/Firefox, so a [hidden] CSS rule would never fire for
+               it regardless (see CLAUDE.md). -->
+          <div id="np-fs-cover-front" class="np-fs-cover-face np-fs-cover-front no-thumb">
+            <img id="np-fs-cover-img" class="np-fs-cover-img" alt="" />
+            <svg class="np-fs-cover-placeholder" width="42%" height="42%" viewBox="0 0 24 24" fill="rgba(255,255,255,.16)" aria-hidden="true"><rect x="8" y="3" width="8" height="12" rx="4"></rect><path d="M 6.5 11 A 5.5 5.5 0 0 0 17.5 11" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="1.6"></path><line x1="12" y1="16.5" x2="12" y2="19.5" stroke="rgba(255,255,255,.16)" stroke-width="1.6"></line></svg>
+            <div class="np-fs-cover-glare" aria-hidden="true"></div>
+            <div class="np-fs-cover-sheen" aria-hidden="true"></div>
+          </div>
+          <div class="np-fs-cover-face np-fs-cover-back">
+            <div id="np-fs-meta" class="np-fs-meta"></div>
+          </div>
+        </div>
+      </div>
+      <div class="np-fs-info">
+        <h1 id="np-fs-title" class="np-fs-title"></h1>
+        <p id="np-fs-artist" class="np-fs-artist"></p>
+        <div class="np-fs-seek">
+          <span id="np-fs-elapsed" class="np-fs-seek-time">0:00</span>
+          <div class="np-fs-seek-track"><div id="np-fs-seek-fill" class="np-fs-seek-fill"></div></div>
+          <span id="np-fs-total" class="np-fs-seek-time" hidden>0:00</span>
+        </div>
+        <div class="np-fs-controls playback-controls-only">
+          <button type="button" id="np-fs-playpause-button" class="np-fs-play-button" data-i18n-aria-label="nowPlaying.pause" aria-label="Pause"></button>
+          <button type="button" id="np-fs-skip-button" class="np-fs-skip-button" data-i18n-aria-label="nowPlaying.skip" aria-label="Skip"></button>
+        </div>
+      </div>
     </div>
   </div>
 

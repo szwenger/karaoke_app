@@ -1053,7 +1053,9 @@
   function renderNowPlayingQueueRow(song) {
     return `
       <li class="song-item now-playing-item">
-        ${songThumbHtml({ id: song.songId, hasThumbnail: song.hasThumbnail })}
+        <button type="button" class="song-thumb-button" data-open-fullscreen aria-label="${escapeHtml(t('nowPlaying.openFullscreen'))}">
+          ${songThumbHtml({ id: song.songId, hasThumbnail: song.hasThumbnail })}
+        </button>
         <div class="song-info">
           <span class="now-playing-item-label">${ICONS.playing}${escapeHtml(t('nowPlaying.label'))}</span>
           <div class="song-title">${escapeHtml(song.title)}</div>
@@ -1172,6 +1174,11 @@
 
   function initQueue() {
     document.getElementById('queue-list').addEventListener('click', async (e) => {
+      const fullscreenButton = e.target?.closest?.('[data-open-fullscreen]');
+      if (fullscreenButton) {
+        openNowPlayingFullscreen(fullscreenButton);
+        return;
+      }
       const removeId = e.target?.dataset?.remove;
       if (removeId) {
         const item = state.queue.find((i) => i.id === removeId);
@@ -1212,6 +1219,18 @@
   // never fakes a fraction it doesn't actually know.
   let nowPlayingSeekInterval = null;
 
+  // Wall-clock elapsed alone over-counts any time spent paused (it never
+  // stops advancing just because mpv did) — especially visible when another
+  // device paused it, since this client sees only the resulting `paused`
+  // broadcast, not a real position feed. Tracked per-song: reset whenever
+  // the playing song changes, accumulated across every pause/resume
+  // transition seen via the 'nowPlaying' WS message (see below).
+  let pausedAccumMs = 0;
+  let pauseStartedAt = null; // Date.now() while currently paused, else null
+
+  // Also drives the full-screen view's own seek readout (elapsed/fill/total,
+  // #np-fs-*) whenever it's open — same computation, second set of DOM
+  // targets, so the two never drift out of sync with each other.
   function updateNowPlayingSeek() {
     const seek = document.getElementById('now-playing-seek');
     const song = state.nowPlaying;
@@ -1220,23 +1239,36 @@
       return;
     }
     seek.hidden = false;
-    const elapsedSeconds = (Date.now() - song.startedAt) / 1000;
-    document.getElementById('now-playing-elapsed').textContent = formatDuration(elapsedSeconds);
+    const now = pauseStartedAt ?? Date.now();
+    const elapsedSeconds = Math.max(0, (now - song.startedAt - pausedAccumMs) / 1000);
+    const elapsedText = formatDuration(elapsedSeconds);
+    document.getElementById('now-playing-elapsed').textContent = elapsedText;
     const fill = document.getElementById('now-playing-seek-fill');
     const totalEl = document.getElementById('now-playing-total');
+    const fillPercent = song.duration ? `${Math.min(100, (elapsedSeconds / song.duration) * 100)}%` : '0%';
     if (song.duration) {
       totalEl.hidden = false;
       totalEl.textContent = formatDuration(song.duration);
-      fill.style.width = `${Math.min(100, (elapsedSeconds / song.duration) * 100)}%`;
+      fill.style.width = fillPercent;
     } else {
       totalEl.hidden = true;
       fill.style.width = '0%';
     }
+
+    if (!npFsOpen) return;
+    document.getElementById('np-fs-elapsed').textContent = elapsedText;
+    const fsFill = document.getElementById('np-fs-seek-fill');
+    const fsTotal = document.getElementById('np-fs-total');
+    fsFill.style.width = fillPercent;
+    fsTotal.hidden = !song.duration;
+    if (song.duration) fsTotal.textContent = formatDuration(song.duration);
   }
 
   function renderNowPlaying() {
     const bar = document.getElementById('now-playing-bar');
     const thumb = document.getElementById('now-playing-thumb');
+    const thumbPlaceholder = document.getElementById('now-playing-thumb-placeholder');
+    const coverButton = document.getElementById('now-playing-cover-button');
     const titleEl = document.getElementById('now-playing-bar-title');
     const artistEl = document.getElementById('now-playing-bar-artist');
     const skipButton = document.getElementById('skip-button');
@@ -1246,6 +1278,7 @@
     document.body.classList.toggle('now-playing-bar-visible', Boolean(song) && state.settings.showNowPlayingBar);
     bar.hidden = !song || !state.settings.showNowPlayingBar;
     skipButton.innerHTML = ICONS.skip;
+    coverButton.disabled = !song || !state.settings.nowPlayingFullscreenEnabled;
 
     updateNowPlayingSeek();
     clearInterval(nowPlayingSeekInterval);
@@ -1255,6 +1288,7 @@
       skipButton.disabled = true;
       playPauseButton.disabled = true;
       document.getElementById('now-playing-bar-identity').innerHTML = '';
+      renderNowPlayingFullscreen();
       return;
     }
 
@@ -1265,16 +1299,179 @@
     const showThumb = state.settings.showThumbnailInNowPlayingBar && song.hasThumbnail && !thumbnailsHiddenLocally();
     thumb.hidden = !showThumb;
     thumb.src = showThumb ? `/api/songs/${encodeURIComponent(song.songId)}/thumbnail` : '';
+    thumbPlaceholder.hidden = showThumb;
 
     skipButton.disabled = false;
     playPauseButton.disabled = false;
     playPauseButton.innerHTML = state.paused ? ICONS.play : ICONS.pause;
     playPauseButton.setAttribute('aria-label', t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'));
+
+    renderNowPlayingFullscreen();
   }
 
   function initNowPlaying() {
     document.getElementById('skip-button').addEventListener('click', skipSong);
     document.getElementById('playpause-button').addEventListener('click', togglePause);
+    document.getElementById('now-playing-cover-button').addEventListener('click', (e) => openNowPlayingFullscreen(e.currentTarget));
+  }
+
+  // ---- Now playing (full-screen view) ----
+
+  // Opened by tapping the cover in the bar (#now-playing-cover-button) or
+  // the queue's own now-playing row ([data-open-fullscreen], see
+  // renderNowPlayingQueueRow) — those two triggers are already mutually
+  // exclusive (the queue row only exists when the bar is hidden, see
+  // renderQueue). Morphs the tapped cover's actual on-screen rect into the
+  // centered full-screen cover via a manual FLIP (Web Animations API,
+  // transform/border-radius only — nothing width/height-based, so no layout
+  // thrash) rather than the View Transitions API, for broader phone-browser
+  // support. The morph runs on #np-fs-cover-wrap; the coin-flip-to-metadata
+  // rotateY runs on the nested #np-fs-cover — kept on separate elements so
+  // the two transforms never fight over the same element's transform
+  // property. Skipped under prefers-reduced-motion — the view just appears.
+  let npFsOpen = false;
+  let npFsFlipped = false;
+  let npFsSongId = null;
+
+  function reducedMotion() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  // The actual visible cover element inside a trigger button, not the
+  // button itself — its own padding/border would throw the morph's start
+  // rect off.
+  function coverVisibleEl(triggerEl) {
+    const img = triggerEl.querySelector('img');
+    if (img && !img.hidden && img.src) return img;
+    return triggerEl.querySelector('.song-thumb-placeholder, .now-playing-thumb-placeholder') || triggerEl;
+  }
+
+  // Only real fields ever appear — no Album/Year/Genre row is fabricated for
+  // a file whose tags don't have it (see src/songIndex.js/playbackOrchestrator.js).
+  function renderNowPlayingFullscreenMeta(song) {
+    const rows = [
+      song.artist && [t('nowPlaying.metaArtist'), song.artist],
+      song.album && [t('nowPlaying.metaAlbum'), song.album],
+      song.year && [t('nowPlaying.metaYear'), song.year],
+      song.genre && [t('nowPlaying.metaGenre'), song.genre],
+    ].filter(Boolean);
+    const rowsHtml = rows
+      .map(
+        ([label, value]) =>
+          `<div class="np-fs-meta-row"><span class="np-fs-meta-label">${escapeHtml(label)}</span><span class="np-fs-meta-value">${escapeHtml(value)}</span></div>`,
+      )
+      .join('');
+    return rowsHtml + singerIdentityHtml(song);
+  }
+
+  function renderNowPlayingFullscreenContent() {
+    const song = state.nowPlaying;
+    if (!song) return;
+    document.getElementById('np-fs-title').textContent = song.title;
+    document.getElementById('np-fs-artist').textContent = song.artist || '';
+    document.getElementById('np-fs-meta').innerHTML = renderNowPlayingFullscreenMeta(song);
+
+    const showThumb = song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally();
+    document.getElementById('np-fs-cover-front').classList.toggle('no-thumb', !showThumb);
+    document.getElementById('np-fs-cover-img').src = showThumb ? `/api/songs/${encodeURIComponent(song.songId)}/thumbnail` : '';
+
+    const playPauseButton = document.getElementById('np-fs-playpause-button');
+    playPauseButton.innerHTML = state.paused ? ICONS.play : ICONS.pause;
+    playPauseButton.setAttribute('aria-label', t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'));
+    document.getElementById('np-fs-skip-button').innerHTML = ICONS.skip;
+  }
+
+  // Re-run on every state.nowPlaying change (see renderNowPlaying) so the
+  // view stays live while open. A song change while open (including it
+  // ending with nothing next) closes it — there's no sane morph target for
+  // a song that isn't the one that was tapped anymore.
+  function renderNowPlayingFullscreen() {
+    if (!npFsOpen) return;
+    const song = state.nowPlaying;
+    if (!song || song.songId !== npFsSongId) {
+      closeNowPlayingFullscreen();
+      return;
+    }
+    renderNowPlayingFullscreenContent();
+  }
+
+  function openNowPlayingFullscreen(triggerEl) {
+    if (!state.settings.nowPlayingFullscreenEnabled || !state.nowPlaying) return;
+    const overlay = document.getElementById('now-playing-fullscreen');
+    const wrap = document.getElementById('np-fs-cover-wrap');
+    const front = document.getElementById('np-fs-cover-front');
+    const cover = document.getElementById('np-fs-cover');
+
+    npFsOpen = true;
+    npFsFlipped = false;
+    npFsSongId = state.nowPlaying.songId;
+    cover.classList.remove('np-fs-cover-flipped');
+    renderNowPlayingFullscreenContent();
+    updateNowPlayingSeek();
+
+    overlay.hidden = false;
+    // In case this reopens mid-close (rapid close/tap-cover again): drop any
+    // still-pending close-fade state so the reopened view isn't left at
+    // opacity 0, and so that close's own delayed finish() (guarded below)
+    // doesn't hide it again after it does have.
+    overlay.classList.remove('np-fs-closing');
+    document.body.classList.add('np-fs-open');
+
+    if (reducedMotion()) return;
+
+    const sourceEl = coverVisibleEl(triggerEl);
+    const sourceRect = sourceEl.getBoundingClientRect();
+    const targetRect = wrap.getBoundingClientRect();
+    if (!sourceRect.width || !targetRect.width) return; // nothing sane to animate from/to
+
+    const translateX = sourceRect.left + sourceRect.width / 2 - (targetRect.left + targetRect.width / 2);
+    const translateY = sourceRect.top + sourceRect.height / 2 - (targetRect.top + targetRect.height / 2);
+    const scaleX = sourceRect.width / targetRect.width;
+    const scaleY = sourceRect.height / targetRect.height;
+    const timing = { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)' };
+
+    wrap.animate([{ transform: `translate(${translateX}px, ${translateY}px) scale(${scaleX}, ${scaleY})` }, { transform: 'none' }], timing);
+    front.animate([{ borderRadius: getComputedStyle(sourceEl).borderRadius }, { borderRadius: getComputedStyle(front).borderRadius }], timing);
+  }
+
+  function closeNowPlayingFullscreen() {
+    if (!npFsOpen) return;
+    npFsOpen = false;
+    npFsSongId = null;
+    const overlay = document.getElementById('now-playing-fullscreen');
+    document.body.classList.remove('np-fs-open');
+    if (reducedMotion()) {
+      overlay.hidden = true;
+      return;
+    }
+    overlay.classList.add('np-fs-closing');
+    const finish = () => {
+      // Guards a reopen that happened during this close's fade — npFsOpen
+      // would be true again by the time this fires, and this stale close
+      // must not hide it out from under the reopened view.
+      if (npFsOpen) return;
+      overlay.hidden = true;
+      overlay.classList.remove('np-fs-closing');
+    };
+    overlay.addEventListener('transitionend', finish, { once: true });
+    // Belt-and-suspenders: transitionend can be missed (e.g. tab backgrounded
+    // mid-transition) — same convention as other transition-driven UI here.
+    setTimeout(finish, 300);
+  }
+
+  function toggleNowPlayingFlip() {
+    npFsFlipped = !npFsFlipped;
+    document.getElementById('np-fs-cover').classList.toggle('np-fs-cover-flipped', npFsFlipped);
+  }
+
+  function initNowPlayingFullscreen() {
+    document.getElementById('np-fs-close-button').addEventListener('click', closeNowPlayingFullscreen);
+    document.getElementById('np-fs-flip-button').addEventListener('click', toggleNowPlayingFlip);
+    document.getElementById('np-fs-playpause-button').addEventListener('click', togglePause);
+    document.getElementById('np-fs-skip-button').addEventListener('click', skipSong);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && npFsOpen) closeNowPlayingFullscreen();
+    });
   }
 
   // ---- Playback controls ----
@@ -1422,6 +1619,16 @@
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
+        const songChanged = msg.nowPlaying?.songId !== state.nowPlaying?.songId;
+        if (songChanged) {
+          pausedAccumMs = 0;
+          pauseStartedAt = msg.paused ? Date.now() : null;
+        } else if (msg.paused && pauseStartedAt === null) {
+          pauseStartedAt = Date.now();
+        } else if (!msg.paused && pauseStartedAt !== null) {
+          pausedAccumMs += Date.now() - pauseStartedAt;
+          pauseStartedAt = null;
+        }
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
         renderNowPlaying();
@@ -1590,6 +1797,7 @@
     'intermission-muted-checkbox': 'intermissionMuted',
     'show-now-playing-bar-checkbox': 'showNowPlayingBar',
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
+    'now-playing-fullscreen-checkbox': 'nowPlayingFullscreenEnabled',
     'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
     'install-banner-enabled-checkbox': 'installBannerEnabled',
@@ -2974,6 +3182,7 @@
     initQueue();
     initPlayback();
     initNowPlaying();
+    initNowPlayingFullscreen();
     initSettingsSheet();
     initAccountModal();
     initAdmin();
