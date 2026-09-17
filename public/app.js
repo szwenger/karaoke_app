@@ -1683,7 +1683,7 @@
   // details line behave exactly like main search. The artist list is fetched
   // fresh on every open — a rescan is picked up on next open, no live push.
 
-  const catalogueState = { open: false, artists: [], indexScrollTop: 0, requestId: 0, reloadOnBack: false };
+  const catalogueState = { open: false, artists: [], indexScrollTop: 0, requestId: 0, reloadOnBack: false, loaded: false };
 
   function updateCatalogueVisibility() {
     document.getElementById('catalogue-toggle').hidden = !state.settings.catalogueEnabled;
@@ -1722,6 +1722,7 @@
   async function loadCatalogueArtists() {
     const requestId = ++catalogueState.requestId;
     catalogueState.artists = [];
+    catalogueState.loaded = false;
     document.getElementById('catalogue-artist-list').innerHTML = '';
     document.getElementById('catalogue-jump-strip').innerHTML = '';
     setCatalogueIndexStatus('');
@@ -1731,6 +1732,7 @@
       const unknownText = t('catalogue.unknownArtist');
       const compilationsSuffix = t('catalogue.compilationsSuffix');
       catalogueState.artists = artists.map((artist) => ({ ...artist, label: artistLabel(artist, unknownText, compilationsSuffix) }));
+      catalogueState.loaded = true;
       renderCatalogueIndex();
       document.getElementById('catalogue-index-scroll').scrollTop = 0;
     } catch {
@@ -1760,7 +1762,11 @@
       ? ''
       : [...new Set(artists.map((a) => a.section))].map((s) => `<button type="button" data-section="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
 
-    if (catalogueState.artists.length === 0) setCatalogueIndexStatus(t('search.empty.noLibrary'));
+    if (!catalogueState.loaded) {
+      // Not loaded yet (still loading, or the fetch failed) — leave the
+      // status line (spinner text, or the error + Retry button) as-is; don't
+      // overwrite it with "no library" just because artists is still empty.
+    } else if (catalogueState.artists.length === 0) setCatalogueIndexStatus(t('search.empty.noLibrary'));
     else setCatalogueIndexStatus(artists.length === 0 ? t('catalogue.noMatches') : '');
   }
 
@@ -1775,6 +1781,7 @@
   async function openCatalogueArtist(key) {
     const artist = catalogueState.artists.find((a) => a.key === key);
     if (!artist) return;
+    catalogueState.reloadOnBack = false;
     catalogueState.indexScrollTop = document.getElementById('catalogue-index-scroll').scrollTop;
     const requestId = ++catalogueState.requestId;
     document.getElementById('catalogue-artist-name').textContent = artist.label;
