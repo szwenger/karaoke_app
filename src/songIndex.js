@@ -7,6 +7,7 @@ const { wrapProbeWithCache } = require('./scanCache');
 const { cyrillicToLatin } = require('./transliterate');
 const { splitArtistTitle, splitArtistTitleOutsideBrackets, stripTrailingBracketedSuffix } = require('./titleSplit');
 const { groupDuplicates } = require('./duplicateDetection');
+const { buildArtistCatalog } = require('./artistCatalog');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
 
@@ -338,6 +339,7 @@ class SongIndex {
   #songs = [];
   #fuse;
   #fuseWithTranslit;
+  #catalog = { artists: [], songsByKey: new Map() };
 
   constructor(songs = []) {
     this.setSongs(songs);
@@ -358,6 +360,10 @@ class SongIndex {
     }));
     this.#fuse = new Fuse(this.#songs, { keys: ['title', 'artist'], threshold: 0.35 });
     this.#fuseWithTranslit = new Fuse(this.#songs, { keys: ['title', 'artist', 'titleTranslit', 'artistTranslit'], threshold: 0.35 });
+    // Artist catalogue (src/artistCatalog.js) — rebuilt with everything else
+    // here, so a rescan refreshes it automatically. Built from the enriched
+    // records, so catalogue songs carry duplicateGroupId like search results.
+    this.#catalog = buildArtistCatalog(this.#songs);
   }
 
   getAll() {
@@ -366,6 +372,14 @@ class SongIndex {
 
   getById(id) {
     return this.#songs.find((song) => song.id === id) || null;
+  }
+
+  getArtists() {
+    return this.#catalog.artists;
+  }
+
+  getArtistSongs(key) {
+    return this.#catalog.songsByKey.get(key) || null;
   }
 
   // useTranslit (default true, matching settings.js's russianTransliterationSearch
