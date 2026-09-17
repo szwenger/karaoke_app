@@ -233,6 +233,9 @@
     // first fetch resolves (see renderSearchResults()'s libraryEmpty check).
     librarySize: null,
     lastSongs: [],
+    // Collapsed search results not yet appended to #search-results — see
+    // appendSearchResultsBatch()/SEARCH_RESULTS_BATCH_SIZE.
+    searchResultsPending: [],
     lastYoutubeResults: [],
     connected: false,
     // True from the moment a socket is opened up to its first 'open' event
@@ -499,6 +502,21 @@
     });
   }
 
+  // Search results render in batches (state.searchResultsPending holds whatever hasn't hit
+  // the DOM yet) rather than all at once — a broad query can match hundreds of songs, and
+  // rendering every row immediately means every row's thumbnail <img> fires its request
+  // immediately too (songThumbHtml is deliberately eager, see its comment — native
+  // loading="lazy"/IntersectionObserver reliably failed to ever fire inside this scrolling
+  // container in real testing). Capping how many rows *exist* caps how many thumbnail
+  // requests go out per keystroke without deferring any image that does get rendered.
+  const SEARCH_RESULTS_BATCH_SIZE = 50;
+
+  function appendSearchResultsBatch() {
+    const list = document.getElementById('search-results');
+    const batch = state.searchResultsPending.splice(0, SEARCH_RESULTS_BATCH_SIZE);
+    list.insertAdjacentHTML('beforeend', batch.map(songItemHtml).join(''));
+  }
+
   function renderSearchResults(songs) {
     state.lastSongs = songs;
     const list = document.getElementById('search-results');
@@ -508,7 +526,9 @@
     const noLibraryYoutubeHint = document.getElementById('search-empty-no-library-youtube-hint');
     const youtubePrompt = document.getElementById('youtube-search-prompt');
     const recoContainer = document.getElementById('search-recommendations');
-    list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
+    state.searchResultsPending = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker);
+    list.innerHTML = '';
+    appendSearchResultsBatch();
 
     const query = document.getElementById('search-input').value.trim();
     const hasQuery = query.length > 0;
@@ -644,6 +664,27 @@
 
     attachAddToQueueHandler('search-results');
     attachAddToQueueHandler('search-recommendations');
+
+    // Appends the next batch once the last rendered row nears the bottom of the viewport.
+    // Deliberately checked via the row's own getBoundingClientRect() rather than the
+    // container's scrollTop/scrollHeight — #search-results is only its own scrolling
+    // element (overflow-y: auto) at the ≥900px two-column layout (styles.css); below that
+    // breakpoint .tab-panel is just normal flow and the *page* scrolls instead, so a
+    // container-scroll listener alone never fires on mobile. Bounding-rect distance from
+    // the viewport works the same way regardless of which element actually owns the
+    // scrollbar, so one check covers both layouts — hence listening on both the container
+    // and the window. offsetParent check skips the (irrelevant, display:none) hidden tab
+    // on mobile, so scrolling the Queue tab can't silently drain the other tab's pending
+    // batch. No-op once state.searchResultsPending is empty.
+    function maybeLoadMoreSearchResults() {
+      if (state.searchResultsPending.length === 0) return;
+      const list = document.getElementById('search-results');
+      const lastRow = list.lastElementChild;
+      if (!lastRow || list.offsetParent === null) return;
+      if (lastRow.getBoundingClientRect().bottom <= window.innerHeight + 200) appendSearchResultsBatch();
+    }
+    document.getElementById('search-results').addEventListener('scroll', maybeLoadMoreSearchResults, { passive: true });
+    window.addEventListener('scroll', maybeLoadMoreSearchResults, { passive: true });
   }
 
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
