@@ -435,6 +435,21 @@ function createApp(
     res.json(songIndex.getAll().filter((s) => s.duplicateGroupId === song.duplicateGroupId));
   });
 
+  // Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md).
+  // Public, not gated on settings.catalogueEnabled — that only gates whether
+  // the frontend shows the entry point, same as /api/stats/party. :key is an
+  // opaque namespaced key from GET /api/artists ("artist:ac/dc"); the client
+  // URL-encodes it and Express decodes it back.
+  app.get('/api/artists', (req, res) => {
+    res.json(songIndex.getArtists());
+  });
+
+  app.get('/api/artists/:key/songs', (req, res) => {
+    const songs = songIndex.getArtistSongs(req.params.key);
+    if (!songs) return res.status(404).json({ error: 'not found' });
+    res.json(songs);
+  });
+
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
   // a real filesystem/ffprobe operation, not a party-fairness knob). Reuses
   // the same scanMediaFolder + scanCache mechanism buildSongIndex() runs at
