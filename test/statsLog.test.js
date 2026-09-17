@@ -40,6 +40,35 @@ test('recordPlay appends to both the in-memory array and the JSONL file', async 
   assert.equal(JSON.parse(lines[1]).songId, 'song-b');
 });
 
+test('deleteWhere rewrites the file, and a play recorded mid-delete survives exactly once', async () => {
+  const logPath = await tempLogPath();
+  const statsLog = new StatsLog([], logPath);
+  await statsLog.recordPlay(entry({ songId: 'keep' }));
+  await statsLog.recordPlay(entry({ songId: 'drop' }));
+
+  const deleting = statsLog.deleteWhere((e) => e.songId === 'drop');
+  const recording = statsLog.recordPlay(entry({ songId: 'during' }));
+  assert.equal(await deleting, 1);
+  await recording;
+
+  const onDisk = await loadStatsLog(logPath);
+  assert.deepEqual(onDisk.map((e) => e.songId), ['keep', 'during']);
+  assert.deepEqual(statsLog.getEntries().map((e) => e.songId), ['keep', 'during']);
+});
+
+test('importJsonl merges new records, skips duplicates and counts invalid lines', async () => {
+  const logPath = await tempLogPath();
+  const existing = entry({ songId: 'a', startedAt: 1000 });
+  const statsLog = new StatsLog([], logPath);
+  await statsLog.recordPlay(existing);
+
+  const file = [JSON.stringify(existing), JSON.stringify(entry({ songId: 'b', startedAt: 2000 })), 'not json', '{"songId":"c"}', ''].join('\r\n');
+  assert.deepEqual(await statsLog.importJsonl(file), { imported: 1, duplicates: 1, invalid: 2 });
+  assert.deepEqual((await loadStatsLog(logPath)).map((e) => e.songId), ['a', 'b']);
+  // Re-importing the same file adds nothing.
+  assert.equal((await statsLog.importJsonl(file)).imported, 0);
+});
+
 test('loadStatsLog returns [] for a missing file and skips corrupt lines', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-statslog-'));
   const missingPath = path.join(dir, 'nope.jsonl');

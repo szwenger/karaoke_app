@@ -571,6 +571,24 @@ button.settings-row {
   color: var(--accent);
 }
 
+.settings-row-value.danger {
+  color: var(--danger);
+}
+
+/* Stats data rows carry several controls (two dates + a button, a long song
+   select) — let them wrap under the label on a phone instead of squeezing. */
+.stats-manage-row {
+  flex-wrap: wrap;
+}
+.stats-manage-row .settings-row-value-group {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+#stats-song-select {
+  max-width: 14rem;
+}
+
 /* Wraps the current-mode indicator + the "Manage modes" button so the row
    still reads as a plain two-child flex row (label, value) even though the
    value side is now two elements. */

@@ -72,6 +72,16 @@ function enrichQueueSnapshot(snapshot, songIndex) {
 
 const RECOMMENDATION_LIMIT = 5;
 
+// 'YYYY-MM-DD' → timestamp of that day's local midnight, or null if it isn't
+// a real calendar date (the round-trip check rejects e.g. 2026-02-31).
+function parseLocalDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+  if (!match) return null;
+  const [y, m, d] = match.slice(1).map(Number);
+  const date = new Date(y, m - 1, d);
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date.getTime() : null;
+}
+
 // Resolves stats-log top-song entries (songId/title/artist snapshotted at
 // play time) against the live SongIndex, so the response carries current,
 // full song records (id/hasThumbnail/etc. — same shape the frontend already
@@ -563,6 +573,66 @@ function createApp(
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
     res.json(statsLog.getPersonalStats(deviceId));
   });
+
+  // ---- Stats management (admin) ----
+  // Always available regardless of logServerStats — cleaning up or restoring
+  // old data is just as useful with logging currently off.
+
+  app.get('/api/stats/export', adminAuth.middleware(), (req, res) => {
+    res.json(statsLog.getEntries());
+  });
+
+  // Every logged song with its play count, for the admin's "delete one
+  // song's plays" picker.
+  app.get('/api/stats/songs', adminAuth.middleware(), (req, res) => {
+    res.json(statsLog.getTopSongs({ limit: Infinity }));
+  });
+
+  // from/to are inclusive host-local days (YYYY-MM-DD), matching the
+  // <input type="date"> values the admin panel sends.
+  function playsInRange(req, res) {
+    const from = parseLocalDay(req.query.from);
+    const to = parseLocalDay(req.query.to);
+    if (from === null || to === null) {
+      res.status(400).json({ error: 'from and to must be YYYY-MM-DD dates' });
+      return null;
+    }
+    if (from > to) {
+      res.status(400).json({ error: 'from must not be after to' });
+      return null;
+    }
+    const end = new Date(to);
+    end.setDate(end.getDate() + 1); // exclusive end: start of the day after `to`
+    return (e) => e.startedAt >= from && e.startedAt < end.getTime();
+  }
+
+  // Preview count for the confirmation popup.
+  app.get('/api/stats/range', adminAuth.middleware(), (req, res) => {
+    const predicate = playsInRange(req, res);
+    if (predicate) res.json({ count: statsLog.countWhere(predicate) });
+  });
+
+  app.delete('/api/stats/range', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const predicate = playsInRange(req, res);
+    if (predicate) res.json({ removed: await statsLog.deleteWhere(predicate) });
+  }));
+
+  app.delete('/api/stats/songs/:songId', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    res.json({ removed: await statsLog.deleteWhere((e) => e.songId === req.params.songId) });
+  }));
+
+  app.delete('/api/stats', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    res.json({ removed: await statsLog.deleteWhere(() => true) });
+  }));
+
+  // Raw JSONL body (text/plain) rather than JSON: a long party history easily
+  // exceeds the global express.json() 100kb limit.
+  app.post('/api/stats/import', adminAuth.middleware(), express.text({ type: 'text/plain', limit: '50mb' }), asyncRoute(async (req, res) => {
+    if (typeof req.body !== 'string' || !req.body.trim()) return res.status(400).json({ error: 'empty import file' });
+    const result = await statsLog.importJsonl(req.body);
+    if (result.imported === 0 && result.duplicates === 0) return res.status(400).json({ error: 'no valid play records found' });
+    res.json(result);
+  }));
 
   // Public preview as long as the feature isn't fully disabled — everyone can
   // search/preview YouTube results, only requireAdminForDownloads (below)

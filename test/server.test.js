@@ -15,7 +15,7 @@ const { PlaybackController } = require('../src/playback');
 const { PlaybackOrchestrator } = require('../src/playbackOrchestrator');
 const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
-const { StatsLog } = require('../src/statsLog');
+const { StatsLog, loadStatsLog } = require('../src/statsLog');
 const { CustomModePresets } = require('../src/modePresets');
 
 async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, wsOptions } = {}) {
@@ -1040,6 +1040,54 @@ test('GET /api/stats/personal requires a deviceId and scopes to it', async () =>
     const res = await request(baseUrl, 'GET', '/api/stats/personal?deviceId=mine');
     assert.equal(res.status, 200);
     assert.equal(res.json().totalSongs, 1);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('stats management routes are admin-only and delete/import/export the log', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-stats-admin-'));
+  const at = (day, hour) => new Date(2026, 8, day, hour).getTime(); // host-local, like the date picker
+  const play = (songId, startedAt) => ({ songId, title: songId, artist: null, duration: 1, deviceId: 'd', addedBy: null, startedAt });
+  const statsLog = new StatsLog([play('a', at(13, 23)), play('b', at(14, 0)), play('a', at(14, 23)), play('c', at(15, 0))], path.join(dir, 'log.jsonl'));
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ adminAuth, statsLog });
+  const postText = (text) => new Promise((resolve, reject) => {
+    const req = http.request(`${baseUrl}/api/stats/import`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', authorization: `Bearer ${token}`, connection: 'close' },
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.on('error', reject);
+    req.end(text);
+  });
+  try {
+    assert.equal((await request(baseUrl, 'DELETE', '/api/stats')).status, 401);
+    assert.equal((await request(baseUrl, 'GET', '/api/stats/export')).status, 401);
+
+    const exported = (await request(baseUrl, 'GET', '/api/stats/export', undefined, { token })).json();
+    assert.equal(exported.length, 4);
+
+    assert.equal((await request(baseUrl, 'GET', '/api/stats/range?from=2026-09-14&to=2026-09-13', undefined, { token })).status, 400);
+    assert.equal((await request(baseUrl, 'GET', '/api/stats/range?from=2026-02-31&to=2026-03-01', undefined, { token })).status, 400);
+    // Inclusive local day: both 00:00 and 23:00 on the 14th, nothing from the 13th/15th.
+    assert.equal((await request(baseUrl, 'GET', '/api/stats/range?from=2026-09-14&to=2026-09-14', undefined, { token })).json().count, 2);
+    assert.equal((await request(baseUrl, 'DELETE', '/api/stats/range?from=2026-09-14&to=2026-09-14', undefined, { token })).json().removed, 2);
+
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/stats/songs', undefined, { token })).json().map((s) => s.songId).sort(), ['a', 'c']);
+    assert.equal((await request(baseUrl, 'DELETE', '/api/stats/songs/a', undefined, { token })).json().removed, 1);
+
+    assert.equal((await request(baseUrl, 'DELETE', '/api/stats', undefined, { token })).json().removed, 1);
+    assert.equal(statsLog.getEntries().length, 0);
+
+    const imported = await postText(exported.map((e) => JSON.stringify(e)).join('\n'));
+    assert.deepEqual(imported.json, { imported: 4, duplicates: 0, invalid: 0 });
+    assert.equal((await postText('garbage')).status, 400);
+    assert.equal((await loadStatsLog(path.join(dir, 'log.jsonl'))).length, 4);
   } finally {
     closeServer(server);
   }

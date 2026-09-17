@@ -2144,6 +2144,105 @@
     });
   }
 
+  // ---- Stats data management (admin — see the /api/stats routes in src/server.js) ----
+  //
+  // The stats sheet and recommendations refetch on every open, so nothing
+  // here needs to push a refresh after a delete or import.
+
+  async function refreshStatsSongSelect() {
+    let songs;
+    try {
+      songs = await api('GET', '/api/stats/songs');
+    } catch {
+      return;
+    }
+    const options = songs.map((s) => new Option(`${s.artist ? `${s.artist} – ` : ''}${s.title ?? s.songId} (${s.count})`, s.songId));
+    document.getElementById('stats-song-select').replaceChildren(...options);
+  }
+
+  async function confirmAndDelete(message, path) {
+    if (!(await confirmDialog(message))) return;
+    try {
+      const { removed } = await api('DELETE', path);
+      showToast(t('statsManage.deletedToast').replace('{count}', String(removed)));
+      refreshStatsSongSelect();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function initStatsManagement() {
+    document.getElementById('stats-export').addEventListener('click', async () => {
+      try {
+        const entries = await api('GET', '/api/stats/export');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(entries.map((e) => `${JSON.stringify(e)}\n`), { type: 'text/plain' }));
+        link.download = `stats-log-${new Date().toISOString().slice(0, 10)}.jsonl`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    const fileInput = document.getElementById('stats-import-file');
+    document.getElementById('stats-import').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      fileInput.value = ''; // lets the same file be picked again
+      if (!file) return;
+      try {
+        // Raw text, not api()'s JSON body — a long history exceeds the server's JSON body limit.
+        const res = await fetch('/api/stats/import', {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain', ...(state.adminToken ? { authorization: `Bearer ${state.adminToken}` } : {}) },
+          body: await file.text(),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        showToast(t('statsManage.importedToast').replace('{imported}', String(data.imported)).replace('{skipped}', String(data.duplicates + data.invalid)));
+        refreshStatsSongSelect();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('stats-range-delete').addEventListener('click', async () => {
+      const fromEl = document.getElementById('stats-range-from');
+      const toEl = document.getElementById('stats-range-to');
+      // One date filled in = that single day.
+      const from = fromEl.value || toEl.value;
+      const to = toEl.value || from;
+      if (!from) return showToast(t('statsManage.pickDate'));
+      const query = `from=${from}&to=${to}`;
+      try {
+        const { count } = await api('GET', `/api/stats/range?${query}`);
+        if (count === 0) return showToast(t('statsManage.nothingInRange'));
+        await confirmAndDelete(t('statsManage.confirmRange').replace('{count}', String(count)), `/api/stats/range?${query}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('stats-song-delete').addEventListener('click', () => {
+      const select = document.getElementById('stats-song-select');
+      const option = select.selectedOptions[0];
+      if (!option) return showToast(t('statsManage.noSongs'));
+      confirmAndDelete(t('statsManage.confirmSong').replace('{song}', option.text), `/api/stats/songs/${encodeURIComponent(option.value)}`);
+    });
+
+    document.getElementById('stats-delete-all').addEventListener('click', async () => {
+      let total;
+      try {
+        total = (await api('GET', '/api/stats/party')).totalPlaysAllTime;
+      } catch (err) {
+        return showToast(err.message);
+      }
+      if (total === 0) return showToast(t('statsManage.noSongs'));
+      confirmAndDelete(t('statsManage.confirmAll').replace('{count}', String(total)), '/api/stats');
+    });
+  }
+
   // ---- Modes (see src/modes.js and CLAUDE.md's Settings entry) ----
   //
   // Modes are presets for the one shared, admin-gated Settings state (see
@@ -2699,6 +2798,7 @@
     // Preset names need state.modes loaded — cheap/memoized, and only
     // admins ever see the row this backfills (it's inside .admin-only).
     if (state.isAdmin) fetchModes().then(updateCurrentModeLabel).catch(() => {});
+    if (state.isAdmin) refreshStatsSongSelect();
   }
   function closeSettingsSheet() {
     document.getElementById('settings-modal').hidden = true;
@@ -3365,6 +3465,7 @@
     initAccountModal();
     initAdmin();
     initAdminSettings();
+    initStatsManagement();
     initModesModal();
     initStatsModal();
     initQrModal();
