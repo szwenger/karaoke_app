@@ -175,7 +175,12 @@ containerized).
   Party/personal stats views gated by `showPartyStats`/`showPersonalStats` (admin opt-in,
   pulled into their own settings submenu to avoid clutter). Recommendations
   (`GET /api/songs/recommendations`, gated by `showRecommendations`): hot/all-time/random,
-  resolved back against the live `SongIndex`, dropping anything no longer found.
+  resolved back against the live `SongIndex`, dropping anything no longer found. Admin
+  "Stats data" group (export/import JSONL, delete by local-date range / by song / all):
+  deletes rewrite the log via temp file + rename, and all file writes are serialized
+  through `StatsLog`'s write chain so a play recorded mid-delete isn't lost. Tests must
+  pass a temp `logPath` to any `StatsLog` they mutate — the default is the real
+  `data/stats-log.jsonl`.
 - **QR code / idle screen** (`src/hostInfo.js`, `src/idleScreen.js`, `src/idleOverlay.js`,
   `src/idleOverlayTemplates.js`, `src/qrCard.js`): mpv itself shows the join screen while
   idle (a baked looping background+QR video, plus a live headless-Chromium "up next" overlay

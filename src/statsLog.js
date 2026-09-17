@@ -18,8 +18,12 @@ async function loadStatsLog(logPath = DEFAULT_LOG_PATH) {
   } catch {
     return []; // missing file, first run — start empty, never fatal
   }
+  return parseJsonl(raw);
+}
+
+function parseJsonl(raw) {
   return raw
-    .split('\n')
+    .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => {
       try {
@@ -30,6 +34,28 @@ async function loadStatsLog(logPath = DEFAULT_LOG_PATH) {
     })
     .filter(Boolean);
 }
+
+// Host-local YYYY-MM-DD. Days used to be toISOString() (UTC) while hours were
+// local, so a late-evening play could land on "tomorrow" — and the admin's
+// delete-by-date picker works in local days, so everything uses local now.
+function localDayKey(timestamp) {
+  const d = new Date(timestamp);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function toRecord(entry) {
+  return {
+    songId: entry.songId,
+    title: entry.title ?? null,
+    artist: entry.artist ?? null,
+    duration: entry.duration ?? null,
+    deviceId: entry.deviceId ?? null,
+    addedBy: entry.addedBy ?? null,
+    startedAt: entry.startedAt ?? Date.now(),
+  };
+}
+
+const recordKey = (e) => `${e.songId}|${e.startedAt}|${e.deviceId ?? ''}`;
 
 function groupSessions(entriesSortedByTime) {
   const sessions = [];
@@ -64,29 +90,90 @@ function topEntry(counts) {
 class StatsLog {
   #entries;
   #logPath;
+  // Every file write (append or full rewrite) runs through this chain, so a
+  // play recorded mid-delete can't be appended to the old file right before
+  // the rewrite's rename replaces it.
+  #writeChain = Promise.resolve();
 
   constructor(entries = [], logPath = DEFAULT_LOG_PATH) {
     this.#entries = entries;
     this.#logPath = logPath;
   }
 
+  #enqueueWrite(fn) {
+    const run = this.#writeChain.then(async () => {
+      await fs.mkdir(path.dirname(this.#logPath), { recursive: true });
+      await fn();
+    });
+    this.#writeChain = run.catch(() => {}); // one failed write mustn't wedge every later one
+    return run;
+  }
+
+  // Content is snapshotted now, not when the write runs — a play pushed after
+  // this call gets its own later append instead of being written twice.
+  #rewriteFile() {
+    const content = this.#entries.map((e) => `${JSON.stringify(e)}\n`).join('');
+    return this.#enqueueWrite(async () => {
+      const tmpPath = `${this.#logPath}.tmp`;
+      await fs.writeFile(tmpPath, content, 'utf8');
+      await fs.rename(tmpPath, this.#logPath); // atomic swap — a crash mid-write leaves the old log intact
+    });
+  }
+
+  #appendRecords(records) {
+    const content = records.map((e) => `${JSON.stringify(e)}\n`).join('');
+    return this.#enqueueWrite(() => fs.appendFile(this.#logPath, content, 'utf8'));
+  }
+
   // Called the moment a song actually starts playing (see
   // PlaybackOrchestrator#tryAdvance) — starting counts as a play, no
   // completion threshold (matches how most streaming services count one).
   async recordPlay(entry) {
-    const record = {
-      songId: entry.songId,
-      title: entry.title ?? null,
-      artist: entry.artist ?? null,
-      duration: entry.duration ?? null,
-      deviceId: entry.deviceId ?? null,
-      addedBy: entry.addedBy ?? null,
-      startedAt: entry.startedAt ?? Date.now(),
-    };
+    const record = toRecord(entry);
     this.#entries.push(record);
-    await fs.mkdir(path.dirname(this.#logPath), { recursive: true });
-    await fs.appendFile(this.#logPath, `${JSON.stringify(record)}\n`, 'utf8');
+    await this.#appendRecords([record]);
     return record;
+  }
+
+  getEntries() {
+    return [...this.#entries];
+  }
+
+  countWhere(predicate) {
+    return this.#entries.filter(predicate).length;
+  }
+
+  // Returns how many plays were removed.
+  async deleteWhere(predicate) {
+    const kept = this.#entries.filter((e) => !predicate(e));
+    const removed = this.#entries.length - kept.length;
+    if (removed === 0) return 0;
+    this.#entries = kept;
+    await this.#rewriteFile();
+    return removed;
+  }
+
+  // Merges an exported JSONL file into the log. Lines that aren't a play
+  // record are counted as invalid; records already present (same song,
+  // start time and device) are skipped, so re-importing a file is harmless.
+  async importJsonl(raw) {
+    const parsed = parseJsonl(raw);
+    const lineCount = raw.split(/\r?\n/).filter((l) => l.trim()).length;
+    const valid = parsed.filter((e) => e && typeof e.songId === 'string' && e.songId && Number.isFinite(e.startedAt));
+    const seen = new Set(this.#entries.map(recordKey));
+    const fresh = [];
+    for (const entry of valid) {
+      const record = toRecord(entry);
+      const key = recordKey(record);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      fresh.push(record);
+    }
+    if (fresh.length) {
+      this.#entries.push(...fresh);
+      await this.#appendRecords(fresh);
+    }
+    return { imported: fresh.length, duplicates: valid.length - fresh.length, invalid: lineCount - valid.length };
   }
 
   // `windowDays: null` means all-time (used for "best of all time").
@@ -111,7 +198,7 @@ class StatsLog {
     const hourCounts = new Map();
     for (const entry of this.#entries) {
       const d = new Date(entry.startedAt);
-      const dayKey = d.toISOString().slice(0, 10);
+      const dayKey = localDayKey(entry.startedAt);
       dayCounts.set(dayKey, (dayCounts.get(dayKey) || 0) + 1);
       hourCounts.set(d.getHours(), (hourCounts.get(d.getHours()) || 0) + 1);
     }
@@ -169,7 +256,7 @@ class StatsLog {
     const sessions = groupSessions(mine);
     const biggestNight = sessions.reduce((best, s) => {
       if (best && s.length <= best.count) return best;
-      return { date: new Date(s[0].startedAt).toISOString().slice(0, 10), count: s.length };
+      return { date: localDayKey(s[0].startedAt), count: s.length };
     }, null);
 
     return {

@@ -547,6 +547,43 @@
         </div>
       </div>
 
+      <!-- Stats data management (see initStatsManagement() in app.js). Deliberately
+           outside #stats-subcard: cleaning up or restoring history works with
+           logging off too. Every delete goes through confirmDialog(). -->
+      <p class="settings-eyebrow admin-only" data-i18n="statsManage.group">Stats data</p>
+      <div class="settings-group admin-only">
+        <div class="settings-row stats-manage-row">
+          <div class="option-copy">
+            <span data-i18n="statsManage.backup">Backup</span>
+            <span class="option-hint" data-i18n="statsManage.backupHint">Export the play log, or import one (plays already in the log are skipped)</span>
+          </div>
+          <div class="settings-row-value-group">
+            <button type="button" id="stats-export" class="settings-row-value accent" data-i18n="statsManage.export">Export</button>
+            <button type="button" id="stats-import" class="settings-row-value accent" data-i18n="statsManage.import">Import</button>
+            <input type="file" id="stats-import-file" accept=".jsonl,.txt,application/jsonl,text/plain" hidden />
+          </div>
+        </div>
+        <div class="settings-row stats-manage-row">
+          <span data-i18n="statsManage.deleteRange">Delete plays by date</span>
+          <div class="settings-row-value-group">
+            <input type="date" id="stats-range-from" class="settings-select" data-i18n-aria-label="statsManage.from" aria-label="From" />
+            <input type="date" id="stats-range-to" class="settings-select" data-i18n-aria-label="statsManage.to" aria-label="To" />
+            <button type="button" id="stats-range-delete" class="settings-row-value danger" data-i18n="statsManage.delete">Delete</button>
+          </div>
+        </div>
+        <div class="settings-row stats-manage-row">
+          <span data-i18n="statsManage.deleteSong">Delete a song's plays</span>
+          <div class="settings-row-value-group">
+            <select id="stats-song-select" class="settings-select" data-i18n-aria-label="statsManage.deleteSong" aria-label="Song"></select>
+            <button type="button" id="stats-song-delete" class="settings-row-value danger" data-i18n="statsManage.delete">Delete</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span data-i18n="statsManage.deleteAll">Delete all stats</span>
+          <button type="button" id="stats-delete-all" class="settings-row-value danger" data-i18n="statsManage.deleteAllButton">Delete all</button>
+        </div>
+      </div>
+
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupApp">App</p>
       <div class="settings-group admin-only">
         <label class="switch-row">
