@@ -1397,7 +1397,8 @@ main {
   color: var(--text-dim);
 }
 
-#search-input {
+#search-input,
+#catalogue-search {
   flex: 1;
   min-width: 0;
   border: none;
@@ -1416,15 +1417,19 @@ main {
 #search-input::-webkit-search-decoration,
 #search-input::-webkit-search-cancel-button,
 #search-input::-webkit-search-results-button,
-#search-input::-webkit-search-results-decoration {
+#search-input::-webkit-search-results-decoration,
+#catalogue-search::-webkit-search-decoration,
+#catalogue-search::-webkit-search-cancel-button {
   display: none;
 }
 
-#search-input::placeholder {
+#search-input::placeholder,
+#catalogue-search::placeholder {
   color: var(--text-dim);
 }
 
-#search-input:focus {
+#search-input:focus,
+#catalogue-search:focus {
   outline: none;
 }
 
@@ -2437,6 +2442,7 @@ body.now-playing-bar-visible .toast {
   bottom: 1rem;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 9;
   background: var(--surface-2);
   color: var(--text);
   padding: 0.65rem 1.1rem;
@@ -2925,6 +2931,168 @@ body.now-playing-bar-visible .toast {
   #reco-random {
     order: 1;
   }
+}
+
+/* ---- Artist catalogue (settings.catalogueEnabled) ----
+   Fixed full-page overlay, app-themed. z-index 8: above the now-playing bar
+   (5), below .modal-overlay (10) so the version picker / account modal still
+   open over it; the toast (9) stays visible above it too. */
+
+.catalogue {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  background: var(--bg);
+  color: var(--text);
+  padding: max(0.9rem, env(safe-area-inset-top)) 1rem 0;
+}
+
+.catalogue[hidden],
+.catalogue-view[hidden],
+.catalogue-jump-strip[hidden],
+#catalogue-toggle[hidden],
+#catalogue-retry[hidden] {
+  display: none;
+}
+
+body.catalogue-open {
+  overflow: hidden;
+}
+
+.catalogue-view {
+  height: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.catalogue-topbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+  margin-bottom: 0.8rem;
+}
+
+.catalogue-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.catalogue-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.catalogue-subtitle {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.catalogue-search-field {
+  flex-shrink: 0;
+}
+
+.catalogue-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.catalogue-scroll {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+
+#catalogue-index-scroll {
+  padding-right: 1.9rem; /* room for the jump strip */
+}
+
+.catalogue-artist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.catalogue-section-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.55rem 0.25rem 0.25rem;
+}
+
+.catalogue-artist-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.25rem;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--surface-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalogue-artist-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalogue-artist-count {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ponytail: ~59 possible letters (A-Z + А-Я + #) squeeze into the strip's
+   height via flex-shrink; on a very short viewport letters get tiny/clipped.
+   Upgrade path if that bites: show every other letter with a dot between. */
+.catalogue-jump-strip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: max(1.5rem, env(safe-area-inset-bottom));
+  width: 1.6rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+}
+
+.catalogue-jump-strip button {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.15;
+  cursor: pointer;
 }
 
 /* ---- Full-screen now-playing view (settings.nowPlayingFullscreenEnabled) ----
