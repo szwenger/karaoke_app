@@ -78,9 +78,11 @@ const RECOMMENDATION_LIMIT = 5;
 // renders for search results) rather than a stale text snapshot. A songId
 // that no longer resolves (library rescanned, file removed) is just dropped,
 // same "drop what's gone, don't get stuck on it" convention as
-// PlaybackOrchestrator#tryAdvance.
-function resolveTopSongs(topSongs, songIndex) {
-  return topSongs.map((entry) => songIndex.getById(entry.songId)).filter(Boolean);
+// PlaybackOrchestrator#tryAdvance. Callers pass the full ranking and the
+// limit is applied AFTER dropping — limiting first let a handful of
+// unresolvable top entries empty the whole section.
+function resolveTopSongs(topSongs, songIndex, limit) {
+  return topSongs.map((entry) => songIndex.getById(entry.songId)).filter(Boolean).slice(0, limit);
 }
 
 function pickRandomSongs(allSongs, limit) {
@@ -362,8 +364,8 @@ function createApp(
   // `random` alone covers a party with no stats yet. Frontend only renders a
   // section that isn't empty.
   app.get('/api/songs/recommendations', (req, res) => {
-    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: RECOMMENDATION_LIMIT }), songIndex);
-    const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: RECOMMENDATION_LIMIT }), songIndex);
+    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
+    const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
     res.json({ hot, bestOfAllTime, random });
   });

@@ -2836,8 +2836,12 @@ body.now-playing-bar-visible .toast {
     overflow-y: auto;
   }
 
+  /* `safe` + overflow: content taller than the grown box (e.g. all three
+     recommendation lists) scrolls instead of spilling past both edges of
+     the column — plain `center` overflows symmetrically, top unreachable. */
   .empty-state {
-    justify-content: center;
+    justify-content: safe center;
+    overflow-y: auto;
   }
 }
 
@@ -2882,6 +2886,26 @@ body.now-playing-bar-visible .toast {
   #search-results[hidden],
   #youtube-results[hidden] {
     display: none;
+  }
+
+  /* Recommendation sections side by side, one column per visible section
+     (hot/best only render with real plays). #search-recommendations[hidden]
+     above still wins on specificity. */
+  #search-recommendations {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  /* DOM (= mobile) order is random, hot, best; desktop mirrors it right to
+     left per explicit request: best | hot | random. */
+  #reco-best {
+    order: -1;
+  }
+
+  #reco-random {
+    order: 1;
   }
 }
 

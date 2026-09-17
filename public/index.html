@@ -694,6 +694,10 @@
              only ever appear once real plays exist (see loadRecommendations()
              in app.js); random is always populated. -->
         <div id="search-recommendations" hidden>
+          <div id="reco-random" hidden>
+            <p class="list-eyebrow" data-i18n="recommendations.random">Try something new</p>
+            <ul id="reco-random-list" class="song-list"></ul>
+          </div>
           <div id="reco-hot" hidden>
             <p class="list-eyebrow" data-i18n="recommendations.hot">Hot this week</p>
             <ul id="reco-hot-list" class="song-list"></ul>
@@ -701,10 +705,6 @@
           <div id="reco-best" hidden>
             <p class="list-eyebrow" data-i18n="recommendations.bestOfAllTime">Best of all time</p>
             <ul id="reco-best-list" class="song-list"></ul>
-          </div>
-          <div id="reco-random" hidden>
-            <p class="list-eyebrow" data-i18n="recommendations.random">Try something new</p>
-            <ul id="reco-random-list" class="song-list"></ul>
           </div>
         </div>
       </div>

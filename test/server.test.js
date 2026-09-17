@@ -1074,6 +1074,27 @@ test('GET /api/songs/recommendations always returns random, and hot/bestOfAllTim
   } finally {
     closeServer(server);
   }
+
+  // Regression: more than RECOMMENDATION_LIMIT (5) higher-ranked plays whose
+  // songIds no longer resolve must not empty the section.
+  const goneEntries = [];
+  for (let i = 0; i < 6; i++) {
+    for (let n = 0; n < 3; n++) {
+      goneEntries.push({ songId: `gone-${i}`, title: 'Gone', artist: 'Gone', duration: 200, deviceId: 'd1', addedBy: null, startedAt: Date.now() });
+    }
+  }
+  goneEntries.push({ songId: 'song-b', title: 'Song B', artist: 'Artist B', duration: 200, deviceId: 'd1', addedBy: null, startedAt: Date.now() });
+  const { server: goneServer, baseUrl: goneBaseUrl } = await startServer({
+    songIndex: new SongIndex(songIndex.getAll()),
+    statsLog: new StatsLog(goneEntries),
+  });
+  try {
+    const body = (await request(goneBaseUrl, 'GET', '/api/songs/recommendations')).json();
+    assert.deepEqual(body.hot.map((s) => s.id), ['song-b']);
+    assert.deepEqual(body.bestOfAllTime.map((s) => s.id), ['song-b']);
+  } finally {
+    closeServer(goneServer);
+  }
 });
 
 test('GET /api/admin/display-info is public and returns the PIN', async () => {
