@@ -236,7 +236,7 @@
       'catalogue.compilationsSuffix': '(compilations)',
       'catalogue.songCount': 'Songs: {count}',
       'catalogue.noMatches': 'No artists found.',
-      'catalogue.loadError': 'Couldn\'t load the catalogue.',
+      'catalogue.loadError': 'Couldn’t load the catalogue.',
       'catalogue.retry': 'Retry',
       'catalogue.artistNotFound': 'This artist is no longer in the library.',
       'nowPlaying.metaArtist': 'Artist',
