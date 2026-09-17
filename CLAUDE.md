@@ -21,12 +21,7 @@ to `plan.md` if anything here goes stale.
    extraction to a subprocess/background worker so search, the duplicate-version picker,
    and general navigation stay responsive while thumbnails extract in the background —
    look at `src/thumbnails.js` and wherever search calls into it synchronously.
-2. **Catalogue (being designed)**: browse the library by artist — a full-page catalogue
-   opened from a book-icon header button (left of settings), an A-Z/А-Я artist index with
-   a pinned search bar that narrows the *artist list* by name, and a per-artist song page.
-   Gated by its own admin setting (`catalogueEnabled`). Design spec:
-   `docs/superpowers/specs/*-catalogue-design.md`.
-3. **Main-search filters (separate implementation run, after the catalogue — brainstorm
+2. **Main-search filters (separate implementation run, after the catalogue — brainstorm
    first)**: filters on the *global main search* (Search tab), not the catalogue. Guests
    toggle individual channels on/off and can hide compilations from results. Choices are
    per-guest and persist across sessions, like the other personal (per-device) settings.
@@ -172,6 +167,13 @@ containerized).
   different rips of the same song (distinct from the exact-match dedup above), surfaced as a
   version-picker popup in search. Gated by `duplicateVersionPicker` (default on). Full
   detail: `docs/youtube-fallback.md`.
+- **Artist catalogue** (`src/artistCatalog.js`): full-page A-Z/А-Я artist index + per-artist
+  song page, opened from the header book button, gated by `catalogueEnabled` (default off).
+  Built once per `SongIndex.setSongs()`; `GET /api/artists`, `GET /api/artists/:key/songs`
+  (namespaced keys `artist:` / `special:unknown` / `special:compilations:<channel>`).
+  Collaborations are credited to every artist, but `&`/`and`/`,`/`и`/`x` only split when
+  every piece is a standalone artist elsewhere in the library. Relies on the song record's
+  `isCompilation` flag. Spec: `docs/superpowers/specs/2026-09-17-catalogue-design.md`.
 - **Stats & recommendations** (`src/statsLog.js`): append-only JSONL play log
   (`data/stats-log.jsonl`, not disposable like `.cache/`), gated by `logServerStats`.
   Party/personal stats views gated by `showPartyStats`/`showPersonalStats` (admin opt-in,
