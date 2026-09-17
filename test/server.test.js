@@ -232,6 +232,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -296,6 +297,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     });
 
     ws.close();
@@ -786,6 +788,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     };
 
     // GET /api/settings is public.
@@ -1392,6 +1395,52 @@ test("GET /api/songs/:id/duplicates returns every member of the song's duplicate
 
     assert.deepEqual((await request(baseUrl, 'GET', '/api/songs/c/duplicates')).json(), []);
     assert.deepEqual((await request(baseUrl, 'GET', '/api/songs/does-not-exist/duplicates')).json(), []);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/artists lists the catalogue; GET /api/artists/:key/songs returns one artist, 404 when unknown', async () => {
+  const songIndex = new SongIndex();
+  songIndex.setSongs([
+    { id: 'a', title: 'We Will Rock You', artist: 'Queen', hasThumbnail: false },
+    { id: 'b', title: 'Bohemian Rhapsody', artist: 'Queen', hasThumbnail: false },
+    { id: 'c', title: 'Thunderstruck', artist: 'AC/DC', hasThumbnail: false },
+    { id: 'd', title: 'Кукла колдуна', artist: 'Король и Шут', hasThumbnail: false },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const artistsRes = await request(baseUrl, 'GET', '/api/artists');
+    assert.equal(artistsRes.status, 200);
+    assert.deepEqual(artistsRes.json().map((a) => [a.key, a.name, a.count, a.section]), [
+      ['artist:ac/dc', 'AC/DC', 1, 'A'],
+      ['artist:queen', 'Queen', 2, 'Q'],
+      ['artist:король и шут', 'Король и Шут', 1, 'К'],
+    ]);
+
+    const songsFor = (key) => request(baseUrl, 'GET', `/api/artists/${encodeURIComponent(key)}/songs`);
+    const queenRes = await songsFor('artist:queen');
+    assert.equal(queenRes.status, 200);
+    assert.deepEqual(queenRes.json().map((s) => s.id), ['b', 'a']);
+    assert.deepEqual((await songsFor('artist:ac/dc')).json().map((s) => s.id), ['c']);
+    assert.deepEqual((await songsFor('artist:король и шут')).json().map((s) => s.id), ['d']);
+
+    const missingRes = await songsFor('artist:nobody');
+    assert.equal(missingRes.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('the artist catalogue follows a rescan through setSongs', async () => {
+  const songIndex = new SongIndex();
+  songIndex.setSongs([{ id: 'a', title: 'Waterloo', artist: 'ABBA', hasThumbnail: false }]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/artists')).json().map((a) => a.key), ['artist:abba']);
+    songIndex.setSongs([{ id: 'b', title: 'Clarity', artist: 'Zedd', hasThumbnail: false }]);
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/artists')).json().map((a) => a.key), ['artist:zedd']);
+    assert.equal((await request(baseUrl, 'GET', `/api/artists/${encodeURIComponent('artist:abba')}/songs`)).status, 404);
   } finally {
     closeServer(server);
   }

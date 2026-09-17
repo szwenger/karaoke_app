@@ -16,6 +16,8 @@ const {
   findMatchingSong,
   collapseDuplicatesForDisplay,
   deriveFileDisplayName,
+  artistLabel,
+  filterArtists,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -125,4 +127,23 @@ test('deriveFileDisplayName strips a known extension and keeps just the file nam
   assert.equal(deriveFileDisplayName('Song With No Extension'), 'Song With No Extension');
   assert.equal(deriveFileDisplayName(''), '');
   assert.equal(deriveFileDisplayName(null), '');
+});
+
+test('artistLabel localizes special catalogue entries', () => {
+  assert.equal(artistLabel({ name: 'Queen', special: null }, 'Unknown artist', '(compilations)'), 'Queen');
+  assert.equal(artistLabel({ name: null, special: 'unknown' }, 'Unknown artist', '(compilations)'), 'Unknown artist');
+  assert.equal(artistLabel({ name: 'Sing King', special: 'compilations' }, 'Unknown artist', '(compilations)'), 'Sing King (compilations)');
+});
+
+test('filterArtists: trimmed case- and ё-insensitive substring on label, translit only when enabled', () => {
+  const artists = [
+    { label: 'Queen' },
+    { label: 'Ёлка', nameTranslit: 'Yolka' },
+    { label: 'Лазарев', nameTranslit: 'Lazarev' },
+  ];
+  assert.equal(filterArtists(artists, '   ', true), artists);
+  assert.deepEqual(filterArtists(artists, '  QUE ', true).map((a) => a.label), ['Queen']);
+  assert.deepEqual(filterArtists(artists, 'елк', false).map((a) => a.label), ['Ёлка']);
+  assert.deepEqual(filterArtists(artists, 'lazar', true).map((a) => a.label), ['Лазарев']);
+  assert.deepEqual(filterArtists(artists, 'lazar', false), []);
 });
