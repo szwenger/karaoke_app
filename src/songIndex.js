@@ -209,12 +209,14 @@ async function buildSongRecord(mediaDir, filePath, probe, channelParserRules) {
   const rules = channel ? channelParserRules?.[channel] : null;
   const probed = (await probe(filePath)) || {};
   let filenameGuess;
+  let isCompilation = false;
   if (!rules) {
     filenameGuess = reconcileSwap(parseFilename(filePath), probed, null);
   } else if (rules.compilationThresholdMinutes != null && probed.duration > rules.compilationThresholdMinutes * 60) {
     // Duration, not filename, decides: compilation names ("1 HOUR KARAOKE
     // SONGS...", "TOP 15 Karaoke Songs") have no usable pattern.
     if (rules.compilationsIncluded === false) return null;
+    isCompilation = true;
     filenameGuess = { artist: `Channel: ${channel}`, title: `Compilation: ${cleanBaseName(filePath, rules)}` };
   } else {
     // A folder with only order-type rules (e.g. migrated from the old
@@ -245,6 +247,10 @@ async function buildSongRecord(mediaDir, filePath, probe, channelParserRules) {
     genre: probed.genre ?? null,
     year: probed.year ?? null,
     channel,
+    // Explicit flag rather than matching the `Channel: X` artist string — the
+    // artist catalogue (src/artistCatalog.js) and the planned search filters
+    // key off this.
+    isCompilation,
     duration: probed.duration ?? null,
     // A thumbnail is available if there's embedded cover art OR a real video
     // stream to grab a frame from (see thumbnails.js) — audio-only files
