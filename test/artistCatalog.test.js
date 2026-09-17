@@ -22,6 +22,13 @@ test('splitFeatured splits on ft./feat./featuring (incl. inside parentheses) onl
   assert.deepEqual(splitFeatured('Simon & Garfunkel'), ['Simon & Garfunkel']);
 });
 
+test('splitFeatured keeps balanced parentheses that are not part of a feat. split', () => {
+  assert.deepEqual(splitFeatured('Tony Bennett (with Lady Gaga)'), ['Tony Bennett (with Lady Gaga)']);
+  assert.deepEqual(splitFeatured('Nautilus Pompilius (Наутилус Помпилиус)'), ['Nautilus Pompilius (Наутилус Помпилиус)']);
+  assert.deepEqual(splitFeatured('Artist feat. X (Remix)'), ['Artist', 'X (Remix)']);
+  assert.deepEqual(splitFeatured('(hed) p.e.'), ['(hed) p.e.']);
+});
+
 test('mergeKey folds case, whitespace, NFKC and ё', () => {
   assert.equal(mergeKey('  Billie   EIlish '), 'billie eilish');
   assert.equal(mergeKey('ЕГОР КРИД'), 'егор крид');

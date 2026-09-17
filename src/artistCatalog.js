@@ -14,7 +14,20 @@ const FEATURED_SPLIT = /(?:\s+|\s*\()(?:feat\.?|ft\.?|featuring)\s+/iu;
 const JOINER_SPLIT = /\s*[,&]\s*|\s+(?:and|и|x)\s+/iu;
 
 function cleanPart(text) {
-  return text.replace(/^[\s(]+|[\s)]+$/gu, '').replace(/\s+/gu, ' ');
+  // Only strip a leading "(" / trailing ")" left dangling by a feat./ft. split
+  // (e.g. "Artist (ft. X)" -> "... (" + "X)"). A part with balanced
+  // parentheses of its own -- "Tony Bennett (with Lady Gaga)", "(hed) p.e." --
+  // must come through untouched.
+  let result = text.trim();
+  const opens = (s) => (s.match(/\(/gu) || []).length;
+  const closes = (s) => (s.match(/\)/gu) || []).length;
+  while (result.startsWith('(') && opens(result) > closes(result)) {
+    result = result.slice(1).trimStart();
+  }
+  while (result.endsWith(')') && closes(result) > opens(result)) {
+    result = result.slice(0, -1).trimEnd();
+  }
+  return result.replace(/\s+/gu, ' ');
 }
 
 function splitFeatured(artist) {
