@@ -72,6 +72,16 @@
       </span>
       <!-- Replaces the old separate language/theme/QR/Admin header buttons —
            all four now live inside #settings-modal (see docs/feedback.md 1.6). -->
+      <!-- Artist catalogue entry point (settings.catalogueEnabled, see
+           docs/superpowers/specs/2026-09-17-catalogue-design.md). Hidden until
+           the first settings broadcast says otherwise. -->
+      <button type="button" id="catalogue-toggle" class="icon-button" data-i18n-aria-label="catalogue.open" aria-label="Open catalogue" hidden>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 6.6C10.2 5.2 7.6 4.6 3.5 4.8v13.6c4.1-.2 6.7.4 8.5 1.8 1.8-1.4 4.4-2 8.5-1.8V4.8c-4.1-.2-6.7.4-8.5 1.8z" />
+          <line x1="12" y1="6.6" x2="12" y2="20.2" />
+          <path d="M6 8.3c1.5 0 2.7.2 3.7.6M6 11.3c1.5 0 2.7.2 3.7.6M18 8.3c-1.5 0-2.7.2-3.7.6M18 11.3c-1.5 0-2.7.2-3.7.6" />
+        </svg>
+      </button>
       <button type="button" id="settings-toggle" class="icon-button" data-i18n-aria-label="settings.toggleAria" aria-label="Open settings">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
           <line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" />
@@ -813,6 +823,53 @@
         <div id="now-playing-seek-fill" class="now-playing-seek-fill"></div>
       </div>
       <span id="now-playing-total" class="now-playing-seek-time">0:00</span>
+    </div>
+  </div>
+
+  <!-- Artist catalogue (settings.catalogueEnabled). Full-page, app-themed (not
+       the fixed dark np-fs palette). z-index sits below .modal-overlay so the
+       duplicate-version picker / account modal still open on top of it. -->
+  <div id="catalogue" class="catalogue" hidden>
+    <div id="catalogue-index-view" class="catalogue-view">
+      <div class="catalogue-topbar">
+        <div class="catalogue-heading">
+          <h2 class="catalogue-title" data-i18n="catalogue.title">Catalogue</h2>
+        </div>
+        <button type="button" id="catalogue-close" class="icon-button" data-i18n-aria-label="catalogue.close" aria-label="Close catalogue">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
+        </button>
+      </div>
+      <label class="search-field catalogue-search-field" for="catalogue-search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></svg>
+        <input id="catalogue-search" type="search" placeholder="Search artists..." data-i18n-placeholder="catalogue.searchPlaceholder" autocomplete="off" />
+      </label>
+      <div class="catalogue-body">
+        <div id="catalogue-index-scroll" class="catalogue-scroll">
+          <ul id="catalogue-artist-list" class="catalogue-artist-list"></ul>
+          <div id="catalogue-index-status" class="empty-state" hidden>
+            <p id="catalogue-index-status-text"></p>
+            <button type="button" id="catalogue-retry" class="settings-row-value accent" data-i18n="catalogue.retry" hidden>Retry</button>
+          </div>
+        </div>
+        <nav id="catalogue-jump-strip" class="catalogue-jump-strip" data-i18n-aria-label="catalogue.jumpTo" aria-label="Jump to letter"></nav>
+      </div>
+    </div>
+    <div id="catalogue-artist-view" class="catalogue-view" hidden>
+      <div class="catalogue-topbar">
+        <button type="button" id="catalogue-back" class="icon-button" data-i18n-aria-label="catalogue.back" aria-label="Back to artists">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 5 8 12 15 19" /></svg>
+        </button>
+        <div class="catalogue-heading">
+          <h2 id="catalogue-artist-name" class="catalogue-title"></h2>
+          <div id="catalogue-artist-count" class="catalogue-subtitle"></div>
+        </div>
+      </div>
+      <div id="catalogue-artist-scroll" class="catalogue-scroll">
+        <ul id="catalogue-song-list" class="song-list"></ul>
+        <div id="catalogue-artist-status" class="empty-state" hidden>
+          <p id="catalogue-artist-status-text"></p>
+        </div>
+      </div>
     </div>
   </div>
 
