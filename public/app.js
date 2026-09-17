@@ -85,6 +85,31 @@
     return result;
   }
 
+  // ---- Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md) ----
+
+  // Special entries arrive from GET /api/artists with name null (unknown) or
+  // the bare channel name (compilations); their wording is client-side i18n.
+  function artistLabel(artist, unknownText, compilationsSuffix) {
+    if (artist.special === 'unknown') return unknownText;
+    if (artist.special === 'compilations') return `${artist.name} ${compilationsSuffix}`;
+    return artist.name;
+  }
+
+  function foldForArtistMatch(text) {
+    return String(text ?? '').toLowerCase().replace(/ё/g, 'е');
+  }
+
+  // The catalogue's pinned search bar — narrows the artist list only (not the
+  // main-search filters feature). Substring, not fuzzy: ~3,500 short names,
+  // instant per keystroke on a phone.
+  function filterArtists(artists, query, useTranslit) {
+    const q = foldForArtistMatch(query).trim();
+    if (!q) return artists;
+    return artists.filter(
+      (artist) => foldForArtistMatch(artist.label).includes(q) || (useTranslit && foldForArtistMatch(artist.nameTranslit).includes(q)),
+    );
+  }
+
   // Fix D (docs/feedback.md, duplicate picker post-ship fixes): candidate
   // rows show the raw file name, not the parsed title — same supported
   // extensions as src/songIndex.js's SUPPORTED_EXTENSIONS, duplicated here
@@ -193,6 +218,8 @@
       findMatchingSong,
       collapseDuplicatesForDisplay,
       deriveFileDisplayName,
+      artistLabel,
+      filterArtists,
     };
     return;
   }
@@ -331,7 +358,7 @@
         clearAdminToken();
         updateAdminUI();
       }
-      throw new Error(data?.error || `${method} ${path} failed (${res.status})`);
+      throw Object.assign(new Error(data?.error || `${method} ${path} failed (${res.status})`), { status: res.status });
     }
     return data;
   }
@@ -1648,6 +1675,187 @@
     initNowPlayingCoverTilt();
   }
 
+  // ---- Artist catalogue overlay (settings.catalogueEnabled) ----
+  //
+  // Two views swapped in place: the artist index (pinned artist search bar,
+  // letter sections, jump strip) and one artist's songs. Song rows reuse
+  // songItemHtml + attachAddToQueueHandler, so queueing / version picker /
+  // details line behave exactly like main search. The artist list is fetched
+  // fresh on every open — a rescan is picked up on next open, no live push.
+
+  const catalogueState = { open: false, artists: [], indexScrollTop: 0, requestId: 0, reloadOnBack: false, loaded: false };
+
+  function updateCatalogueVisibility() {
+    document.getElementById('catalogue-toggle').hidden = !state.settings.catalogueEnabled;
+    if (!state.settings.catalogueEnabled) closeCatalogue();
+  }
+
+  function setCatalogueIndexStatus(text, { retry = false } = {}) {
+    document.getElementById('catalogue-index-status').hidden = !text;
+    document.getElementById('catalogue-index-status-text').textContent = text;
+    document.getElementById('catalogue-retry').hidden = !retry;
+  }
+
+  function showCatalogueView(view) {
+    document.getElementById('catalogue-index-view').hidden = view !== 'index';
+    document.getElementById('catalogue-artist-view').hidden = view !== 'artist';
+  }
+
+  function openCatalogue() {
+    if (!state.settings.catalogueEnabled) return;
+    catalogueState.open = true;
+    document.getElementById('catalogue-search').value = '';
+    showCatalogueView('index');
+    document.getElementById('catalogue').hidden = false;
+    document.body.classList.add('catalogue-open');
+    loadCatalogueArtists();
+  }
+
+  function closeCatalogue() {
+    if (!catalogueState.open) return;
+    catalogueState.open = false;
+    catalogueState.requestId += 1; // drops any in-flight fetch
+    document.getElementById('catalogue').hidden = true;
+    document.body.classList.remove('catalogue-open');
+  }
+
+  async function loadCatalogueArtists() {
+    const requestId = ++catalogueState.requestId;
+    catalogueState.artists = [];
+    catalogueState.loaded = false;
+    document.getElementById('catalogue-artist-list').innerHTML = '';
+    document.getElementById('catalogue-jump-strip').innerHTML = '';
+    setCatalogueIndexStatus('');
+    try {
+      const artists = await api('GET', '/api/artists');
+      if (requestId !== catalogueState.requestId) return;
+      const unknownText = t('catalogue.unknownArtist');
+      const compilationsSuffix = t('catalogue.compilationsSuffix');
+      catalogueState.artists = artists.map((artist) => ({ ...artist, label: artistLabel(artist, unknownText, compilationsSuffix) }));
+      catalogueState.loaded = true;
+      renderCatalogueIndex();
+      document.getElementById('catalogue-index-scroll').scrollTop = 0;
+    } catch {
+      if (requestId !== catalogueState.requestId) return;
+      setCatalogueIndexStatus(t('catalogue.loadError'), { retry: true });
+    }
+  }
+
+  function renderCatalogueIndex() {
+    const query = document.getElementById('catalogue-search').value;
+    const searching = query.trim().length > 0;
+    const artists = filterArtists(catalogueState.artists, query, state.settings.russianTransliterationSearch);
+    let html = '';
+    let lastSection = null;
+    for (const artist of artists) {
+      if (!searching && artist.section !== lastSection) {
+        lastSection = artist.section;
+        html += `<li class="catalogue-section-header" data-section="${escapeHtml(artist.section)}">${escapeHtml(artist.section)}</li>`;
+      }
+      html += `<li><button type="button" class="catalogue-artist-row" data-key="${escapeHtml(artist.key)}"><span class="catalogue-artist-name">${escapeHtml(artist.label)}</span><span class="catalogue-artist-count">${artist.count}</span></button></li>`;
+    }
+    document.getElementById('catalogue-artist-list').innerHTML = html;
+
+    const strip = document.getElementById('catalogue-jump-strip');
+    strip.hidden = searching;
+    strip.innerHTML = searching
+      ? ''
+      : [...new Set(artists.map((a) => a.section))].map((s) => `<button type="button" data-section="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('');
+
+    if (!catalogueState.loaded) {
+      // Not loaded yet (still loading, or the fetch failed) — leave the
+      // status line (spinner text, or the error + Retry button) as-is; don't
+      // overwrite it with "no library" just because artists is still empty.
+    } else if (catalogueState.artists.length === 0) setCatalogueIndexStatus(t('search.empty.noLibrary'));
+    else setCatalogueIndexStatus(artists.length === 0 ? t('catalogue.noMatches') : '');
+  }
+
+  function jumpToCatalogueSectionAt(x, y) {
+    const button = document.elementFromPoint(x, y)?.closest?.('#catalogue-jump-strip button');
+    if (!button) return;
+    document
+      .querySelector(`#catalogue-artist-list .catalogue-section-header[data-section="${CSS.escape(button.dataset.section)}"]`)
+      ?.scrollIntoView({ block: 'start' });
+  }
+
+  async function openCatalogueArtist(key) {
+    const artist = catalogueState.artists.find((a) => a.key === key);
+    if (!artist) return;
+    catalogueState.reloadOnBack = false;
+    catalogueState.indexScrollTop = document.getElementById('catalogue-index-scroll').scrollTop;
+    const requestId = ++catalogueState.requestId;
+    document.getElementById('catalogue-artist-name').textContent = artist.label;
+    document.getElementById('catalogue-artist-count').textContent = t('catalogue.songCount').replace('{count}', String(artist.count));
+    const list = document.getElementById('catalogue-song-list');
+    list.innerHTML = '';
+    document.getElementById('catalogue-artist-status').hidden = true;
+    showCatalogueView('artist');
+    document.getElementById('catalogue-artist-scroll').scrollTop = 0;
+    try {
+      const songs = await api('GET', `/api/artists/${encodeURIComponent(key)}/songs`);
+      if (requestId !== catalogueState.requestId) return;
+      list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
+    } catch (err) {
+      if (requestId !== catalogueState.requestId) return;
+      // 404 = the artist vanished in a rescan since the index loaded — Back
+      // then refetches the index instead of restoring the stale one.
+      catalogueState.reloadOnBack = err.status === 404;
+      document.getElementById('catalogue-artist-status-text').textContent = t(err.status === 404 ? 'catalogue.artistNotFound' : 'catalogue.loadError');
+      document.getElementById('catalogue-artist-status').hidden = false;
+    }
+  }
+
+  function backToCatalogueIndex() {
+    catalogueState.requestId += 1;
+    showCatalogueView('index');
+    if (catalogueState.reloadOnBack) {
+      catalogueState.reloadOnBack = false;
+      loadCatalogueArtists();
+      return;
+    }
+    document.getElementById('catalogue-index-scroll').scrollTop = catalogueState.indexScrollTop;
+  }
+
+  function initCatalogue() {
+    document.getElementById('catalogue-toggle').addEventListener('click', openCatalogue);
+    document.getElementById('catalogue-close').addEventListener('click', closeCatalogue);
+    document.getElementById('catalogue-back').addEventListener('click', backToCatalogueIndex);
+    document.getElementById('catalogue-retry').addEventListener('click', loadCatalogueArtists);
+    document.getElementById('catalogue-search').addEventListener('input', () => {
+      renderCatalogueIndex();
+      document.getElementById('catalogue-index-scroll').scrollTop = 0;
+    });
+    document.getElementById('catalogue-artist-list').addEventListener('click', (e) => {
+      const row = e.target?.closest?.('.catalogue-artist-row');
+      if (row) openCatalogueArtist(row.dataset.key);
+    });
+
+    // Tap or drag along the strip, contacts-app style.
+    const strip = document.getElementById('catalogue-jump-strip');
+    let dragging = false;
+    strip.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      strip.setPointerCapture(e.pointerId);
+      jumpToCatalogueSectionAt(e.clientX, e.clientY);
+    });
+    strip.addEventListener('pointermove', (e) => {
+      if (dragging) jumpToCatalogueSectionAt(e.clientX, e.clientY);
+    });
+    const stopDragging = () => {
+      dragging = false;
+    };
+    strip.addEventListener('pointerup', stopDragging);
+    strip.addEventListener('pointercancel', stopDragging);
+
+    attachAddToQueueHandler('catalogue-song-list');
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !catalogueState.open) return;
+      if (document.querySelector('.modal-overlay:not([hidden])')) return; // let the open modal take Escape
+      closeCatalogue();
+    });
+  }
+
   // ---- Playback controls ----
 
   function renderPlayback() {
@@ -1790,6 +1998,7 @@
         updateQueueEtaUi();
         updateHideThumbnailsRowVisibility();
         updateStatsRowVisibility();
+        updateCatalogueVisibility();
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
@@ -1994,6 +2203,7 @@
     'show-recommendations-checkbox': 'showRecommendations',
     'require-singer-identity-checkbox': 'requireSingerIdentity',
     'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
+    'catalogue-enabled-checkbox': 'catalogueEnabled',
   };
 
   function updateAdminSettingsPanel() {
@@ -3461,6 +3671,7 @@
     initPlayback();
     initNowPlaying();
     initNowPlayingFullscreen();
+    initCatalogue();
     initSettingsSheet();
     initAccountModal();
     initAdmin();

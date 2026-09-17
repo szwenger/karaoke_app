@@ -15,6 +15,7 @@
     "singerIdentityDisplay": "off",
     "showModeSelector": false,
     "requireSingerIdentity": false,
-    "allowRemoveOwnSong": false
+    "allowRemoveOwnSong": false,
+    "catalogueEnabled": false
   }
 }

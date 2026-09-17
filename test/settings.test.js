@@ -36,6 +36,7 @@ const DEFAULT_STATE = {
   showSearchResultDetails: false,
   showSearchResultChannel: true,
   showSearchResultDuration: true,
+  catalogueEnabled: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -191,4 +192,11 @@ test('constructor silently drops unknown/invalid overrides rather than throwing'
 test('constructor with no overrides behaves like the no-arg case', () => {
   const settings = new Settings(undefined);
   assert.deepEqual(settings.getState(), DEFAULT_STATE);
+});
+
+test('catalogueEnabled defaults to false and rejects non-boolean', () => {
+  const settings = new Settings();
+  assert.equal(settings.getState().catalogueEnabled, false);
+  assert.equal(settings.update({ catalogueEnabled: true }).catalogueEnabled, true);
+  assert.throws(() => settings.update({ catalogueEnabled: 'yes' }), RangeError);
 });

@@ -7,6 +7,7 @@ const { wrapProbeWithCache } = require('./scanCache');
 const { cyrillicToLatin } = require('./transliterate');
 const { splitArtistTitle, splitArtistTitleOutsideBrackets, stripTrailingBracketedSuffix } = require('./titleSplit');
 const { groupDuplicates } = require('./duplicateDetection');
+const { buildArtistCatalog } = require('./artistCatalog');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
 
@@ -209,12 +210,14 @@ async function buildSongRecord(mediaDir, filePath, probe, channelParserRules) {
   const rules = channel ? channelParserRules?.[channel] : null;
   const probed = (await probe(filePath)) || {};
   let filenameGuess;
+  let isCompilation = false;
   if (!rules) {
     filenameGuess = reconcileSwap(parseFilename(filePath), probed, null);
   } else if (rules.compilationThresholdMinutes != null && probed.duration > rules.compilationThresholdMinutes * 60) {
     // Duration, not filename, decides: compilation names ("1 HOUR KARAOKE
     // SONGS...", "TOP 15 Karaoke Songs") have no usable pattern.
     if (rules.compilationsIncluded === false) return null;
+    isCompilation = true;
     filenameGuess = { artist: `Channel: ${channel}`, title: `Compilation: ${cleanBaseName(filePath, rules)}` };
   } else {
     // A folder with only order-type rules (e.g. migrated from the old
@@ -245,6 +248,10 @@ async function buildSongRecord(mediaDir, filePath, probe, channelParserRules) {
     genre: probed.genre ?? null,
     year: probed.year ?? null,
     channel,
+    // Explicit flag rather than matching the `Channel: X` artist string — the
+    // artist catalogue (src/artistCatalog.js) and the planned search filters
+    // key off this.
+    isCompilation,
     duration: probed.duration ?? null,
     // A thumbnail is available if there's embedded cover art OR a real video
     // stream to grab a frame from (see thumbnails.js) — audio-only files
@@ -332,6 +339,7 @@ class SongIndex {
   #songs = [];
   #fuse;
   #fuseWithTranslit;
+  #catalog = { artists: [], songsByKey: new Map() };
 
   constructor(songs = []) {
     this.setSongs(songs);
@@ -352,6 +360,10 @@ class SongIndex {
     }));
     this.#fuse = new Fuse(this.#songs, { keys: ['title', 'artist'], threshold: 0.35 });
     this.#fuseWithTranslit = new Fuse(this.#songs, { keys: ['title', 'artist', 'titleTranslit', 'artistTranslit'], threshold: 0.35 });
+    // Artist catalogue (src/artistCatalog.js) — rebuilt with everything else
+    // here, so a rescan refreshes it automatically. Built from the enriched
+    // records, so catalogue songs carry duplicateGroupId like search results.
+    this.#catalog = buildArtistCatalog(this.#songs);
   }
 
   getAll() {
@@ -360,6 +372,14 @@ class SongIndex {
 
   getById(id) {
     return this.#songs.find((song) => song.id === id) || null;
+  }
+
+  getArtists() {
+    return this.#catalog.artists;
+  }
+
+  getArtistSongs(key) {
+    return this.#catalog.songsByKey.get(key) || null;
   }
 
   // useTranslit (default true, matching settings.js's russianTransliterationSearch
