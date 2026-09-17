@@ -1378,6 +1378,109 @@
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
+  // ---- Full-screen cover tilt (drag / device-tilt specular tracking) ----
+  // Pointer drag or phone gyroscope shifts a rotateX/Y tilt on
+  // #np-fs-cover-tilt plus a matching shimmer offset, damped each frame
+  // (lerp toward target) rather than CSS-transitioned — see the CSS
+  // comment on .np-fs-cover-tilt for why this is a separate element from
+  // the flip's own rotateY.
+  let npFsTiltRunning = false;
+  let npFsTiltDragging = false;
+  let npFsTargetTiltX = 0;
+  let npFsTargetTiltY = 0;
+  let npFsCurrentTiltX = 0;
+  let npFsCurrentTiltY = 0;
+  let npFsMotionPermissionAsked = false;
+
+  // iOS requires a user-gesture-initiated call to unlock deviceorientation
+  // events. Callers are all synchronous click/pointerdown handlers.
+  function ensureNpFsMotionPermission() {
+    if (npFsMotionPermissionAsked) return;
+    npFsMotionPermissionAsked = true;
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+  }
+
+  function setNpFsTiltTargetFromPoint(clientX, clientY) {
+    const rect = document.getElementById('np-fs-cover-wrap').getBoundingClientRect();
+    if (!rect.width) return;
+    const normX = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const normY = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    npFsTargetTiltX = Math.max(-15, Math.min(15, normX * 13));
+    npFsTargetTiltY = Math.max(-15, Math.min(15, normY * 13));
+  }
+
+  function npFsTiltFrame() {
+    if (!npFsTiltRunning) return;
+    npFsCurrentTiltX += (npFsTargetTiltX - npFsCurrentTiltX) * 0.12;
+    npFsCurrentTiltY += (npFsTargetTiltY - npFsCurrentTiltY) * 0.12;
+    document.getElementById('np-fs-cover-tilt').style.transform =
+      `rotateX(${(-npFsCurrentTiltY).toFixed(2)}deg) rotateY(${npFsCurrentTiltX.toFixed(2)}deg)`;
+    const shimmerX = (npFsCurrentTiltX * 10).toFixed(1);
+    const shimmerY = (npFsCurrentTiltY * 10).toFixed(1);
+    document.querySelectorAll('#np-fs-cover-tilt .np-fs-cover-shimmer').forEach((el) => {
+      el.style.transform = `translate(${shimmerX}px, ${shimmerY}px)`;
+    });
+    requestAnimationFrame(npFsTiltFrame);
+  }
+
+  function startNpFsTilt() {
+    if (reducedMotion() || npFsTiltRunning) return;
+    npFsTiltRunning = true;
+    requestAnimationFrame(npFsTiltFrame);
+  }
+
+  // Also resets transforms to neutral so a reopen doesn't inherit the last
+  // session's tilt/shimmer offset.
+  function stopNpFsTilt() {
+    npFsTiltRunning = false;
+    npFsTiltDragging = false;
+    npFsTargetTiltX = 0;
+    npFsTargetTiltY = 0;
+    npFsCurrentTiltX = 0;
+    npFsCurrentTiltY = 0;
+    const tilt = document.getElementById('np-fs-cover-tilt');
+    if (tilt) tilt.style.transform = '';
+    document.querySelectorAll('#np-fs-cover-tilt .np-fs-cover-shimmer').forEach((el) => {
+      el.style.transform = '';
+    });
+  }
+
+  function handleNpFsDeviceOrientation(e) {
+    if (!npFsOpen || npFsTiltDragging || e.gamma === null || e.beta === null) return;
+    npFsTargetTiltX = Math.max(-14, Math.min(14, e.gamma * 0.35));
+    npFsTargetTiltY = Math.max(-14, Math.min(14, (e.beta - 45) * 0.35));
+  }
+
+  function initNowPlayingCoverTilt() {
+    const wrap = document.getElementById('np-fs-cover-wrap');
+    wrap.addEventListener('pointerdown', (e) => {
+      if (reducedMotion()) return;
+      ensureNpFsMotionPermission();
+      npFsTiltDragging = true;
+      wrap.setPointerCapture(e.pointerId);
+      setNpFsTiltTargetFromPoint(e.clientX, e.clientY);
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (npFsTiltDragging) setNpFsTiltTargetFromPoint(e.clientX, e.clientY);
+    });
+    const stopDrag = (e) => {
+      if (!npFsTiltDragging) return;
+      npFsTiltDragging = false;
+      try {
+        wrap.releasePointerCapture(e.pointerId);
+      } catch (err) {
+        // pointer capture already released (e.g. pointercancel) — ignore.
+      }
+    };
+    wrap.addEventListener('pointerup', stopDrag);
+    wrap.addEventListener('pointercancel', stopDrag);
+    if (typeof DeviceOrientationEvent !== 'undefined') {
+      window.addEventListener('deviceorientation', handleNpFsDeviceOrientation);
+    }
+  }
+
   // The actual visible cover element inside a trigger button, not the
   // button itself — its own padding/border would throw the morph's start
   // rect off.
@@ -1458,6 +1561,10 @@
     overlay.classList.remove('np-fs-closing');
     document.body.classList.add('np-fs-open');
 
+    ensureNpFsMotionPermission();
+    stopNpFsTilt();
+    startNpFsTilt();
+
     if (reducedMotion()) return;
 
     const sourceEl = coverVisibleEl(triggerEl);
@@ -1479,6 +1586,7 @@
     if (!npFsOpen) return;
     npFsOpen = false;
     npFsSongId = null;
+    stopNpFsTilt();
     const overlay = document.getElementById('now-playing-fullscreen');
     document.body.classList.remove('np-fs-open');
     if (reducedMotion()) {
@@ -1513,6 +1621,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && npFsOpen) closeNowPlayingFullscreen();
     });
+    initNowPlayingCoverTilt();
   }
 
   // ---- Playback controls ----
