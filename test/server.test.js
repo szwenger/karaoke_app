@@ -229,6 +229,9 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       thumbnailExtractionEnabled: true,
       thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
+      showSearchResultDetails: false,
+      showSearchResultChannel: true,
+      showSearchResultDuration: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -290,6 +293,9 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       thumbnailExtractionEnabled: true,
       thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
+      showSearchResultDetails: false,
+      showSearchResultChannel: true,
+      showSearchResultDuration: true,
     });
 
     ws.close();
@@ -777,6 +783,9 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       thumbnailExtractionEnabled: true,
       thumbnailExtractionEnabledMemory: true,
       russianTransliterationSearch: true,
+      showSearchResultDetails: false,
+      showSearchResultChannel: true,
+      showSearchResultDuration: true,
     };
 
     // GET /api/settings is public.

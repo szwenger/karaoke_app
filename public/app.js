@@ -221,6 +221,9 @@
       thumbnailExtractionEnabled: true,
       showAdminPinInQrModal: true,
       russianTransliterationSearch: true,
+      showSearchResultDetails: false,
+      showSearchResultChannel: true,
+      showSearchResultDuration: true,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -449,6 +452,26 @@
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
   }
 
+  // Parent + Length child both on — shared by search rows and the duplicate
+  // picker, which always shows the channel regardless and only adds length.
+  function showDurationDetail(song) {
+    return state.settings.showSearchResultDetails && state.settings.showSearchResultDuration && song.duration > 0;
+  }
+
+  // Optional "channel · 3:42" line under the artist (showSearchResultDetails +
+  // its two children, src/settings.js). Returns '' — no element at all — when
+  // off or when there's nothing to show, so rows are byte-identical to before.
+  // Skipped for a collapsed duplicate-group row: one version's channel/length
+  // would misrepresent the group — the picker shows them per version instead.
+  function songDetailsHtml(song, isDuplicateGroup) {
+    const s = state.settings;
+    if (!s.showSearchResultDetails || isDuplicateGroup) return '';
+    const parts = [];
+    if (s.showSearchResultChannel && song.channel) parts.push(`<span class="song-details-channel">${escapeHtml(song.channel)}</span>`);
+    if (showDurationDetail(song)) parts.push(`<span class="song-details-duration">${formatDuration(song.duration)}</span>`);
+    return parts.length ? `<div class="song-details">${parts.join('<span aria-hidden="true"> · </span>')}</div>` : '';
+  }
+
   // Shared markup for a song row with an "add" action — used by both real
   // search results and the recommendation lists below.
   function songItemHtml(song) {
@@ -465,6 +488,7 @@
         <div class="song-info">
           <div class="song-title">${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
+          ${songDetailsHtml(song, Boolean(duplicateGroupId))}
           ${duplicateBadge}
         </div>
         <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(duplicateGroupId ? t('duplicatePicker.title') : t('action.addToQueue'))}">${ICONS.add}</button>
@@ -762,7 +786,7 @@
         ${songThumbHtml(candidate)}
         <div class="song-info">
           <div class="song-title duplicate-picker-filename"><span>${escapeHtml(deriveFileDisplayName(candidate.filePath))}</span></div>
-          <div class="song-artist">${escapeHtml(candidate.channel || candidate.artist || '')}</div>
+          <div class="song-artist">${escapeHtml(candidate.channel || candidate.artist || '')}${showDurationDetail(candidate) ? `<span aria-hidden="true"> · </span><span class="song-details-duration">${formatDuration(candidate.duration)}</span>` : ''}</div>
         </div>
       </li>`,
       )
@@ -1960,6 +1984,9 @@
     'thumbnail-extraction-enabled-checkbox': 'thumbnailExtractionEnabled',
     'show-admin-pin-in-qr-modal-checkbox': 'showAdminPinInQrModal',
     'russian-transliteration-search-checkbox': 'russianTransliterationSearch',
+    'show-search-result-details-checkbox': 'showSearchResultDetails',
+    'show-search-result-channel-checkbox': 'showSearchResultChannel',
+    'show-search-result-duration-checkbox': 'showSearchResultDuration',
     'log-server-stats-checkbox': 'logServerStats',
     'idle-screen-muted-checkbox': 'idleScreenMuted',
     'show-party-stats-checkbox': 'showPartyStats',
@@ -2002,6 +2029,7 @@
     setRowDisabled('intermission-muted-row', !s.autoAdvance || Number(s.intermissionSeconds) === 0);
     setRowDisabled('now-playing-bar-subcard', !s.showNowPlayingBar);
     setRowDisabled('thumbnail-extraction-subcard', !s.thumbnailsEnabled);
+    setRowDisabled('search-result-details-subcard', !s.showSearchResultDetails);
     setRowDisabled('downloads-subcard', !s.youtubeDownloadsEnabled);
     setRowDisabled('stats-subcard', !s.logServerStats);
   }

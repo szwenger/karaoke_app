@@ -33,6 +33,9 @@ const DEFAULT_STATE = {
   thumbnailExtractionEnabledMemory: true,
   showAdminPinInQrModal: true,
   russianTransliterationSearch: true,
+  showSearchResultDetails: false,
+  showSearchResultChannel: true,
+  showSearchResultDuration: true,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
