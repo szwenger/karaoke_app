@@ -198,6 +198,10 @@ const DEFAULTS = {
   showSearchResultDetails: false,
   showSearchResultChannel: true,
   showSearchResultDuration: true,
+  // Artist catalogue (book button in the header → full-page A-Z artist index,
+  // docs/superpowers/specs/2026-09-17-catalogue-design.md). New UI surface, so
+  // admin opt-in and off by default, same shape as showPartyStats.
+  catalogueEnabled: false,
 };
 
 const VALIDATORS = {
@@ -234,6 +238,7 @@ const VALIDATORS = {
   showSearchResultDetails: (v) => typeof v === 'boolean',
   showSearchResultChannel: (v) => typeof v === 'boolean',
   showSearchResultDuration: (v) => typeof v === 'boolean',
+  catalogueEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

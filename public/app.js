@@ -1994,6 +1994,7 @@
     'show-recommendations-checkbox': 'showRecommendations',
     'require-singer-identity-checkbox': 'requireSingerIdentity',
     'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
+    'catalogue-enabled-checkbox': 'catalogueEnabled',
   };
 
   function updateAdminSettingsPanel() {

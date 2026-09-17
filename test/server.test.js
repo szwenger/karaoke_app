@@ -232,6 +232,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
 
@@ -296,6 +297,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     });
 
     ws.close();
@@ -786,6 +788,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showSearchResultDetails: false,
       showSearchResultChannel: true,
       showSearchResultDuration: true,
+      catalogueEnabled: false,
     };
 
     // GET /api/settings is public.
