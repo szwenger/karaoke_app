@@ -190,6 +190,14 @@ const DEFAULTS = {
   // only helps by default, the escape hatch is turning it off if it ever
   // produces an unwanted match.
   russianTransliterationSearch: true,
+  // Extra per-row metadata line (channel folder + duration) in song rows with
+  // an add action (public/app.js's songItemHtml — search results and
+  // recommendations). Parent off by default: the row must look exactly like
+  // it did before this existed. The two children use the normal grey-out-only
+  // dependency pattern and default on, so flipping just the parent shows both.
+  showSearchResultDetails: false,
+  showSearchResultChannel: true,
+  showSearchResultDuration: true,
 };
 
 const VALIDATORS = {
@@ -223,6 +231,9 @@ const VALIDATORS = {
   thumbnailExtractionEnabledMemory: (v) => typeof v === 'boolean',
   showAdminPinInQrModal: (v) => typeof v === 'boolean',
   russianTransliterationSearch: (v) => typeof v === 'boolean',
+  showSearchResultDetails: (v) => typeof v === 'boolean',
+  showSearchResultChannel: (v) => typeof v === 'boolean',
+  showSearchResultDuration: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

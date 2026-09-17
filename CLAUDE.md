@@ -21,6 +21,15 @@ to `plan.md` if anything here goes stale.
    extraction to a subprocess/background worker so search, the duplicate-version picker,
    and general navigation stay responsive while thumbnails extract in the background —
    look at `src/thumbnails.js` and wherever search calls into it synchronously.
+2. **Catalogue + search filters (big feature — brainstorm first, don't build yet)**.
+   Requirements as stated, implementation deliberately undecided:
+   - *Catalogue*: browse the library by artist — search for or page/flip through artists
+     and see every song we have by that artist.
+   - *Search filters*: guests toggle individual channels on/off and can hide compilations
+     from results. Filter choices are per-guest and persist across sessions, like the other
+     personal (per-device) settings.
+   - Two independent admin settings: one to enable/disable the catalogue, one (e.g.
+     "Enable filters") gating the filter feature as a whole — no per-filter admin toggles.
 
 ## Rules
 

@@ -2017,6 +2017,21 @@ body.downloads-visible .downloads-only {
   text-overflow: ellipsis;
 }
 
+/* Optional channel · duration line (showSearchResultDetails) — only exists in
+   the DOM when that setting is on. */
+.song-details {
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+
+.song-details-duration {
+  font-variant-numeric: tabular-nums;
+}
+
 .singer-identity {
   display: flex;
   align-items: center;
