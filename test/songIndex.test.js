@@ -124,28 +124,101 @@ test('buildSongRecord ignores probed tags that match neither filename order (pro
   assert.equal(song.title, 'Bohemian Rhapsody');
 });
 
-test('buildSongRecord falls back to a channelOrderOverrides entry only when probed tags do not settle it', async () => {
+test('buildSongRecord falls back to a channel order rule only when probed tags do not settle it', async () => {
   const noTags = async () => null;
-  const swapped = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', noTags, {
-    'Musisi Karaoke': 'title-artist',
-  });
+  const rules = { 'Musisi Karaoke': { order: 'title-artist' } };
+  const swapped = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', noTags, rules);
   assert.equal(swapped.artist, 'Queen');
   assert.equal(swapped.title, 'Bohemian Rhapsody');
 
-  // Untouched channel, or no override configured at all: default order stands.
-  const untouched = await buildSongRecord('/media', '/media/Some Other Channel/Bohemian Rhapsody - Queen.mp4', noTags, {
-    'Musisi Karaoke': 'title-artist',
-  });
+  // Untouched channel, or no rule configured at all: default order stands.
+  const untouched = await buildSongRecord('/media', '/media/Some Other Channel/Bohemian Rhapsody - Queen.mp4', noTags, rules);
   assert.equal(untouched.artist, 'Bohemian Rhapsody');
   assert.equal(untouched.title, 'Queen');
 
-  // A confirmed probed tag still wins over a channel override that would otherwise disagree.
+  // A confirmed probed tag still wins over a channel rule that would otherwise disagree.
   const confirmed = async () => ({ artist: 'Bohemian Rhapsody', title: 'Queen' });
-  const overridden = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', confirmed, {
-    'Musisi Karaoke': 'title-artist',
-  });
+  const overridden = await buildSongRecord('/media', '/media/Musisi Karaoke/Bohemian Rhapsody - Queen.mp4', confirmed, rules);
   assert.equal(overridden.artist, 'Bohemian Rhapsody');
   assert.equal(overridden.title, 'Queen');
+});
+
+// Real MusisiKaraoke config + filenames (D:\MusisiKaraoke, 2026-09-17).
+const MUSISI_RULES = {
+  MusisiKaraoke: {
+    order: 'title-artist',
+    compilationsIncluded: true,
+    compilationThresholdMinutes: 15,
+    normalizeFullwidth: true,
+    splitOutsideBrackets: true,
+    ignoreProbedArtist: true,
+    stripTrailingNoise: ['HIQH QUALITY', 'Acoustic', 'Backing Track', 'Tik Tok Songs', 'plus Lirik'],
+    artistSuffixesToStrip: ['Acoustic Piano', 'Piano'],
+    orderExceptions: { 'Peterpan - ': 'artist-title' },
+  },
+};
+
+async function parseMusisi(filename, probed = { artist: 'Musisi Karaoke', duration: 240 }, rules = MUSISI_RULES) {
+  const song = await buildSongRecord('/media', `/media/MusisiKaraoke/${filename}`, async () => probed, rules);
+  return song && { artist: song.artist, title: song.title };
+}
+
+test('channel parser rules clean up real MusisiKaraoke filenames', async () => {
+  const cases = [
+    ['Hello - Adele (Karaoke Songs With Lyrics - Higher Key).mkv', 'Adele', 'Hello'],
+    ['My Heart Will Go On - Celine Dion (Karaoke Songs With Lyrics - Original Key) HIQH QUALITY.mkv', 'Celine Dion', 'My Heart Will Go On'],
+    ['Someone Like You - Adele (Karaoke Songs With Lyrics - Lower Key) Acoustic.mkv', 'Adele', 'Someone Like You'],
+    ['Locked Out Of Heaven X Easy On Me - Bruno Mars, Adele (Karaoke Songs With Lyrics) Tik Tok Songs.mkv', 'Bruno Mars, Adele', 'Locked Out Of Heaven X Easy On Me'],
+    ['A Thousand Years - Christina Perri Acoustic Piano (Karaoke Songs With Lyrics).mkv', 'Christina Perri', 'A Thousand Years'],
+    ['Love Is Gone (Acoustic)- Dylan Matthew, SLANDER (Karaoke Songs With Lyrics - Lower Key).mkv', 'Dylan Matthew, SLANDER', 'Love Is Gone (Acoustic)'],
+    ['f＊ck love - XXXTENTACION ft. Trippie Redd (Karaoke Songs With Lyrics - Original Key).mkv', 'XXXTENTACION ft. Trippie Redd', 'f*ck love'],
+    ['Peterpan - Di Atas Normal (Karaoke Version) plus Lirik.mkv', 'Peterpan', 'Di Atas Normal'],
+    // No real separator: title only, and the brand-name ARTIST tag is ignored.
+    ['Not The End Of The World Katy Perry (Karaoke Songs With Lyrics - Original Key).mkv', null, 'Not The End Of The World Katy Perry'],
+    ['We Don\'t Talk About Bruno from ＂Encanto＂ (Karaoke Songs With Lyrics - HQ).mkv', null, 'We Don\'t Talk About Bruno from "Encanto"'],
+  ];
+  for (const [filename, artist, title] of cases) {
+    assert.deepEqual(await parseMusisi(filename), { artist, title }, filename);
+  }
+});
+
+test('channel parser rules turn over-threshold files into compilations, or drop them when excluded', async () => {
+  const hour = { artist: 'Musisi Karaoke', duration: 70.5 * 60 };
+  assert.deepEqual(await parseMusisi('TOP 5 Adele Songs (Karaoke Songs With Lyrics).mkv', hour), {
+    artist: 'Channel: MusisiKaraoke',
+    title: 'Compilation: TOP 5 Adele Songs',
+  });
+  // Real 10.2-minute song stays a song under a 15-minute threshold.
+  assert.deepEqual(
+    await parseMusisi('All Too Well 10 Minutes Version - Taylor Swift (Karaoke Songs With Lyrics - Original Key).mkv', { duration: 612 }),
+    { artist: 'Taylor Swift', title: 'All Too Well 10 Minutes Version' },
+  );
+  const excluded = { MusisiKaraoke: { ...MUSISI_RULES.MusisiKaraoke, compilationsIncluded: false } };
+  assert.equal(await parseMusisi('TOP 5 Adele Songs (Karaoke Songs With Lyrics).mkv', hour, excluded), null);
+});
+
+test('scanMediaFolder drops files a parser rule excludes', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-rules-'));
+  try {
+    await fs.mkdir(path.join(dir, 'MusisiKaraoke'));
+    await fs.writeFile(path.join(dir, 'MusisiKaraoke', 'Long Mix.mkv'), '');
+    await fs.writeFile(path.join(dir, 'MusisiKaraoke', 'Hello - Adele.mkv'), '');
+    const probe = async (filePath) => ({ duration: filePath.includes('Long Mix') ? 3600 : 240 });
+    const rules = { MusisiKaraoke: { compilationThresholdMinutes: 15, compilationsIncluded: false } };
+    const songs = await scanMediaFolder(dir, { probe, channelParserRules: rules });
+    assert.deepEqual(songs.map((s) => s.title), ['Adele']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a folder with only an order rule keeps the exact legacy parse', async () => {
+  // The first " - " sits inside the marker; the legacy parser splits there,
+  // and an order-only folder (migrated channelFilenameOrder) must not change.
+  const filename = 'Not The End Of The World Katy Perry (Karaoke Songs With Lyrics - Original Key).mkv';
+  const orderOnly = { MusisiKaraoke: { order: 'artist-title' } };
+  const song = await buildSongRecord('/media', `/media/MusisiKaraoke/${filename}`, async () => null, orderOnly);
+  assert.deepEqual({ artist: song.artist, title: song.title }, parseFilename(filename));
 });
 
 test('buildSongRecord falls back to filename parsing when probing yields nothing', async () => {

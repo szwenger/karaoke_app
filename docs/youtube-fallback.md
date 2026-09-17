@@ -139,6 +139,15 @@ for files with no reliable tags yet (or that will never get any): consulted only
 probed-tag check above can't settle it either way, same "don't merge conflicting signals,
 whichever settles it first wins outright" shape as the MusicBrainz→Yandex fallback above.
 
+**Superseded (2026-09-17):** that map is now the `order` field of a per-folder
+`channelParserRules` entry (see README's rule table and the "Per-folder parser rules"
+section of `songIndex.js`); `resolveChannelParserRules()` in `config.js` still folds the
+old `channelFilenameOrder` key in. The same entry adds opt-in parsing rules built against
+the real MusisiKaraoke folder (compilations by duration, bracket-aware split, trailing
+noise, full-width chars, per-file order exceptions). A folder with only an `order` rule
+keeps the exact legacy parse — verified as 0 artist/title differences across the 7,702
+cached non-Musisi files.
+
 ## src/yandexMusic.js
 
 Second-choice enrichment, consulted only when MusicBrainz resolves `null` — MusicBrainz's

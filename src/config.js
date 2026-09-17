@@ -23,4 +23,15 @@ function loadConfig(configPath = CONFIG_PATH) {
   }
 }
 
-module.exports = { loadConfig, CONFIG_PATH };
+// Per-folder filename parser rules (see the "Per-folder parser rules" section
+// in songIndex.js). The older `channelFilenameOrder` key
+// ({ "folder": "title-artist" }) still works: it's folded in as that folder's
+// `order`, with an explicit `channelParserRules` entry winning over it.
+function resolveChannelParserRules(config) {
+  const rules = {};
+  for (const [channel, order] of Object.entries(config.channelFilenameOrder || {})) rules[channel] = { order };
+  for (const [channel, entry] of Object.entries(config.channelParserRules || {})) rules[channel] = { ...rules[channel], ...entry };
+  return rules;
+}
+
+module.exports = { loadConfig, resolveChannelParserRules, CONFIG_PATH };

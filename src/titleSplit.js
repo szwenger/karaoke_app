@@ -10,6 +10,28 @@ function splitArtistTitle(text) {
   return { artist: match[1].trim(), title: match[2].trim() };
 }
 
+// Opt-in variant (per-folder `splitOutsideBrackets` parser rule, see
+// songIndex.js): ignores a " - " inside "(...)"/"[...]", so a filename with no
+// real separator but a "(Karaoke Songs With Lyrics - Original Key)" marker
+// isn't split inside the marker. Also accepts ")- " — a real Musisi Karaoke
+// file has "Love Is Gone (Acoustic)- Dylan Matthew" with no space before
+// the hyphen.
+function splitArtistTitleOutsideBrackets(text) {
+  const s = String(text);
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    else if (ch === '-' && depth === 0 && /\s/.test(s[i + 1] || '') && /[\s)\]]/.test(s[i - 1] || '')) {
+      const artist = s.slice(0, i).trim();
+      const title = s.slice(i + 1).trim();
+      if (artist && title) return { artist, title };
+    }
+  }
+  return null;
+}
+
 // Strips a trailing "(...)"/"[...]" marker whose contents match one of
 // `keywords` (case-insensitive substring) — e.g. "(Karaoke Version)" for
 // library filenames, "(Official Audio)" for YouTube titles. Strips
@@ -39,4 +61,4 @@ function stripBracketedSuffixesAnywhere(text, keywords) {
     .trim();
 }
 
-module.exports = { splitArtistTitle, stripTrailingBracketedSuffix, stripBracketedSuffixesAnywhere };
+module.exports = { splitArtistTitle, splitArtistTitleOutsideBrackets, stripTrailingBracketedSuffix, stripBracketedSuffixesAnywhere };

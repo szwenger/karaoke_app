@@ -44,8 +44,24 @@ display so guests don't have to type a password.
 If one of your library's provider folders names its files "Title - Artist" instead of the
 usual "Artist - Title" (most rips get this right on their own, and a correct pair of
 embedded ARTIST/TITLE tags is detected and corrects it automatically), add it to
-`channelFilenameOrder` in `config.local.json`, keyed by that folder's exact name:
-`"channelFilenameOrder": { "Some Provider Folder": "title-artist" }`.
+`channelParserRules` in `config.local.json`, keyed by that folder's exact name:
+`"channelParserRules": { "Some Provider Folder": { "order": "title-artist" } }`. (The older
+`"channelFilenameOrder": { "Some Provider Folder": "title-artist" }` form still works.)
+
+For a folder with messier names, the same entry takes more rules. A folder without an
+entry is parsed exactly as before, and no rescan is needed (parsing re-runs on every boot):
+
+| Rule | Effect |
+|---|---|
+| `order` | `"title-artist"` or `"artist-title"` for the whole folder |
+| `orderExceptions` | `{ "<filename prefix>": "artist-title" }` for single files that break the folder's order |
+| `compilationThresholdMinutes` | files longer than this become `Channel: <folder>` / `Compilation: <name>` |
+| `compilationsIncluded` | `false` leaves those compilations out of the library entirely |
+| `splitOutsideBrackets` | ignore a ` - ` inside `(...)`/`[...]` when splitting artist/title |
+| `stripTrailingNoise` | phrases to cut from the end of the filename, e.g. `["HIQH QUALITY", "plus Lirik"]` |
+| `artistSuffixesToStrip` | phrases to cut from the end of the artist, e.g. `["Acoustic Piano", "Piano"]` |
+| `normalizeFullwidth` | turn Windows-safe full-width characters (`＂`, `＊`) back into `"`, `*` |
+| `ignoreProbedArtist` | never fall back to the file's ARTIST tag (for providers that put their brand there) |
 
 ## Running it directly (for development)
 

@@ -5,7 +5,7 @@ const { execFile } = require('node:child_process');
 const Fuse = require('fuse.js');
 const { wrapProbeWithCache } = require('./scanCache');
 const { cyrillicToLatin } = require('./transliterate');
-const { splitArtistTitle, stripTrailingBracketedSuffix } = require('./titleSplit');
+const { splitArtistTitle, splitArtistTitleOutsideBrackets, stripTrailingBracketedSuffix } = require('./titleSplit');
 const { groupDuplicates } = require('./duplicateDetection');
 
 const SUPPORTED_EXTENSIONS = new Set(['.mkv', '.mp4', '.m4a']);
@@ -27,6 +27,70 @@ function parseFilename(filePath) {
   const split = splitArtistTitle(base);
   if (split) return { artist: split.artist, title: stripTrailingKaraokeSuffix(split.title) };
   return { artist: null, title: stripTrailingKaraokeSuffix(base.trim()) };
+}
+
+// ---- Per-folder parser rules ------------------------------------------------
+// config.local.json's `channelParserRules` (see resolveChannelParserRules in
+// config.js), keyed by channel folder name. Everything below only runs for a
+// folder that has an entry — every other folder goes through parseFilename()
+// above, unchanged. Built for folders whose naming is too messy for the
+// global convention (real case: MusisiKaraoke — trailing junk after the
+// karaoke marker, " - " inside the marker, full-width quotes, hour-long
+// compilation videos).
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// "＂Encanto＂" / "f＊ck" (Windows-filename-safe stand-ins for " and *) →
+// plain ASCII, so a search for the normal character matches.
+function normalizeFullwidth(text) {
+  return text.replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+}
+
+// Strips any of `phrases` from the very end of `text` (whole word,
+// case-insensitive), repeatedly. Never strips down to an empty string.
+function stripTrailingPhrases(text, phrases) {
+  let result = text;
+  for (;;) {
+    const before = result;
+    for (const phrase of phrases) {
+      const next = result.replace(new RegExp(`(^|[\\s)\\]])${escapeRegExp(phrase)}\\s*$`, 'iu'), '$1').trim();
+      if (next) result = next;
+    }
+    if (result === before) return result;
+  }
+}
+
+// The filename with the extension, full-width chars, trailing noise
+// ("HIQH QUALITY", "plus Lirik") and karaoke marker all removed. Noise and
+// marker are stripped interleaved: the noise sits *after* the marker, which
+// otherwise blocks the end-anchored marker strip entirely.
+function cleanBaseName(filePath, rules) {
+  let base = path.basename(filePath, path.extname(filePath)).trim();
+  if (rules.normalizeFullwidth) base = normalizeFullwidth(base);
+  for (;;) {
+    const before = base;
+    base = stripTrailingPhrases(stripTrailingKaraokeSuffix(base), rules.stripTrailingNoise || []);
+    if (base === before) return base;
+  }
+}
+
+const PARSING_RULE_KEYS = ['normalizeFullwidth', 'stripTrailingNoise', 'splitOutsideBrackets'];
+
+function parseFilenameWithRules(filePath, rules) {
+  const base = cleanBaseName(filePath, rules);
+  const split = rules.splitOutsideBrackets ? splitArtistTitleOutsideBrackets(base) : splitArtistTitle(base);
+  if (split) return { artist: split.artist, title: split.title };
+  return { artist: null, title: base };
+}
+
+// orderExceptions: { "<filename prefix>": "artist-title" | "title-artist" } —
+// for the few files in a folder that don't follow the folder's own order.
+function resolveOrder(rules, filePath) {
+  const base = path.basename(filePath);
+  const hit = Object.entries(rules.orderExceptions || {}).find(([prefix]) => base.startsWith(prefix));
+  return hit ? hit[1] : rules.order;
 }
 
 // Real metadata source: ffprobe's format tags + duration, plus (via
@@ -105,11 +169,12 @@ function normalizeForCompare(text) {
 // corroborating signals, tried in order, can: probed tags (when they've been
 // written or corrected by an actually-reliable source, not the provider's
 // original brand-name junk — see the comment above buildSongRecord) and a
-// per-channel override in config.local.json (for files with no reliable tags
-// yet, or that will never have any). Neither is trusted blindly: a tag pair
+// per-channel `order` / per-file `orderExceptions` parser rule in
+// config.local.json (for files with no reliable tags yet, or that will never
+// have any). Neither is trusted blindly: a tag pair
 // that matches neither the filename order nor its swap (e.g. "Musisi
 // Karaoke" as ARTIST) is noise and is ignored, same as before this existed.
-function reconcileSwap(guess, probed, channel, channelOrderOverrides) {
+function reconcileSwap(guess, probed, order) {
   if (!guess.artist) return guess; // filename didn't parse into two segments at all
   if (probed?.artist && probed?.title) {
     const gArtist = normalizeForCompare(guess.artist);
@@ -121,7 +186,7 @@ function reconcileSwap(guess, probed, channel, channelOrderOverrides) {
     if (straight) return guess;
     if (swapped) return { artist: guess.title, title: guess.artist };
   }
-  if (channel && channelOrderOverrides?.[channel] === 'title-artist') {
+  if (order === 'title-artist') {
     return { artist: guess.title, title: guess.artist };
   }
   return guess;
@@ -135,11 +200,33 @@ function reconcileSwap(guess, probed, channel, channelOrderOverrides) {
 // for the rare file whose name doesn't parse into "A - B" shape at all — or,
 // via reconcileSwap() above, a corroborating signal for which of the two
 // filename halves is actually the artist.
-async function buildSongRecord(mediaDir, filePath, probe, channelOrderOverrides) {
+//
+// Resolves to null for a file its folder's parser rules exclude (a
+// compilation with `compilationsIncluded: false`) — scanMediaFolder drops those.
+async function buildSongRecord(mediaDir, filePath, probe, channelParserRules) {
   const relativePath = path.relative(mediaDir, filePath);
   const channel = resolveChannel(relativePath);
+  const rules = channel ? channelParserRules?.[channel] : null;
   const probed = (await probe(filePath)) || {};
-  const filenameGuess = reconcileSwap(parseFilename(filePath), probed, channel, channelOrderOverrides);
+  let filenameGuess;
+  if (!rules) {
+    filenameGuess = reconcileSwap(parseFilename(filePath), probed, null);
+  } else if (rules.compilationThresholdMinutes != null && probed.duration > rules.compilationThresholdMinutes * 60) {
+    // Duration, not filename, decides: compilation names ("1 HOUR KARAOKE
+    // SONGS...", "TOP 15 Karaoke Songs") have no usable pattern.
+    if (rules.compilationsIncluded === false) return null;
+    filenameGuess = { artist: `Channel: ${channel}`, title: `Compilation: ${cleanBaseName(filePath, rules)}` };
+  } else {
+    // A folder with only order-type rules (e.g. migrated from the old
+    // channelFilenameOrder key) keeps the exact legacy parse.
+    const guess = PARSING_RULE_KEYS.some((key) => rules[key]) ? parseFilenameWithRules(filePath, rules) : parseFilename(filePath);
+    filenameGuess = reconcileSwap(guess, probed, resolveOrder(rules, filePath));
+    // After the swap, not before: only then is it known which half is the artist
+    // ("Christina Perri Acoustic Piano") — a title can legitimately end in "Piano".
+    if (filenameGuess.artist && rules.artistSuffixesToStrip) {
+      filenameGuess = { ...filenameGuess, artist: stripTrailingPhrases(filenameGuess.artist, rules.artistSuffixesToStrip) };
+    }
+  }
   // Threaded onto the record so thumbnails.js can key its extraction cache on
   // it (see getThumbnailCachePath) — a file re-tagged with a new embedded
   // cover changes its mtime, which is what lets a stale extracted-frame
@@ -150,7 +237,9 @@ async function buildSongRecord(mediaDir, filePath, probe, channelOrderOverrides)
     filePath,
     mtimeMs,
     title: filenameGuess.title || probed.title,
-    artist: filenameGuess.artist || probed.artist,
+    // ignoreProbedArtist: for a folder whose ARTIST tag is always the
+    // provider's brand ("Musisi Karaoke") — no artist beats a wrong one.
+    artist: filenameGuess.artist || (rules?.ignoreProbedArtist ? null : probed.artist),
     // No filename equivalent for these — probed tags or nothing.
     album: probed.album ?? null,
     genre: probed.genre ?? null,
@@ -222,18 +311,21 @@ async function mapWithConcurrency(items, limit, fn, onItemDone, isCancelled) {
 // on a cache hit. Mutated in place; the caller owns loading/saving it.
 async function scanMediaFolder(
   mediaDir,
-  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelOrderOverrides, isCancelled } = {},
+  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelParserRules, isCancelled } = {},
 ) {
   const filePaths = await walk(mediaDir);
   onFilesFound?.(filePaths.length);
   const effectiveProbe = cache ? wrapProbeWithCache(probe, cache, mediaDir) : probe;
-  return mapWithConcurrency(
+  const songs = await mapWithConcurrency(
     filePaths,
     concurrency,
-    (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe, channelOrderOverrides),
+    (filePath) => buildSongRecord(mediaDir, filePath, effectiveProbe, channelParserRules),
     onProgress,
     isCancelled,
   );
+  // null = excluded by a parser rule; undefined (a cancelled scan's unstarted
+  // slots) is left for the caller, as before.
+  return songs.filter((song) => song !== null);
 }
 
 class SongIndex {
