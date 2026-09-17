@@ -457,6 +457,12 @@ class PlaybackOrchestrator extends EventEmitter {
       songId: song.id,
       title: song.title,
       artist: song.artist,
+      // Only consumed by the full-screen now-playing view's cover back face
+      // (public/app.js) — null when the file has no embedded tag for it, in
+      // which case that field is simply omitted there, never fabricated.
+      album: song.album ?? null,
+      genre: song.genre ?? null,
+      year: song.year ?? null,
       hasThumbnail: song.hasThumbnail,
       // Carried over from the dequeued item so the queue UI's singer-identity
       // display (settings.singerIdentityDisplay) still has something to show

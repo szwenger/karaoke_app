@@ -55,9 +55,16 @@ function ffprobe(filePath) {
           const streams = parsed.streams || [];
           const attachedPic = streams.find((s) => s.disposition?.attached_pic === 1);
           const videoStream = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
+          // date tags are inconsistent in shape ("2005", "2005-06-01", etc.) —
+          // only the leading 4-digit year is ever surfaced to the frontend.
+          const rawDate = tags.date || tags.DATE || tags.year || tags.YEAR || null;
+          const yearMatch = rawDate ? String(rawDate).match(/\d{4}/) : null;
           resolve({
             title: tags.title || tags.TITLE || null,
             artist: tags.artist || tags.ARTIST || null,
+            album: tags.album || tags.ALBUM || null,
+            genre: tags.genre || tags.GENRE || null,
+            year: yearMatch ? yearMatch[0] : null,
             duration: rawDuration ? Number(rawDuration) : null,
             thumbnailStreamIndex: attachedPic ? attachedPic.index : null,
             videoStreamIndex: videoStream ? videoStream.index : null,
@@ -144,6 +151,10 @@ async function buildSongRecord(mediaDir, filePath, probe, channelOrderOverrides)
     mtimeMs,
     title: filenameGuess.title || probed.title,
     artist: filenameGuess.artist || probed.artist,
+    // No filename equivalent for these — probed tags or nothing.
+    album: probed.album ?? null,
+    genre: probed.genre ?? null,
+    year: probed.year ?? null,
     channel,
     duration: probed.duration ?? null,
     // A thumbnail is available if there's embedded cover art OR a real video

@@ -8,6 +8,7 @@ const DEFAULT_STATE = {
   restrictPlaybackControlsToAdmin: false,
   showNowPlayingBar: true,
   showThumbnailInNowPlayingBar: true,
+  nowPlayingFullscreenEnabled: true,
   youtubeDownloadsEnabled: true,
   restrictDownloadsToAdmin: false,
   installBannerEnabled: false,
