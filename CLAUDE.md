@@ -14,11 +14,7 @@ to `plan.md` if anything here goes stale.
 
 ## Next up (start of next session)
 
-1. **Fix the metallic sheen flip animation** — added for the full-screen now-playing cover
-   flip, but looks broken in real use (not just "not visually verified," actually wrong).
-   Re-check `.np-fs-cover-sheen`/`.np-fs-cover-glare` in `public/styles.css` against the
-   Claude Design source.
-2. **Search perf when thumbnail-on-the-go extraction is enabled**: search becomes "REALLY
+1. **Search perf when thumbnail-on-the-go extraction is enabled**: search becomes "REALLY
    REALLY unresponsive" and can crash the app hard enough to force a page reload — bad
    enough to be the priority item. Suspect the synchronous embedded-vs-extracted thumbnail
    presence check is also heavy, not just the extraction itself. Investigate moving

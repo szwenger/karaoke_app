@@ -98,6 +98,14 @@
 
 body {
   margin: 0;
+  /* iOS (esp. installed/standalone PWAs) leaves a gap below a fixed
+     bottom:0 bar, above the home-indicator safe area, whenever the page
+     is shorter than the viewport (nothing to scroll) — WebKit computes
+     the safe-area/fixed-position math differently in that case. Forcing
+     body to always span at least the full viewport, scrolling or not,
+     keeps that math consistent across every tab. */
+  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -2926,22 +2934,43 @@ body.now-playing-bar-visible .toast {
 }
 
 .np-fs-cover-wrap {
-  width: min(60vw, 15rem);
+  width: min(72vw, 17.5rem);
   aspect-ratio: 1;
   perspective: 1400px;
   flex-shrink: 0;
+  cursor: grab;
 }
 
+.np-fs-cover-wrap:active {
+  cursor: grabbing;
+}
+
+/* Flip (rotateY 180, CSS-transitioned on class toggle) lives on this
+   element. Tilt (rotateX/Y from drag or device gyroscope) lives on the
+   nested .np-fs-cover-tilt below instead of also being applied here —
+   the two used to share one element/transform, and a per-frame JS tilt
+   update fighting a mid-flight CSS transition on the same property is
+   what made the old sheen/flip look broken. Kept separate, they never
+   contend for the same `transform`. */
 .np-fs-cover {
   position: relative;
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .np-fs-cover.np-fs-cover-flipped {
   transform: rotateY(180deg);
+}
+
+/* Set directly from rAF in app.js (initNowPlayingCoverTilt) — no CSS
+   transition here, since the per-frame updates are already damped
+   (lerp toward target) and a transition on top would just add lag. */
+.np-fs-cover-tilt {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
 }
 
 .np-fs-cover-face {
@@ -2950,17 +2979,39 @@ body.now-playing-bar-visible .toast {
   border-radius: 1.75rem;
   overflow: hidden;
   backface-visibility: hidden;
-  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.6);
+  /* Works around a Safari bug where border-radius + overflow:hidden clipping
+     is unreliable on elements under a 3D transform. */
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+  mask-image: radial-gradient(white, black);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.85), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
+/* Metallic edge rim / bevel highlight, shared by both faces. */
+.np-fs-cover-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.2) 35%, rgba(255, 255, 255, 0.05) 60%, rgba(255, 255, 255, 0.4) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* Polished chrome finish. */
 .np-fs-cover-front {
-  background: linear-gradient(135deg, #efb26e 0%, #d98a2b 32%, #8a5fd6 68%, #6b4fd0 100%);
+  background: radial-gradient(circle at 50% 30%, #6e7279 0%, #3a3c40 45%, #18191b 90%);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .np-fs-cover-img {
+  position: relative;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2979,45 +3030,62 @@ body.now-playing-bar-visible .toast {
   display: none;
 }
 
-/* Static glossy diagonal highlight, always present on the front face. */
-.np-fs-cover-glare {
+/* Fine brushed-metal grain, always present on both faces. */
+.np-fs-cover-grain {
   position: absolute;
-  inset: -40% -10%;
-  background: linear-gradient(120deg, transparent 40%, rgba(255, 255, 255, 0.28) 50%, transparent 60%);
+  inset: 0;
+  opacity: 0.06;
+  background-image: radial-gradient(#fff 1px, transparent 0), radial-gradient(#fff 1px, transparent 0);
+  background-size: 4px 4px;
+  background-position: 0 0, 2px 2px;
   pointer-events: none;
+  mix-blend-mode: overlay;
+  z-index: 1;
 }
 
-/* The "metallic" bit: a narrow bright band that sweeps across the cover in
-   sync with the flip (same duration/easing as .np-fs-cover's rotateY),
-   blended with `screen` so it reads as a light glint rather than a flat
-   white stripe. Sweeps off one side to the other on every flip, in either
-   direction. */
-.np-fs-cover-sheen {
+/* Static diagonal gloss sweep. */
+.np-fs-cover-gloss {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 36%;
-  background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.55), transparent);
-  mix-blend-mode: screen;
-  transform: translateX(-130%) skewX(-18deg);
-  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.03) 40%, transparent 60%);
   pointer-events: none;
+  z-index: 3;
 }
 
-.np-fs-cover-flipped .np-fs-cover-sheen {
-  transform: translateX(130%) skewX(-18deg);
+/* The specular hotspot — offset by app.js (initNowPlayingCoverTilt) in sync
+   with the drag/gyroscope tilt, so the shine moves like light glancing off
+   real metal rather than sitting static. */
+.np-fs-cover-shimmer {
+  position: absolute;
+  top: -100%;
+  left: -100%;
+  width: 300%;
+  height: 300%;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.35) 15%, rgba(255, 255, 255, 0.08) 35%, rgba(0, 0, 0, 0) 60%),
+    linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.3) 48%, rgba(255, 255, 255, 0.5) 50%, rgba(255, 255, 255, 0.3) 52%, transparent 70%);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 2;
 }
 
+/* Satin anodized finish — darker, softer shimmer than the front. */
 .np-fs-cover-back {
   transform: rotateY(180deg);
-  background: #e9dcc0;
-  color: #3a2f1c;
+  background: radial-gradient(circle at 50% 30%, #35373a 0%, #1e1f21 50%, #0d0e0f 95%);
+  color: #f3efe6;
   display: flex;
   align-items: center;
 }
 
+.np-fs-cover-back .np-fs-cover-shimmer {
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.12) 20%, rgba(255, 255, 255, 0.02) 45%, rgba(0, 0, 0, 0) 70%);
+  opacity: 0.8;
+}
+
 .np-fs-meta {
   position: relative;
+  z-index: 5;
   padding: 1.4rem;
   display: flex;
   flex-direction: column;
@@ -3039,7 +3107,8 @@ body.now-playing-bar-visible .toast {
   font-size: 0.62rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #9b7f4e;
+  color: rgba(255, 255, 255, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
   flex-shrink: 0;
 }
 
@@ -3048,16 +3117,18 @@ body.now-playing-bar-visible .toast {
   font-weight: 700;
   font-size: 0.85rem;
   text-align: right;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
 .np-fs-meta .singer-identity {
   margin-top: 0.3rem;
   padding-top: 0.7rem;
-  border-top: 1px solid rgba(60, 48, 30, 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .np-fs-meta .singer-name {
-  color: #6f5c34;
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .np-fs-info {
@@ -3166,9 +3237,13 @@ body.now-playing-bar-visible .toast {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .np-fs-cover,
-  .np-fs-cover-sheen {
+  .np-fs-cover {
     transition: none;
+  }
+  .np-fs-cover-wrap {
+    /* JS (initNowPlayingCoverTilt) skips starting the drag/gyro rAF loop
+       under reduced motion, so this is just belt-and-suspenders. */
+    cursor: default;
   }
   .np-fs-topbar,
   .np-fs-info {
@@ -3183,7 +3258,7 @@ body.now-playing-bar-visible .toast {
   }
 
   .np-fs-cover-wrap {
-    width: min(28vw, 19rem);
+    width: min(32vw, 21.5rem);
   }
 
   .np-fs-info {
