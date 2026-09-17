@@ -16,7 +16,7 @@ const { loadScanCache, saveScanCache } = require('./scanCache');
 const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
-const { loadConfig } = require('./config');
+const { loadConfig, resolveChannelParserRules } = require('./config');
 const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
@@ -443,7 +443,7 @@ function createApp(
       songs = await scanMediaFolder(mediaDir, {
         cache,
         probe,
-        channelOrderOverrides: loadConfig().channelFilenameOrder,
+        channelParserRules: resolveChannelParserRules(loadConfig()),
         isCancelled: scanStatus.isCancelled,
         onProgress: (done, total) => {
           // Throttled to ~10s (matching buildSongIndex()'s own status-write
@@ -1054,14 +1054,13 @@ async function buildSongIndex({ statusPath } = {}) {
     // indistinguishable from a hang — found via real use, not a
     // hypothetical (see plan.md's Interim section).
     let lastLogAt = Date.now();
-    // channelFilenameOrder (config.local.json, e.g. { "Musisi Karaoke": "title-artist" }):
-    // a per-channel-folder override for the rare provider whose filenames run
-    // "Title - Artist" instead of the default "Artist - Title" — see
-    // reconcileSwap() in songIndex.js, which only falls back to this when
-    // probed tags don't already settle it.
+    // channelParserRules (config.local.json, plus the older channelFilenameOrder
+    // key folded in — see resolveChannelParserRules in config.js): per-channel-
+    // folder filename parsing overrides for messy providers — see the
+    // "Per-folder parser rules" section in songIndex.js.
     const songs = await scanMediaFolder(mediaDir, {
       cache,
-      channelOrderOverrides: loadConfig().channelFilenameOrder,
+      channelParserRules: resolveChannelParserRules(loadConfig()),
       onFilesFound: (total) => {
         console.log(
           `Song index: found ${total} file(s) to scan in ${mediaDir}. ` +

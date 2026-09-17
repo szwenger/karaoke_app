@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadConfig } = require('../src/config');
+const { loadConfig, resolveChannelParserRules } = require('../src/config');
 
 test('loadConfig returns the parsed JSON file contents', () => {
   const tmpPath = path.join(os.tmpdir(), `karaoke-config-test-${Date.now()}.json`);
@@ -28,4 +28,18 @@ test('loadConfig returns {} for invalid JSON rather than throwing', () => {
   } finally {
     fs.unlinkSync(tmpPath);
   }
+});
+
+test('resolveChannelParserRules folds the legacy channelFilenameOrder key in, channelParserRules winning', () => {
+  assert.deepEqual(resolveChannelParserRules({}), {});
+  assert.deepEqual(
+    resolveChannelParserRules({
+      channelFilenameOrder: { 'karaoke.online': 'title-artist', MusisiKaraoke: 'title-artist' },
+      channelParserRules: { MusisiKaraoke: { order: 'artist-title', splitOutsideBrackets: true } },
+    }),
+    {
+      'karaoke.online': { order: 'title-artist' },
+      MusisiKaraoke: { order: 'artist-title', splitOutsideBrackets: true },
+    },
+  );
 });
