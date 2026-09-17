@@ -202,6 +202,15 @@ const DEFAULTS = {
   // docs/superpowers/specs/2026-09-17-catalogue-design.md). New UI surface, so
   // admin opt-in and off by default, same shape as showPartyStats.
   catalogueEnabled: false,
+  // Main-search channel/compilation filters (CLAUDE.md's "Next up" #2, see
+  // public/app.js's filterSongsForDisplay) — a filter icon next to the search
+  // box lets each guest hide individual channels and/or compilations from
+  // their own search results. This flag only gates whether the filter icon
+  // itself is shown; the actual choices are per-guest/per-device (localStorage,
+  // same as allowHideThumbnailsToggle's hide-thumbnails choice) and have no
+  // admin-facing per-filter toggle. New UI surface, off by default, same shape
+  // as showPartyStats/catalogueEnabled.
+  searchFiltersEnabled: false,
 };
 
 const VALIDATORS = {
@@ -239,6 +248,7 @@ const VALIDATORS = {
   showSearchResultChannel: (v) => typeof v === 'boolean',
   showSearchResultDuration: (v) => typeof v === 'boolean',
   catalogueEnabled: (v) => typeof v === 'boolean',
+  searchFiltersEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

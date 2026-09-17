@@ -37,6 +37,7 @@ const DEFAULT_STATE = {
   showSearchResultChannel: true,
   showSearchResultDuration: true,
   catalogueEnabled: false,
+  searchFiltersEnabled: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
@@ -199,4 +200,11 @@ test('catalogueEnabled defaults to false and rejects non-boolean', () => {
   assert.equal(settings.getState().catalogueEnabled, false);
   assert.equal(settings.update({ catalogueEnabled: true }).catalogueEnabled, true);
   assert.throws(() => settings.update({ catalogueEnabled: 'yes' }), RangeError);
+});
+
+test('searchFiltersEnabled defaults to false and rejects non-boolean', () => {
+  const settings = new Settings();
+  assert.equal(settings.getState().searchFiltersEnabled, false);
+  assert.equal(settings.update({ searchFiltersEnabled: true }).searchFiltersEnabled, true);
+  assert.throws(() => settings.update({ searchFiltersEnabled: 'yes' }), RangeError);
 });

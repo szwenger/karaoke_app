@@ -21,12 +21,6 @@ to `plan.md` if anything here goes stale.
    extraction to a subprocess/background worker so search, the duplicate-version picker,
    and general navigation stay responsive while thumbnails extract in the background —
    look at `src/thumbnails.js` and wherever search calls into it synchronously.
-2. **Main-search filters (separate implementation run, after the catalogue — brainstorm
-   first)**: filters on the *global main search* (Search tab), not the catalogue. Guests
-   toggle individual channels on/off and can hide compilations from results. Choices are
-   per-guest and persist across sessions, like the other personal (per-device) settings.
-   Gated by its own admin setting (e.g. "Enable filters") for the feature as a whole — no
-   per-filter admin toggles. Can reuse the catalogue run's `isCompilation` song flag.
 
 ## Rules
 
@@ -174,6 +168,15 @@ containerized).
   Collaborations are credited to every artist, but `&`/`and`/`,`/`и`/`x` only split when
   every piece is a standalone artist elsewhere in the library. Relies on the song record's
   `isCompilation` flag. Spec: `docs/superpowers/specs/2026-09-17-catalogue-design.md`.
+- **Main-search filters**: filter icon at the right edge of the search bar (Search tab
+  only, not the catalogue/recommendations), gated by `searchFiltersEnabled` (default off,
+  admin opt-in — the flag only gates the icon, no per-filter admin toggle). Lets a guest
+  hide individual channels and/or all compilations from their own results; choices are
+  per-device (`localStorage`, `public/app.js`'s `SEARCH_FILTERS_KEY`), applied client-side
+  in `filterSongsForDisplay()` against the same search response (no re-fetch), and outlive
+  the admin setting being toggled off, same as the other personal per-device settings. The
+  channel list comes from `GET /api/songs/channels` (public, ungated, same convention as
+  `GET /api/artists`), and the compilation check reuses the catalogue's `isCompilation` flag.
 - **Stats & recommendations** (`src/statsLog.js`): append-only JSONL play log
   (`data/stats-log.jsonl`, not disposable like `.cache/`), gated by `logServerStats`.
   Party/personal stats views gated by `showPartyStats`/`showPersonalStats` (admin opt-in,
