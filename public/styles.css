@@ -3197,6 +3197,10 @@ body.catalogue-open {
   display: none;
 }
 
+body.np-fs-open {
+  overflow: hidden;
+}
+
 .np-fs.np-fs-closing {
   opacity: 0;
 }
@@ -3231,6 +3235,7 @@ body.catalogue-open {
   gap: 1.75rem;
   padding: 1rem 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .np-fs-cover-wrap {
