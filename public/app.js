@@ -1860,6 +1860,7 @@
     catalogueState.requestId += 1; // drops any in-flight fetch
     document.getElementById('catalogue').hidden = true;
     document.body.classList.remove('catalogue-open');
+    hideCatalogueJumpBubble();
   }
 
   async function loadCatalogueArtists() {
@@ -1913,12 +1914,45 @@
     else setCatalogueIndexStatus(artists.length === 0 ? t('catalogue.noMatches') : '');
   }
 
+  // Deliberately doesn't scrollIntoView() the header itself: once a
+  // position:sticky header has ever been "stuck" (true for every section
+  // above the one currently on screen, not just the active one — sticky's
+  // containing block here is the whole shared <ul>), Chromium/Firefox report
+  // its getBoundingClientRect()/offsetTop as its clamped stuck position, not
+  // its real place in the flow. scrollIntoView then sees the header as
+  // already satisfying block:'start' and no-ops — the real bug behind
+  // "scrolling to the bottom blocks jumping back up via the strip" (any
+  // header you've scrolled past is permanently misreported this way).
+  // header.nextElementSibling (the section's first artist row, a normal
+  // position:static <li>) always reports its true static offset regardless
+  // of scroll, so anchor off that instead and back off by the header's own
+  // (position-independent) height.
   function jumpToCatalogueSectionAt(x, y) {
     const button = document.elementFromPoint(x, y)?.closest?.('#catalogue-jump-strip button');
-    if (!button) return;
-    document
-      .querySelector(`#catalogue-artist-list .catalogue-section-header[data-section="${CSS.escape(button.dataset.section)}"]`)
-      ?.scrollIntoView({ block: 'start' });
+    if (!button) {
+      hideCatalogueJumpBubble();
+      return;
+    }
+    const header = document.querySelector(`#catalogue-artist-list .catalogue-section-header[data-section="${CSS.escape(button.dataset.section)}"]`);
+    if (!header) return;
+    const scroller = document.getElementById('catalogue-index-scroll');
+    const anchor = header.nextElementSibling || header;
+    scroller.scrollTop = Math.max(0, anchor.offsetTop - header.offsetHeight);
+    showCatalogueJumpBubble(button.dataset.section, y);
+  }
+
+  // y is the touch/pointer's viewport clientY — .catalogue-jump-bubble is
+  // positioned absolutely within .catalogue-body, so its `top` needs that
+  // ancestor's own viewport offset subtracted back out.
+  function showCatalogueJumpBubble(letter, y) {
+    const bodyRect = document.querySelector('.catalogue-body').getBoundingClientRect();
+    document.getElementById('catalogue-jump-bubble-letter').textContent = letter;
+    document.getElementById('catalogue-jump-bubble').style.top = `${y - bodyRect.top}px`;
+    document.getElementById('catalogue-jump-bubble').hidden = false;
+  }
+
+  function hideCatalogueJumpBubble() {
+    document.getElementById('catalogue-jump-bubble').hidden = true;
   }
 
   async function openCatalogueArtist(key) {
@@ -1986,6 +2020,7 @@
     });
     const stopDragging = () => {
       dragging = false;
+      hideCatalogueJumpBubble();
     };
     strip.addEventListener('pointerup', stopDragging);
     strip.addEventListener('pointercancel', stopDragging);

@@ -3170,6 +3170,51 @@ body.catalogue-open {
   cursor: pointer;
 }
 
+/* Contacts-app style magnifier that follows the finger while dragging the
+   jump strip — touch-only (a mouse drag doesn't need a callout for what's
+   already under the pointer). Positioned via top (px, set from JS on
+   pointerdown/pointermove) + translateY(-50%) to center on the touch point;
+   the teardrop shape itself lives on the nested .catalogue-jump-bubble-shape
+   so its rotate(45deg) doesn't fight the outer element's translateY. */
+.catalogue-jump-bubble {
+  position: absolute;
+  right: 2.7rem;
+  z-index: 6;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.catalogue-jump-bubble[hidden] {
+  display: none;
+}
+
+@media not (pointer: coarse) {
+  .catalogue-jump-bubble {
+    display: none !important;
+  }
+}
+
+/* TR corner squared + rotate(45deg) turns the rounded-square into a teardrop
+   whose point faces right, toward the strip. */
+.catalogue-jump-bubble-shape {
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 50% 0 50% 50%;
+  transform: rotate(45deg);
+  background: var(--accent);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.catalogue-jump-bubble-shape span {
+  transform: rotate(-45deg);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
 /* ---- Full-screen now-playing view (settings.nowPlayingFullscreenEnabled) ----
    Always this fixed dark/immersive palette regardless of the app's own
    light/dark theme — like the idle screen already is, not themed via the
