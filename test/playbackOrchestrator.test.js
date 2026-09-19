@@ -551,6 +551,96 @@ test('a real song starting clears the overlay and does not render it again until
   assert.equal(idleOverlay.renderCalls.length, 0, 'no overlay render while a real song is playing');
 });
 
+// Regression coverage for a real bug found live at a party: the overlay
+// stayed stuck on top of a playing song for the whole song, only going away
+// at the next intermission/idle render. Root cause: a debounced overlay
+// render that had already fired and was mid-flight (past clearTimeout's
+// reach) when a real song started could land its overlay-add on mpv *after*
+// #tryAdvance's own clear() — this simulates exactly that ordering by
+// holding render() open until after the song has already started.
+test('a render already in flight when a song starts does not leave the overlay stuck for the song', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  let resolveRender;
+  idleOverlay.render = (mpv, html) =>
+    new Promise((resolve) => {
+      resolveRender = () => {
+        idleOverlay.renderCalls.push(html);
+        resolve(true);
+      };
+    });
+  const { orchestrator, queue } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+
+  await orchestrator.initialize(); // empty queue, autoAdvance on (default) -> shows idle screen, schedules a render
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS)); // debounce fires, render() is now pending
+  assert.equal(idleOverlay.renderCalls.length, 0, 'render should be in flight, not yet resolved');
+
+  queue.add('song-a'); // starts a real song while the render above is still stuck mid-flight
+  await new Promise((r) => setImmediate(r));
+  assert.equal(idleOverlay.clearCalls, 1, 'tryAdvance clears immediately when the song starts');
+
+  resolveRender(); // the stale render's overlay-add finally lands on mpv, after the song already started
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(
+    idleOverlay.clearCalls,
+    2,
+    'the stale render must clean up after itself once it lands, not leave the overlay stuck for the rest of the song',
+  );
+});
+
+// Live-test feedback (docs/feedback.md, 2026-09-20): a small "scan to join"
+// corner QR while a real song is playing, gated by
+// settings.showJoinQrDuringPlayback (default off).
+test('a song starting renders a small corner join QR when showJoinQrDuringPlayback is on', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator, queue, settings } = setup({
+    idleScreenPath: IDLE_PATH,
+    idleOverlay,
+    qrInfo: { url: 'http://192.168.1.50:3000' },
+  });
+  settings.update({ showJoinQrDuringPlayback: true });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  queue.add('song-a');
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1);
+  assert.match(idleOverlay.renderCalls[0], /join-qr-card/);
+});
+
+test('no corner join QR renders while a song plays when showJoinQrDuringPlayback is off (default)', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator, queue } = setup({
+    idleScreenPath: IDLE_PATH,
+    idleOverlay,
+    qrInfo: { url: 'http://192.168.1.50:3000' },
+  });
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  queue.add('song-a');
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 0);
+});
+
+test('no corner join QR renders when the setting is on but no join URL is known', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { orchestrator, queue, settings } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
+  settings.update({ showJoinQrDuringPlayback: true }); // qrInfo has no url (default setup())
+  await orchestrator.initialize();
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  queue.add('song-a');
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 0);
+});
+
 test('setConnectedCount() refreshes the overlay while idle, and is reflected in its content', async () => {
   const idleOverlay = fakeIdleOverlay();
   const { orchestrator } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
@@ -873,6 +963,121 @@ test('an mpv disconnect during an active intermission cancels it', async (t) => 
   await tickAndFlush(t, 15000);
 
   assert.equal(orchestrator.getState().nowPlaying, null, 'the disconnect reset state; the cancelled intermission never fired an advance');
+});
+
+test('an explicit skip goes through the intermission when intermissionOnSkip is on (default) and one is configured', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next(); // start song-a manually
+  settings.update({ intermissionSeconds: 5 });
+  mpv.calls = [];
+
+  await orchestrator.next(); // skip song-a
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying, null, 'sitting in the intermission, not song-b yet');
+  assert.ok(mpv.calls.some((c) => c[0] === 'loadfile' && c[1] === IDLE_PATH), 'idle screen shown for the intermission');
+
+  await tickAndFlush(t, 5000);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+});
+
+test('intermissionOnSkip: false restores the original instant-advance-on-skip behavior', async (t) => {
+  const { mpv, queue, settings, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next(); // start song-a manually
+  settings.update({ intermissionSeconds: 5, intermissionOnSkip: false });
+
+  await orchestrator.next(); // skip song-a
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b', 'advanced immediately, no intermission');
+});
+
+test('a skip still advances immediately when no intermission is configured, regardless of intermissionOnSkip', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next();
+
+  await orchestrator.next();
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+});
+
+// ---- Global volume/mute (setVolume()/setMuted(), see src/server.js's
+// /api/playback/volume and /mute) ----
+
+test('setVolume()/setMuted() default state, validation, and live application to a currently playing song', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
+  assert.equal(orchestrator.getState().volume, 100);
+  assert.equal(orchestrator.getState().muted, false);
+
+  await assert.rejects(() => orchestrator.setVolume(101), RangeError);
+  await assert.rejects(() => orchestrator.setVolume(-1), RangeError);
+  await assert.rejects(() => orchestrator.setVolume('loud'), RangeError);
+  await assert.rejects(() => orchestrator.setMuted('yes'), RangeError);
+
+  mpv.calls = [];
+  await orchestrator.setVolume(40);
+  assert.deepEqual(volumeCalls(mpv), [40], 'applied immediately to the real song already playing');
+  assert.equal(orchestrator.getState().volume, 40);
+
+  await orchestrator.setMuted(true);
+  assert.deepEqual(volumeCalls(mpv), [40, 0], 'muting applies immediately too');
+  assert.equal(orchestrator.getState().muted, true);
+
+  await orchestrator.setMuted(false);
+  assert.deepEqual(volumeCalls(mpv), [40, 0, 40], 'unmuting restores the chosen volume, not the old default');
+});
+
+test('a chosen volume/mute survives into the next song, replacing the old hardcoded 100 reset', async () => {
+  const { mpv, queue, orchestrator } = setup({ autoAdvance: false });
+  queue.add('song-a');
+  queue.add('song-b');
+  await orchestrator.next();
+  await orchestrator.setVolume(65);
+
+  mpv.calls = [];
+  await orchestrator.next(); // skip song-a
+  endFile(mpv, 'stop');
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  assert.equal(volumeCalls(mpv).at(-1), 65, '#tryAdvance() restores the user\'s chosen volume, not a hardcoded default');
+});
+
+test('global mute silences a real song regardless of the unrelated intermission/idle-screen mute settings', async () => {
+  const { mpv, queue, settings, orchestrator } = setup();
+  settings.update({ idleScreenMuted: true, intermissionMuted: true }); // must NOT affect real playback below
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  mpv.calls = [];
+
+  await orchestrator.setMuted(true);
+  assert.deepEqual(volumeCalls(mpv), [0]);
+});
+
+test('setVolume()/setMuted() apply live while the idle screen is showing, not just once a song loads', async () => {
+  const { mpv, orchestrator } = setup({ autoAdvance: false, idleScreenPath: IDLE_PATH });
+  await orchestrator.initialize(); // empty queue, auto-advance off — falls straight to the idle screen
+  mpv.calls = [];
+
+  await orchestrator.setVolume(30);
+  assert.deepEqual(volumeCalls(mpv), [30]);
+
+  await orchestrator.setMuted(true);
+  assert.deepEqual(volumeCalls(mpv), [30, 0]);
 });
 
 // ---- Stats logging (src/statsLog.js) ----

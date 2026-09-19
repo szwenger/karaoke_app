@@ -217,6 +217,7 @@
       '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 L10 17.5 L19 7"/></svg>',
     remove:
       '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   };
 
   // ---- Browser-only code below; skipped entirely under node:test ----
@@ -245,7 +246,7 @@
 
   const state = {
     queue: [],
-    playback: { speed: 1, keySemitones: 0 },
+    playback: { speed: 1, keySemitones: 0, volume: 100, muted: false },
     settings: {
       restrictQueueControlsToAdmin: false,
       autoAdvance: true,
@@ -322,6 +323,15 @@
   // independent of the queue-controls one.
   function playbackControlsVisible() {
     return state.isAdmin || !state.settings.restrictPlaybackControlsToAdmin;
+  }
+
+  // Same shape again, but for the Speed/Key/Volume slider group (see
+  // src/settings.js's restrictPlaybackSlidersToAdmin) — used both to hide
+  // the whole section for a guest who can't use it (see
+  // updatePlaybackSlidersVisibility) and to decide whether the sliders
+  // themselves are enabled once shown.
+  function playbackSlidersVisible() {
+    return state.isAdmin || !state.settings.restrictPlaybackSlidersToAdmin;
   }
 
   // Same shape again, but for the confirm modal's actual Download button
@@ -529,6 +539,14 @@
     const duplicateGroupId = state.settings.duplicateVersionPicker ? song.duplicateGroupId : null;
     const duplicateAttr = duplicateGroupId ? ` data-duplicate-group-id="${escapeHtml(duplicateGroupId)}"` : '';
     const duplicateBadge = duplicateGroupId ? `<span class="version-badge">${escapeHtml(t('search.multipleVersions'))}</span>` : '';
+    // Narrow carve-out of the read-only library (docs/feedback.md live-test
+    // feedback, 2026-09-20): only songs this app itself downloaded carry
+    // isDownloaded (see GET /api/songs in src/server.js) — admin-only via the
+    // plain .admin-only class, same CSS-driven gate as every other admin
+    // affordance in this app, not a JS conditional here.
+    const editButton = song.isDownloaded
+      ? `<button type="button" class="song-action edit admin-only" data-edit-metadata="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.editMetadata'))}">${ICONS.edit}</button>`
+      : '';
     return `
       <li class="song-item" data-id="${escapeHtml(song.id)}"${duplicateAttr}>
         ${songThumbHtml(song)}
@@ -538,6 +556,7 @@
           ${songDetailsHtml(song, Boolean(duplicateGroupId))}
           ${duplicateBadge}
         </div>
+        ${editButton}
         <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(duplicateGroupId ? t('duplicatePicker.title') : t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`;
   }
@@ -552,6 +571,14 @@
       const li = e.target?.closest?.('.song-item');
       const songId = li?.dataset?.id;
       if (!songId) return;
+      // Edit-metadata action (downloaded songs only, admin-only — see
+      // songItemHtml) takes over the tap instead of the whole-row
+      // add-to-queue behavior below.
+      if (e.target.closest('[data-edit-metadata]')) {
+        const song = state.lastSongs.find((s) => s.id === songId);
+        if (song) openEditSongModal(song);
+        return;
+      }
       // A collapsed duplicate-group representative opens the version picker
       // instead of queueing directly (see openDuplicatePickerModal below) —
       // the actual add-to-queue happens once a specific version is chosen.
@@ -692,6 +719,20 @@
     renderRecoSection('random', body.random);
   }
 
+  // The server side (src/statsLog.js) is live — GET /api/songs/recommendations
+  // recomputes 'hot' fresh from an in-memory play log on every request, no
+  // restart needed. But renderSearchResults() (above) only ever calls
+  // loadRecommendations() once, the moment the panel first becomes visible —
+  // a guest sitting on the empty search tab never sees it update as songs get
+  // played elsewhere during the party. Re-fetch on every real 'nowPlaying'
+  // song change (that's the moment a play gets counted, see
+  // PlaybackOrchestrator#tryAdvance's recordPlay call) while the panel is
+  // actually on screen; a no-op the rest of the time.
+  function refreshRecommendationsIfVisible() {
+    const recoContainer = document.getElementById('search-recommendations');
+    if (recoContainer && !recoContainer.hidden) loadRecommendations();
+  }
+
   function renderRecoSection(key, songs) {
     const section = document.getElementById(`reco-${key}`);
     const list = document.getElementById(`reco-${key}-list`);
@@ -701,6 +742,7 @@
 
   function initSearch() {
     const input = document.getElementById('search-input');
+    const clearButton = document.getElementById('search-clear');
     let debounceTimer = null;
     // Monotonic token, same pattern as duplicatePickerRequestId above — a
     // slower/older query's response can otherwise land after a newer one's
@@ -726,16 +768,25 @@
 
     input.addEventListener('input', () => {
       clearYoutubeResults(); // stale results for the previous query, not this one
+      clearButton.hidden = input.value.length === 0;
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 250);
     });
 
     // type="search" fires this natively on Enter/mobile-keyboard "Go" (and on
-    // the built-in clear-x tap) — skips the debounce wait instead of adding a
-    // manual keydown handler.
+    // the built-in clear-x tap, see #search-input::-webkit-search-cancel-button
+    // in styles.css — stripped in favor of #search-clear below) — skips the
+    // debounce wait instead of adding a manual keydown handler.
     input.addEventListener('search', () => {
+      clearButton.hidden = input.value.length === 0;
       clearTimeout(debounceTimer);
       runSearch();
+    });
+
+    clearButton.addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input')); // reuses the handler above: hides this button, clears stale YouTube results, re-runs the (now empty) search
+      input.focus();
     });
 
     attachAddToQueueHandler('search-results');
@@ -1136,6 +1187,60 @@
     downloadButton.onclick = download;
     cancelButton.onclick = () => {
       if (activeDownloadController) activeDownloadController.abort();
+      modal.hidden = true;
+    };
+  }
+
+  // Narrow carve-out of the read-only library (docs/feedback.md live-test
+  // feedback, 2026-09-20): lets an admin fix a wrong artist/title on a song
+  // this app itself downloaded — see POST
+  // /api/library/downloaded-songs/:id/metadata in src/server.js. Only ever
+  // opened on a song with isDownloaded set (see songItemHtml), so no
+  // separate "is this editable" check here.
+  function openEditSongModal(song) {
+    const modal = document.getElementById('edit-song-modal');
+    const artistInput = document.getElementById('edit-song-artist');
+    const titleInput = document.getElementById('edit-song-title');
+    const error = document.getElementById('edit-song-error');
+    const saveButton = document.getElementById('edit-song-save');
+    const cancelButton = document.getElementById('edit-song-cancel');
+
+    artistInput.value = song.artist || '';
+    titleInput.value = song.title || '';
+    error.hidden = true;
+    saveButton.disabled = false;
+    modal.hidden = false;
+
+    async function save() {
+      const artist = artistInput.value.trim();
+      const title = titleInput.value.trim();
+      if (!artist || !title) {
+        error.textContent = t('youtube.fieldsRequired');
+        error.hidden = false;
+        return;
+      }
+      saveButton.disabled = true;
+      error.hidden = true;
+      try {
+        await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title });
+        modal.hidden = true;
+        showToast(t('toast.metadataUpdated'));
+        // The song's id changed server-side (a renamed file gets a new id,
+        // see the route's own comment) — re-running the current search is
+        // simpler and more correct than trying to patch state.lastSongs in
+        // place. Reuses the input's own 'search' handler (bypasses the
+        // debounce, same as pressing Enter) rather than duplicating its logic.
+        document.getElementById('search-input').dispatchEvent(new Event('search'));
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+      } finally {
+        saveButton.disabled = false;
+      }
+    }
+
+    saveButton.onclick = save;
+    cancelButton.onclick = () => {
       modal.hidden = true;
     };
   }
@@ -2040,17 +2145,26 @@
   function renderPlayback() {
     const speedSlider = document.getElementById('speed-slider');
     const keySlider = document.getElementById('key-slider');
+    const volumeSlider = document.getElementById('volume-slider');
     if (document.activeElement !== speedSlider) speedSlider.value = String(state.playback.speed);
     if (document.activeElement !== keySlider) keySlider.value = String(state.playback.keySemitones);
+    if (document.activeElement !== volumeSlider) volumeSlider.value = String(state.playback.volume);
     document.getElementById('speed-value').textContent = formatSpeed(state.playback.speed);
     document.getElementById('key-value').textContent = formatKey(state.playback.keySemitones);
+    document.getElementById('volume-value').textContent = `${Math.round(state.playback.volume)}%`;
     setRangeFill(speedSlider, { color: '--accent' });
     setRangeFill(keySlider, { centered: true, color: '--accent-2' });
+    setRangeFill(volumeSlider, { color: '--accent' });
+    const muteButton = document.getElementById('mute-button');
+    muteButton.classList.toggle('is-muted', state.playback.muted);
+    muteButton.setAttribute('aria-label', t(state.playback.muted ? 'playback.unmute' : 'playback.mute'));
   }
 
   function initPlayback() {
     const speedSlider = document.getElementById('speed-slider');
     const keySlider = document.getElementById('key-slider');
+    const volumeSlider = document.getElementById('volume-slider');
+    const muteButton = document.getElementById('mute-button');
     const status = document.getElementById('playback-status');
 
     speedSlider.addEventListener('input', () => {
@@ -2060,6 +2174,10 @@
     keySlider.addEventListener('input', () => {
       document.getElementById('key-value').textContent = formatKey(Number(keySlider.value));
       setRangeFill(keySlider, { centered: true, color: '--accent-2' });
+    });
+    volumeSlider.addEventListener('input', () => {
+      document.getElementById('volume-value').textContent = `${volumeSlider.value}%`;
+      setRangeFill(volumeSlider, { color: '--accent' });
     });
 
     speedSlider.addEventListener('change', async () => {
@@ -2079,6 +2197,63 @@
         status.hidden = false;
         status.textContent = err.message;
       }
+    });
+    volumeSlider.addEventListener('change', async () => {
+      try {
+        status.hidden = true;
+        await api('POST', '/api/playback/volume', { volume: Number(volumeSlider.value) });
+      } catch (err) {
+        status.hidden = false;
+        status.textContent = err.message;
+      }
+    });
+    muteButton.addEventListener('click', async () => {
+      try {
+        status.hidden = true;
+        await api('POST', '/api/playback/mute', { muted: !state.playback.muted });
+      } catch (err) {
+        status.hidden = false;
+        status.textContent = err.message;
+      }
+    });
+
+    initPlaybackControlsCollapse();
+  }
+
+  // Collapsible Speed/Key/Volume section (see #playback-controls-toggle) —
+  // a personal, per-device display preference (not a permission), so it
+  // applies to every viewer including guests who can't move the sliders at
+  // all, same localStorage convention as HIDE_THUMBNAILS_KEY/SEARCH_FILTERS_KEY.
+  const PLAYBACK_CONTROLS_COLLAPSED_KEY = 'karaoke.playbackControlsCollapsed';
+
+  function playbackControlsCollapsedLocally() {
+    try {
+      return localStorage.getItem(PLAYBACK_CONTROLS_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function setPlaybackControlsCollapsedLocally(collapsed) {
+    try {
+      if (collapsed) localStorage.setItem(PLAYBACK_CONTROLS_COLLAPSED_KEY, '1');
+      else localStorage.removeItem(PLAYBACK_CONTROLS_COLLAPSED_KEY);
+    } catch {
+      // per-viewer convenience only; fine if it doesn't persist
+    }
+  }
+
+  function applyPlaybackControlsCollapsed(collapsed) {
+    document.getElementById('playback-controls-body').hidden = collapsed;
+    document.getElementById('playback-controls-toggle').setAttribute('aria-expanded', String(!collapsed));
+  }
+
+  function initPlaybackControlsCollapse() {
+    applyPlaybackControlsCollapsed(playbackControlsCollapsedLocally());
+    document.getElementById('playback-controls-toggle').addEventListener('click', () => {
+      const collapsed = !document.getElementById('playback-controls-body').hidden;
+      applyPlaybackControlsCollapsed(collapsed);
+      setPlaybackControlsCollapsedLocally(collapsed);
     });
   }
 
@@ -2154,7 +2329,11 @@
         renderQueue();
         updateQueueEtaUi();
       } else if (msg.type === 'playback') {
-        state.playback = { speed: msg.speed, keySemitones: msg.keySemitones };
+        // Merged, not replaced — volume/muted arrive on the separate
+        // 'nowPlaying' broadcast (see src/playbackOrchestrator.js's
+        // getState(), the source of those two fields) and must survive a
+        // speed/key-only update landing here in between.
+        state.playback = { ...state.playback, speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
       } else if (msg.type === 'settings') {
         // The server broadcasts { type: 'settings', ...settings.getState() } — the
@@ -2171,6 +2350,7 @@
         renderNowPlaying(); // bar/thumbnail visibility depends on this too
         updateAdminSettingsPanel();
         updatePlaybackControlsVisibility();
+        updatePlaybackSlidersVisibility();
         updateDownloadsVisibility();
         updateYoutubeVisibility();
         updateInstallBannerVisibility();
@@ -2194,9 +2374,16 @@
         }
         state.nowPlaying = msg.nowPlaying;
         state.paused = msg.paused;
+        // volume/muted live on PlaybackOrchestrator (this message's source),
+        // not PlaybackController (the 'playback' message above) — merged
+        // into the same state.playback object renderPlayback() reads from,
+        // same reasoning as that handler's own merge.
+        state.playback = { ...state.playback, volume: msg.volume, muted: msg.muted };
+        renderPlayback();
         renderNowPlaying();
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
         updateQueueEtaUi();
+        if (songChanged && msg.nowPlaying) refreshRecommendationsIfVisible();
       }
     });
 
@@ -2262,6 +2449,19 @@
 
   function updatePlaybackControlsVisibility() {
     document.body.classList.toggle('playback-controls-visible', playbackControlsVisible());
+  }
+
+  // Toggles both the whole section's visibility (hidden entirely when
+  // restricted and not admin) and whether the sliders inside it are usable
+  // (enabled whenever the section is visible) — one function so every call
+  // site (admin login/logout, a live settings broadcast) stays in sync.
+  function updatePlaybackSlidersVisibility() {
+    const visible = playbackSlidersVisible();
+    document.body.classList.toggle('playback-sliders-visible', visible);
+    document.getElementById('speed-slider').disabled = !visible;
+    document.getElementById('key-slider').disabled = !visible;
+    document.getElementById('volume-slider').disabled = !visible;
+    document.getElementById('mute-button').disabled = !visible;
   }
 
   function updateDownloadsVisibility() {
@@ -2338,12 +2538,11 @@
     document.body.classList.toggle('is-admin', state.isAdmin);
     const pill = document.getElementById('settings-admin-pill');
     pill.classList.toggle('is-admin', state.isAdmin);
-    document.getElementById('speed-slider').disabled = !state.isAdmin;
-    document.getElementById('key-slider').disabled = !state.isAdmin;
-    // Login/logout changes queueControlsVisible()'s and playbackControlsVisible()'s
-    // results too (admins always see both regardless of their restriction
-    // settings), so re-derive that half of the UI here rather than
-    // duplicating the logic.
+    // Login/logout changes queueControlsVisible()'s/playbackControlsVisible()'s/
+    // playbackSlidersVisible()'s results too (admins always see everything
+    // regardless of their restriction settings), so re-derive that half of
+    // the UI here rather than duplicating the logic.
+    updatePlaybackSlidersVisibility();
     const controlsVisible = queueControlsVisible();
     document.body.classList.toggle('queue-controls-visible', controlsVisible);
     if (sortable) sortable.option('disabled', !controlsVisible);
@@ -2357,6 +2556,8 @@
     'restrict-queue-controls-checkbox': 'restrictQueueControlsToAdmin',
     'auto-advance-checkbox': 'autoAdvance',
     'restrict-playback-controls-checkbox': 'restrictPlaybackControlsToAdmin',
+    'restrict-playback-sliders-checkbox': 'restrictPlaybackSlidersToAdmin',
+    'intermission-on-skip-checkbox': 'intermissionOnSkip',
     'intermission-muted-checkbox': 'intermissionMuted',
     'show-now-playing-bar-checkbox': 'showNowPlayingBar',
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
@@ -2418,6 +2619,7 @@
   function updateSettingsDependencies() {
     const s = state.settings;
     setRowDisabled('intermission-subcard', !s.autoAdvance);
+    setRowDisabled('intermission-on-skip-row', !s.autoAdvance || Number(s.intermissionSeconds) === 0);
     setRowDisabled('intermission-muted-row', !s.autoAdvance || Number(s.intermissionSeconds) === 0);
     setRowDisabled('now-playing-bar-subcard', !s.showNowPlayingBar);
     setRowDisabled('thumbnail-extraction-subcard', !s.thumbnailsEnabled);

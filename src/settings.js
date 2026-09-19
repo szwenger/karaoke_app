@@ -68,6 +68,14 @@ const DEFAULTS = {
   // of). Only takes effect when autoAdvance is also on and the queue
   // actually has a next song — see PlaybackOrchestrator's #startIntermission.
   intermissionSeconds: 0,
+  // Whether an explicit skip (next(), see src/playbackOrchestrator.js) goes
+  // through the configured intermission like a natural end-of-song does,
+  // instead of cutting straight to the next song — explicit request. Only
+  // matters when intermissionSeconds > 0; with the default 0 there's no
+  // intermission for either path to go through anyway. Default on, since
+  // that's the actual behavior asked for; an admin can flip it back to the
+  // original instant-skip.
+  intermissionOnSkip: true,
   // Silences the idle screen's baked-in ambient audio bed (see AMBIENT_VOLUME
   // in src/idleScreen.js) during an intermission instead of fading it in/out
   // — the bed itself is muxed into the idle video at bake time and isn't
@@ -219,6 +227,22 @@ const DEFAULTS = {
   // manual admin drag-reorder (Queue#reorder) is completely unaffected by
   // this setting, by design.
   queueOrderMode: 'fifo',
+  // Groups Speed/Key/Volume in the queue screen behind one restriction,
+  // replacing the previous unconditional "speed/key are always admin-only,
+  // guests just see them disabled" behavior — explicit request: a guest who
+  // can't use them shouldn't see a dead control at all. Default true, since
+  // that matches the real behavior these controls already had before this
+  // flag existed (nothing opens up by default just because this flag was
+  // added). Volume joins the same gate at launch, no separate flag.
+  restrictPlaybackSlidersToAdmin: true,
+  // Small "scan to join" QR badge in a screen corner while a real song is
+  // playing (docs/feedback.md live-test feedback, 2026-09-20) — the baked
+  // idle-screen QR only ever shows while nothing's playing, so late arrivals
+  // during a song previously had nothing to scan until the next intermission.
+  // New UI surface with a real (if small) on-screen footprint during actual
+  // performances, so it defaults off like every other opt-in reveal flag in
+  // this file, e.g. showRecommendations/catalogueEnabled above.
+  showJoinQrDuringPlayback: false,
 };
 
 const VALIDATORS = {
@@ -233,6 +257,7 @@ const VALIDATORS = {
   installBannerEnabled: (v) => typeof v === 'boolean',
   idleOverlayTemplate: (v) => v === 'rich' || v === 'minimal',
   intermissionSeconds: (v) => Number.isInteger(v) && v >= 0 && v <= 30,
+  intermissionOnSkip: (v) => typeof v === 'boolean',
   intermissionMuted: (v) => typeof v === 'boolean',
   idleScreenMuted: (v) => typeof v === 'boolean',
   singerIdentityDisplay: (v) => v === 'off' || v === 'name' || v === 'avatar' || v === 'both',
@@ -258,6 +283,8 @@ const VALIDATORS = {
   catalogueEnabled: (v) => typeof v === 'boolean',
   searchFiltersEnabled: (v) => typeof v === 'boolean',
   queueOrderMode: (v) => v === 'fifo' || v === 'round-robin',
+  restrictPlaybackSlidersToAdmin: (v) => typeof v === 'boolean',
+  showJoinQrDuringPlayback: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

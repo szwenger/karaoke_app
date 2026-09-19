@@ -17,8 +17,9 @@ const { AdminAuth } = require('../src/auth');
 const { Settings } = require('../src/settings');
 const { StatsLog, loadStatsLog } = require('../src/statsLog');
 const { CustomModePresets } = require('../src/modePresets');
+const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -32,7 +33,7 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets);
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -227,6 +228,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       installBannerEnabled: false,
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
+      intermissionOnSkip: true,
       intermissionMuted: false,
       idleScreenMuted: false,
       singerIdentityDisplay: 'off',
@@ -252,8 +254,10 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       catalogueEnabled: false,
       searchFiltersEnabled: false,
       queueOrderMode: 'fifo',
+      restrictPlaybackSlidersToAdmin: true,
+      showJoinQrDuringPlayback: false,
     });
-    assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false });
+    assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false, volume: 100, muted: false });
 
     await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
     await inbox.waitFor(5);
@@ -294,6 +298,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       installBannerEnabled: false,
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
+      intermissionOnSkip: true,
       intermissionMuted: false,
       idleScreenMuted: false,
       singerIdentityDisplay: 'off',
@@ -319,6 +324,8 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       catalogueEnabled: false,
       searchFiltersEnabled: false,
       queueOrderMode: 'fifo',
+      restrictPlaybackSlidersToAdmin: true,
+      showJoinQrDuringPlayback: false,
     });
 
     ws.close();
@@ -410,6 +417,56 @@ test('DELETE /api/modes/:id removes a custom preset, requires admin, and 404s fo
   }
 });
 
+test('speed/key/volume/mute are gated by restrictPlaybackSlidersToAdmin (default true, unlike restrictPlaybackControlsToAdmin)', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const noToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 });
+    assert.equal(noToken.status, 401, 'restricted by default, same as speed/key always were before this setting existed');
+
+    const withToken = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 1.2 }, { token });
+    assert.equal(withToken.status, 503, 'past the auth gate, fails at the (absent) mpv step instead — no fake mpv wired in this test');
+
+    const volNoToken = await request(baseUrl, 'POST', '/api/playback/volume', { volume: 50 });
+    assert.equal(volNoToken.status, 401);
+    const muteNoToken = await request(baseUrl, 'POST', '/api/playback/mute', { muted: true });
+    assert.equal(muteNoToken.status, 401);
+
+    await request(baseUrl, 'POST', '/api/settings', { restrictPlaybackSlidersToAdmin: false }, { token });
+    const volOpen = await request(baseUrl, 'POST', '/api/playback/volume', { volume: 50 }, {});
+    assert.equal(volOpen.status, 200, 'opened up once the admin turns the restriction off');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/playback/volume and /mute validate input and roundtrip through GET /api/playback', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const badVolume = await request(baseUrl, 'POST', '/api/playback/volume', { volume: 150 }, { token });
+    assert.equal(badVolume.status, 400);
+    const badMute = await request(baseUrl, 'POST', '/api/playback/mute', { muted: 'yes' }, { token });
+    assert.equal(badMute.status, 400);
+
+    const volRes = await request(baseUrl, 'POST', '/api/playback/volume', { volume: 40 }, { token });
+    assert.equal(volRes.status, 200);
+    assert.equal(volRes.json().volume, 40);
+
+    const muteRes = await request(baseUrl, 'POST', '/api/playback/mute', { muted: true }, { token });
+    assert.equal(muteRes.status, 200);
+    assert.equal(muteRes.json().muted, true);
+
+    const getRes = await request(baseUrl, 'GET', '/api/playback');
+    assert.equal(getRes.json().volume, 40);
+    assert.equal(getRes.json().muted, true);
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('playback endpoints: state roundtrip, validation, and mpv-unavailable handling', async () => {
   const calls = [];
   const fakeMpv = {
@@ -435,7 +492,7 @@ test('playback endpoints: state roundtrip, validation, and mpv-unavailable handl
     assert.deepEqual(keyRes.json(), { speed: 1.5, keySemitones: -3 });
 
     const getRes = await request(baseUrl, 'GET', '/api/playback');
-    assert.deepEqual(getRes.json(), { speed: 1.5, keySemitones: -3, nowPlaying: null, paused: false });
+    assert.deepEqual(getRes.json(), { speed: 1.5, keySemitones: -3, nowPlaying: null, paused: false, volume: 100, muted: false });
 
     const badRes = await request(baseUrl, 'POST', '/api/playback/speed', { speed: 99 }, { token });
     assert.equal(badRes.status, 400);
@@ -787,6 +844,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       installBannerEnabled: false,
       idleOverlayTemplate: 'rich',
       intermissionSeconds: 0,
+      intermissionOnSkip: true,
       intermissionMuted: false,
       idleScreenMuted: false,
       singerIdentityDisplay: 'off',
@@ -812,6 +870,8 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       catalogueEnabled: false,
       searchFiltersEnabled: false,
       queueOrderMode: 'fifo',
+      restrictPlaybackSlidersToAdmin: true,
+      showJoinQrDuringPlayback: false,
     };
 
     // GET /api/settings is public.
@@ -1254,6 +1314,55 @@ test('GET /api/youtube/search reports ytDlpAvailable: false when yt-dlp is missi
   }
 });
 
+test('GET /api/youtube/search filters out videos already downloaded through this app\'s own fallback', async () => {
+  const youtubeDeps = {
+    searchYoutube: async () => [
+      { videoId: 'already-downloaded', title: 'Old Song', channel: 'x', duration: 200, thumbnailUrl: null },
+      { videoId: 'new-one', title: 'New Song', channel: 'x', duration: 200, thumbnailUrl: null },
+    ],
+    checkYtDlpAvailable: async () => true,
+  };
+  const downloadedVideos = new DownloadedVideoIds(['already-downloaded']);
+  const { server, baseUrl } = await startServer({ youtubeDeps, downloadedVideos });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/search?q=x');
+    assert.deepEqual(res.json().results.map((r) => r.videoId), ['new-one']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/youtube/download records the video id, so a later search filters it out', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-archive-'));
+  try {
+    const idsPath = path.join(dir, 'ids.json');
+    const downloadedVideos = new DownloadedVideoIds([], idsPath);
+    const youtubeDeps = {
+      mediaDir: dir,
+      searchYoutube: async () => [{ videoId: 'abc', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: null }],
+      checkYtDlpAvailable: async () => true,
+      downloadYoutubeVideo: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 225, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ youtubeDeps, downloadedVideos });
+    try {
+      const before = await request(baseUrl, 'GET', '/api/youtube/search?q=take+on+me');
+      assert.deepEqual(before.json().results.map((r) => r.videoId), ['abc']);
+
+      const downloadRes = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(downloadRes.status, 201);
+      assert.equal(downloadedVideos.has('abc'), true);
+
+      const after = await request(baseUrl, 'GET', '/api/youtube/search?q=take+on+me');
+      assert.deepEqual(after.json().results, []);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET /api/youtube/search 404s when youtubeDownloadsEnabled is false, the full kill switch', async () => {
   const settings = new Settings();
   settings.update({ youtubeDownloadsEnabled: false });
@@ -1399,6 +1508,149 @@ test('POST /api/youtube/download falls back to a "YouTube" subfolder when no cha
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Narrow carve-out of "no song-library editing UI" (docs/feedback.md
+// live-test feedback, 2026-09-20): fixing a wrong artist/title on a song
+// THIS app downloaded, never a scanned library file. Reuses the exact
+// download-route fixture shape above (real temp dir, a fake
+// downloadYoutubeVideo that writes a real file so fs.rename has something
+// real to rename) so the edited song is a genuine downloaded file on disk.
+async function downloadFixture(overrides = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-edit-'));
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({
+    adminAuth,
+    youtubeDeps: {
+      mediaDir: dir,
+      downloadYoutubeVideo: async (videoId, outPath) => {
+        await fs.writeFile(outPath, 'fake video data');
+        return true;
+      },
+      applyMetadataTags: async () => true,
+      lookupRecording: async () => null,
+      probe: async () => ({}),
+      ...overrides,
+    },
+  });
+  const downloadRes = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a-ha', title: 'Take on Me' }, { token });
+  return { dir, server, baseUrl, token, song: downloadRes.json().song };
+}
+
+test('POST /api/library/downloaded-songs/:id/metadata renames the file and re-indexes it under a new id', async () => {
+  const { dir, server, baseUrl, token, song } = await downloadFixture();
+  try {
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Corrected)' }, { token });
+    assert.equal(res.status, 200);
+    const updated = res.json().song;
+    assert.equal(updated.artist, 'a-ha');
+    assert.equal(updated.title, 'Take On Me (Corrected)');
+    assert.notEqual(updated.id, song.id); // renamed file -> new relative path -> new id
+
+    const files = await fs.readdir(path.join(dir, 'karaoke_app-downloads', 'YouTube'));
+    assert.deepEqual(files, ['a-ha - Take On Me (Corrected).mp4']);
+
+    const listing = (await request(baseUrl, 'GET', '/api/songs')).json();
+    assert.equal(listing.some((s) => s.id === song.id), false); // old id gone
+    assert.equal(listing.find((s) => s.id === updated.id)?.title, 'Take On Me (Corrected)');
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata prunes a queued reference to the old id', async () => {
+  const { dir, server, baseUrl, token, song } = await downloadFixture();
+  try {
+    const queueRes = await request(baseUrl, 'POST', '/api/queue', { songId: song.id });
+    assert.equal(queueRes.status, 201);
+
+    await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Fixed)' }, { token });
+
+    const queueAfter = (await request(baseUrl, 'GET', '/api/queue')).json();
+    assert.equal(queueAfter.length, 0);
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata 403s for a scanned (non-downloaded) song', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const songIndex = new SongIndex([{ id: 'scanned-1', title: 'Old Title', artist: 'Old Artist', filePath: 'D:\\Karaoke\\Old Artist - Old Title.mp4' }]);
+  const { server, baseUrl } = await startServer({ adminAuth, songIndex });
+  try {
+    const res = await request(baseUrl, 'POST', '/api/library/downloaded-songs/scanned-1/metadata', { artist: 'New', title: 'New' }, { token });
+    assert.equal(res.status, 403);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata 404s for an unknown song id', async () => {
+  const adminAuth = new AdminAuth('1234');
+  const token = adminAuth.login('1234');
+  const { server, baseUrl } = await startServer({ adminAuth });
+  try {
+    const res = await request(baseUrl, 'POST', '/api/library/downloaded-songs/nope/metadata', { artist: 'a', title: 'b' }, { token });
+    assert.equal(res.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata requires both artist and title', async () => {
+  const { dir, server, baseUrl, token, song } = await downloadFixture();
+  try {
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: '', title: 'x' }, { token });
+    assert.equal(res.status, 400);
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata requires admin auth', async () => {
+  const { dir, server, baseUrl, song } = await downloadFixture();
+  try {
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a', title: 'b' });
+    assert.equal(res.status, 401);
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata 409s when the target filename already belongs to a different song', async () => {
+  const { dir, server, baseUrl, token, song } = await downloadFixture();
+  try {
+    // A second real download that will collide with the rename target below.
+    const secondRes = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v2', artist: 'Someone', title: 'Else' }, { token });
+    assert.equal(secondRes.status, 201);
+
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'Someone', title: 'Else' }, { token });
+    assert.equal(res.status, 409);
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET /api/songs marks a downloaded song as isDownloaded and a scanned one as not', async () => {
+  const songIndex = new SongIndex([
+    { id: 'dl-1', title: 'Downloaded Song', artist: 'X', filePath: 'D:\\Karaoke\\karaoke_app-downloads\\YouTube\\X - Downloaded Song.mp4' },
+    { id: 'scan-1', title: 'Scanned Song', artist: 'Y', filePath: 'D:\\Karaoke\\Y - Scanned Song.mp4' },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const results = (await request(baseUrl, 'GET', '/api/songs')).json();
+    assert.equal(results.find((s) => s.id === 'dl-1').isDownloaded, true);
+    assert.equal(results.find((s) => s.id === 'scan-1').isDownloaded, false);
+  } finally {
+    closeServer(server);
   }
 });
 
