@@ -1,5 +1,6 @@
 const path = require('node:path');
-const { WIDTH, HEIGHT, computeQrLayout } = require('./idleScreen');
+const QRCode = require('qrcode');
+const { WIDTH, HEIGHT, computeQrLayout, QR_COLUMN_X } = require('./idleScreen');
 
 // Real committed font files (see assets/fonts/), not a live Google Fonts
 // fetch — this app is designed to run on an offline LAN hotspot with no
@@ -87,6 +88,25 @@ function panelHeightCapStyle(qr = {}) {
   return `.panel{ max-height:${maxHeight}px; overflow:hidden; }`;
 }
 
+// Caps the right-side "coming up" list (see renderRichOverlayHtml's
+// `.side-panel`, added so the panel's own next-up headline no longer has to
+// share space with the rest of the queue — see CLAUDE.md's "Next up" list).
+// It shares the QR column's own x-range in the single-QR layout (the QR sits
+// vertically centered there — see QR_COLUMN_X below), so unlike
+// panelHeightCapStyle above (which only ever worries about a dual-QR's
+// bottom-left corner), this list needs a height cap in EVERY qr
+// configuration: whichever single QR is present sits right in this same
+// column, and even in dual-QR mode the bottom-right WiFi QR is still in it.
+function sideListHeightCapStyle(qr = {}) {
+  const { hasAppQr = true, hasWifiQr = false } = qr;
+  const layout = computeQrLayout({ hasAppQr, hasWifiQr });
+  const obstruction = hasAppQr && hasWifiQr ? layout.wifi : layout.app || layout.wifi;
+  const panelTop = 140; // must match .side-panel{top} below
+  const gap = 24;
+  const maxHeight = qrCaptionTop(obstruction, layout) - panelTop - gap;
+  return `.side-panel{ max-height:${maxHeight}px; overflow:hidden; }`;
+}
+
 // Shared page skeleton: transparent body (composited over the real mpv
 // background video, not a page background of its own — see
 // src/idleOverlay.js's omitBackground:true screenshot). The panel occupies a
@@ -133,13 +153,16 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     .headline{ margin:0; font-family:'Unbounded',sans-serif; font-weight:800; font-size:64px; line-height:1.05; color:${COLORS.text}; }
     .headline .who{ color:${COLORS.accent}; }
     .subline{ margin:8px 0 0; font-family:'Unbounded',sans-serif; font-weight:500; font-size:28px; color:${COLORS.textDim}; }
-    .queue{ list-style:none; margin:28px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; }
+    .side-panel{ position:absolute; top:140px; right:96px; width:520px; }
+    .side-label{ margin:0 0 14px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.accent}; }
+    .queue{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:12px; }
     .queue li{ display:flex; align-items:baseline; gap:16px; font-size:20px; color:${COLORS.textDim}; }
     .queue .pos{ font-family:'Space Mono',monospace; font-size:16px; color:${COLORS.textFaint}; width:28px; flex-shrink:0; }
     .queue .who{ font-weight:700; color:${COLORS.text}; }
     .queue .what{ color:${COLORS.textFaint}; }
     .empty{ font-family:'Unbounded',sans-serif; font-weight:600; font-size:34px; color:${COLORS.textDim}; }
     ${panelHeightCapStyle(qr)}
+    ${sideListHeightCapStyle(qr)}
   `;
 
   const pill = `<div class="pill"><span class="dot"></span>${connectedCount} connected</div>`;
@@ -153,6 +176,14 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     );
   }
 
+  // `upcoming` is already capped to the next song plus 5 more (see
+  // PlaybackOrchestrator#renderOverlay's `.slice(0, 6)`) — `rest` here is
+  // never more than 5. Previously rendered as a list right under the
+  // headline, which routinely got clipped a few rows in on a real screen
+  // (no room left below the headline/subline); moved to its own right-side
+  // panel, same top alignment as the "Up next" eyebrow, so it has the whole
+  // right side of the screen to itself instead of fighting the headline for
+  // vertical space.
   const [next, ...rest] = upcoming;
   const nextWho = next.addedBy ? `<span class="who">${escapeHtml(next.addedBy)}</span><br>` : '';
   const restHtml = rest
@@ -162,6 +193,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
       }<span class="what">${escapeHtml(item.title)}${item.artist ? ` — ${escapeHtml(item.artist)}` : ''}</span></li>`,
     )
     .join('');
+  const sidePanel = restHtml ? `<div class="side-panel"><p class="side-label">Coming up</p><ol class="queue">${restHtml}</ol></div>` : '';
 
   return page(
     `<div class="panel">
@@ -169,8 +201,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
       <p class="eyebrow" style="margin-top:24px;">Up next</p>
       <h1 class="headline">${nextWho}${escapeHtml(next.title)}</h1>
       ${next.artist ? `<p class="subline">${escapeHtml(next.artist)}</p>` : ''}
-      ${restHtml ? `<ol class="queue">${restHtml}</ol>` : ''}
-    </div>${pill}${qrCaptions}`,
+    </div>${sidePanel}${pill}${qrCaptions}`,
     style,
   );
 }
@@ -210,4 +241,63 @@ function renderMinimalOverlayHtml({ connectedCount, upcoming, qr }) {
   return page(`<div class="panel"><p class="label">Up next</p><ol class="list">${items}</ol></div>${count}${qrCaptions}`, style);
 }
 
-module.exports = { renderRichOverlayHtml, renderMinimalOverlayHtml, renderQrCaptions, escapeHtml, WIDTH, HEIGHT };
+// Mirrors idleScreen.js's QR_DARK_COLOR/QR_CARD_COLOR by eye, not shared
+// code — same convention as COLORS above (that file's QR pipeline can never
+// depend on this one, or on Chromium at all, so there's nothing to import).
+const QR_MODULE_COLOR = '#20222b';
+const QR_CARD_COLOR = '#f4f2fa';
+const CORNER_QR_SIZE = 152;
+const CORNER_QR_MARGIN = 48;
+
+// Small "scan to join" badge shown in a screen corner while a real song is
+// playing (settings.showJoinQrDuringPlayback) — the baked idle-screen QR
+// (idleScreen.js) never shows here since the actual karaoke video is on
+// screen, not the idle background, so this generates its own QR straight
+// into the overlay instead of depending on that baked asset.
+// QRCode.create() is synchronous (unlike toDataURL/toFile — it only builds
+// the module matrix, no file/canvas I/O), so this fits the same plain
+// synchronous-template shape as renderRichOverlayHtml/renderMinimalOverlayHtml
+// rather than needing #renderOverlay() to go async-within-async just for
+// this one case. errorCorrectionLevel 'H' (~30% redundancy) leaves enough
+// headroom for the centered join badge below without the code becoming
+// unscannable — confirmed against the same "H tolerates a small centered
+// logo" technique most QR-with-logo generators use.
+function renderQrSvg(url) {
+  const qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
+  const { size, data } = qr.modules;
+  let rects = '';
+  for (let row = 0; row < size; row += 1) {
+    for (let col = 0; col < size; col += 1) {
+      if (data[row * size + col]) rects += `<rect x="${col}" y="${row}" width="1" height="1"/>`;
+    }
+  }
+  return `<svg viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><g fill="${QR_MODULE_COLOR}">${rects}</g></svg>`;
+}
+
+// No caption/description line by design (explicit request) — unlike the
+// idle screen's QR, there's no room to spare on top of a real performance,
+// and "what this is" is obvious enough from the badge's own join icon.
+function renderPlaybackJoinQrHtml({ url }) {
+  if (!url) return null; // no known join URL (e.g. LAN IP never resolved) — nothing to render
+  const badgeSize = Math.round(CORNER_QR_SIZE * 0.34);
+  const style = `
+    .join-qr-card{ position:absolute; right:${CORNER_QR_MARGIN}px; bottom:${CORNER_QR_MARGIN}px; width:${CORNER_QR_SIZE}px; height:${CORNER_QR_SIZE}px; padding:14px; border-radius:22px; background:${QR_CARD_COLOR}; box-shadow:0 10px 24px -8px rgba(0,0,0,.45); }
+    .join-qr-card svg{ display:block; width:100%; height:100%; }
+    .join-qr-badge{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:${badgeSize}px; height:${badgeSize}px; border-radius:50%; background:${COLORS.accent}; box-shadow:0 0 0 4px ${QR_CARD_COLOR}; display:flex; align-items:center; justify-content:center; }
+  `;
+  // A simple "play/join" triangle — the same shape used for the rest of
+  // this app's play affordances, so it reads as "join in" rather than
+  // needing its own bespoke icon.
+  const icon = `<svg width="${Math.round(badgeSize * 0.42)}" height="${Math.round(badgeSize * 0.42)}" viewBox="0 0 24 24"><path fill="${QR_CARD_COLOR}" d="M6 4l14 8-14 8V4z"/></svg>`;
+  return page(`<div class="join-qr-card">${renderQrSvg(url)}<div class="join-qr-badge">${icon}</div></div>`, style);
+}
+
+module.exports = {
+  renderRichOverlayHtml,
+  renderMinimalOverlayHtml,
+  renderPlaybackJoinQrHtml,
+  renderQrCaptions,
+  escapeHtml,
+  WIDTH,
+  HEIGHT,
+};

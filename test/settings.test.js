@@ -14,6 +14,7 @@ const DEFAULT_STATE = {
   installBannerEnabled: false,
   idleOverlayTemplate: 'rich',
   intermissionSeconds: 0,
+  intermissionOnSkip: true,
   intermissionMuted: false,
   idleScreenMuted: false,
   singerIdentityDisplay: 'off',
@@ -39,6 +40,8 @@ const DEFAULT_STATE = {
   catalogueEnabled: false,
   searchFiltersEnabled: false,
   queueOrderMode: 'fifo',
+  restrictPlaybackSlidersToAdmin: true,
+  showJoinQrDuringPlayback: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

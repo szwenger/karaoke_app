@@ -124,6 +124,18 @@ unpopulated `Queue.add(songId, addedBy)` field — no guest-identity feature exi
 Deliberately no ETA/countdown — nothing is playing yet on the idle screen so "starts in Xs"
 isn't a real number here.
 
+**Rich template's right-side "coming up" list**: the rest of the queue (positions 2-6, the
+data layer already caps at 6 total via `.slice(0, 6)` in `#renderOverlay`) used to render as
+a list right under the "up next" headline — real screenshots showed it routinely clipped a
+few rows in, since the headline/subline left little vertical room. Moved to its own
+`.side-panel`, top-aligned with the "Up next" eyebrow on the right side of the screen instead
+of fighting the headline for space. Height-capped the same way the left panel already caps
+itself against a dual-QR's bottom-left corner (`sideListHeightCapStyle`, mirroring
+`panelHeightCapStyle`) — but unlike that one, this cap applies in *every* QR configuration,
+not just dual-QR: a single QR sits vertically centered in this same right-hand column, so the
+list needs clearance from it regardless. Minimal template intentionally left alone (still one
+flat, `slice(0, 5)`-capped list) — it's meant to stay the plain, no-decoration option.
+
 **Debounced** (`OVERLAY_REFRESH_DEBOUNCE_MS = 400`, trailing `setTimeout`) — a render is a
 real headless-browser screenshot, not free. Refreshes on queue change, settings change
 (covers template switching), connected-count change, or first entering idle — all gated on

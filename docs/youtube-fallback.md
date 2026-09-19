@@ -208,6 +208,22 @@ Frontend-only, no new routes. Already-in-queue (search tap-to-add) gated by
 exact match after normalizing case/punctuation/diacritics against the existing
 `GET /api/songs?q=` results (deliberately not fuzzy — candidates are already Fuse-narrowed).
 
+## Already-downloaded video-id filter (2026-09-19)
+
+`src/downloadedVideoIds.js`'s `DownloadedVideoIds` tracks every video ID this app's own
+fallback has downloaded (same in-memory-plus-fs-backing shape as `src/modePresets.js`'s
+`CustomModePresets`, persisted to `data/youtube-downloaded-ids.json`). `GET /api/youtube/search`
+filters its results against it before responding, and `POST /api/youtube/download` records the
+id on success — always on, no settings flag, same reasoning as the exact-match "Duplicate
+detection" above: it only ever helps, there's no heuristic to misfire.
+
+Deliberately scoped to what *this app* has downloaded, not any external `yt-dlp
+--download-archive` a channel folder might already have from a separate, manual bulk-download
+process (e.g. an entire channel ripped ahead of time outside this app). Wiring an external
+archive file in would need knowing where each one lives per channel, and this app's own
+`searchYoutube()` isn't channel-scoped at all — it's a plain `ytsearchN:<query>` across all of
+YouTube — so there's no existing per-channel concept to hang that on.
+
 ## Duplicate-version detection + picker (2026-09-15)
 
 Full design: `docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md`.

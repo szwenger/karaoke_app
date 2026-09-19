@@ -96,6 +96,17 @@
   box-sizing: border-box;
 }
 
+html {
+  /* Installed PWAs use a translucent status bar (see index.html's
+     apple-mobile-web-app-status-bar-style) that blurs whatever's behind it.
+     iOS reveals the *html* background (not body's) during top overscroll —
+     if it's unset that blur shows a mismatched white/transparent strip
+     under the status bar. Match body's bg so the blur is invisible, and
+     kill the bounce so that region can never be revealed at all. */
+  background: var(--bg);
+  overscroll-behavior-y: none;
+}
+
 body {
   margin: 0;
   /* iOS (esp. installed/standalone PWAs) leaves a gap below a fixed
@@ -110,6 +121,7 @@ body {
   color: var(--text);
   font-family: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   padding-bottom: 2rem;
+  overscroll-behavior-y: none;
 }
 
 code, .mono {
@@ -1398,6 +1410,31 @@ main {
   color: var(--text-dim);
 }
 
+/* Same font color as the field's other icons (search glass, filter toggle),
+   sized a touch smaller since an X reads bigger than a glyph of the same
+   box size. Same [hidden]-override pattern as #search-filter-toggle[hidden]
+   below — a class setting its own `display` beats the UA [hidden] rule, see
+   CLAUDE.md's frontend-notes entry. */
+.search-clear {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+#search-clear[hidden] {
+  display: none;
+}
+
 /* Sits inside the .search-field pill itself (far right, after the input),
    not as a standalone header icon-button — transparent/no-shadow so it
    doesn't look like a second button floating inside the pill. */
@@ -2161,6 +2198,31 @@ body.downloads-visible .downloads-only {
   box-shadow: none;
 }
 
+/* Secondary/admin action, not the primary add CTA — same muted treatment as
+   .song-action.remove, smaller since it's not the row's main affordance. */
+.song-action.edit {
+  width: 2rem;
+  height: 2rem;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  box-shadow: none;
+}
+
+/* .song-action's own `display: inline-flex` (above) ties in specificity with
+   the shared .admin-only rule (both single-class selectors) and comes later
+   in the file, so it silently wins the cascade and shows this to guests too
+   — confirmed live with a real headless-browser check, not just reasoned
+   about (same class of bug as CLAUDE.md's [hidden]-vs-own-display note).
+   This 3-class combo selector outranks both, so it's the one actually in
+   effect regardless of source order. */
+.song-action.edit.admin-only {
+  display: none;
+}
+
+body.is-admin .song-action.edit.admin-only {
+  display: inline-flex;
+}
+
 .now-playing-item {
   position: relative;
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
@@ -2272,6 +2334,20 @@ body .playback-controls-only {
 
 body.playback-controls-visible .playback-controls-only {
   display: flex;
+}
+
+/* Speed/Key/Volume (see src/settings.js's restrictPlaybackSlidersToAdmin) —
+   a separate class/body-class pair from .playback-controls-only above, not
+   reused: that one's `display: flex` on toggle would break this block's own
+   layout (a plain stacked div, not a flex row). Whole section hidden
+   entirely for a guest who can't use it, not just disabled — see
+   updateAdminUI() in app.js. */
+body .playback-sliders-only {
+  display: none;
+}
+
+body.playback-sliders-visible .playback-sliders-only {
+  display: block;
 }
 
 .icon-button:disabled {
@@ -2424,6 +2500,67 @@ body.now-playing-bar-visible .toast {
   color: var(--text);
   letter-spacing: normal;
   text-transform: none;
+}
+
+.control-label-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.control-icon {
+  flex-shrink: 0;
+}
+
+/* Speed/Key/Volume, collapsible: a header button toggles #playback-controls-body's
+   [hidden] — a personal per-device preference (see PLAYBACK_CONTROLS_COLLAPSED_KEY
+   in app.js), independent of who can actually use the sliders underneath. */
+.playback-controls-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  margin-bottom: 1rem;
+  font-family: "Space Mono", monospace;
+  font-weight: 700;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.playback-controls-toggle .chevron-icon {
+  transition: transform 0.15s ease;
+}
+
+.playback-controls-toggle[aria-expanded="false"] .chevron-icon {
+  transform: rotate(-90deg);
+}
+
+.volume-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.volume-row input[type="range"] {
+  flex: 1;
+}
+
+#mute-icon-muted {
+  display: none;
+}
+
+#mute-button.is-muted #mute-icon-unmuted {
+  display: none;
+}
+
+#mute-button.is-muted #mute-icon-muted {
+  display: inline;
 }
 
 /* Custom filled track: --fill-start/--fill-end (0-100, set from JS on

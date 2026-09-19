@@ -20,6 +20,7 @@ const { loadConfig, resolveChannelParserRules } = require('./config');
 const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
+const { DownloadedVideoIds } = require('./downloadedVideoIds');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -32,6 +33,8 @@ const {
   resolveDownloadsRoot,
   sanitizeFilenameComponent,
   stripYoutubeNoiseSuffix,
+  DOWNLOADS_DIRNAME,
+  APP_LOCAL_MEDIA_ROOT,
 } = require('./youtube');
 const { lookupRecording, fetchCoverArt } = require('./musicbrainz');
 const { lookupTrack: lookupYandexTrack } = require('./yandexMusic');
@@ -46,6 +49,41 @@ const PORT = process.env.PORT || 3000;
 // session fires no 'close' event at all, so with zero traffic the client
 // would otherwise wait forever). See attachWebSocketServer() below.
 const HEARTBEAT_INTERVAL_MS = 15_000;
+
+// A song counts as "downloaded" if its file sits anywhere under a
+// karaoke_app-downloads folder — true regardless of which root it landed
+// under (a real MEDIA_DIR, or the APP_LOCAL_MEDIA_ROOT fallback used when
+// MEDIA_DIR is unset/unreachable, see src/youtube.js's resolveDownloadsRoot),
+// so this needs no mediaDir/effectiveMediaDir of its own to check against.
+// Used to scope the metadata-edit feature below to exactly what
+// docs/feedback.md's live-test feedback asked for: downloaded songs only,
+// never the read-only scanned library (see CLAUDE.md's "Explicitly out of
+// scope" — "no song-library editing UI, index is read-only").
+function isDownloadedSongPath(filePath) {
+  // Guards against test fixtures/edge cases with no filePath at all (real
+  // scanned/downloaded songs always have one) — never a real 500 over what's
+  // just a display flag.
+  return typeof filePath === 'string' && filePath.split(path.sep).includes(DOWNLOADS_DIRNAME);
+}
+
+function isPathInside(root, filePath) {
+  const rel = path.relative(root, filePath);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+// A downloaded song's file lives under either the real mediaDir or the
+// APP_LOCAL_MEDIA_ROOT fallback (see src/youtube.js's resolveDownloadsRoot),
+// whichever was reachable at download time — that can differ from which one
+// is reachable *now* (e.g. a library drive reconnected since), so this picks
+// whichever root the file is actually under today rather than re-deriving it
+// from current mediaDir reachability the way a fresh download does. Getting
+// this wrong would feed buildSongRecord a bogus mediaDir, producing a
+// "../"-laden relative path and a broken/inconsistent song id.
+function resolveMediaRootForDownloadedPath(filePath, mediaDir) {
+  if (mediaDir && isPathInside(mediaDir, filePath)) return mediaDir;
+  if (isPathInside(APP_LOCAL_MEDIA_ROOT, filePath)) return APP_LOCAL_MEDIA_ROOT;
+  return mediaDir || APP_LOCAL_MEDIA_ROOT; // not expected for a real downloaded song; safe fallback
+}
 
 // Queue items only store an opaque songId (see src/queue.js — it doesn't
 // know about songs on purpose). Clients need title/artist to display
@@ -106,12 +144,13 @@ function pickRandomSongs(allSongs, limit) {
 }
 
 // Generic "admin-gated only if a settings flag says so" middleware factory —
-// used for both queue controls (restrictQueueControlsToAdmin) and playback
-// controls (restrictPlaybackControlsToAdmin, play/pause/next). Both default
+// used for queue controls (restrictQueueControlsToAdmin), playback controls
+// (restrictPlaybackControlsToAdmin, play/pause/next), and the Speed/Key/
+// Volume slider group (restrictPlaybackSlidersToAdmin). The first two default
 // to open (see src/settings.js) per explicit request: everyone can use them
 // by default, and an admin can lock either down independently, not the other
-// way around. Speed/key stay unconditionally admin-only; neither setting
-// applies to them (not asked for).
+// way around. The slider group defaults the other way (restricted) since
+// that matches its pre-existing hardcoded-admin-only behavior.
 function conditionalAdmin(adminAuth, settings, settingKey) {
   const requireAdmin = adminAuth.middleware();
   return (req, res, next) => {
@@ -202,6 +241,7 @@ function createApp(
   youtubeDeps = {},
   statsLog = new StatsLog(),
   modePresets = new CustomModePresets(),
+  downloadedVideos = new DownloadedVideoIds(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -224,6 +264,14 @@ function createApp(
   const requireAdminForQueueControls = conditionalAdmin(adminAuth, settings, 'restrictQueueControlsToAdmin');
   const requireAdminForPlaybackControls = conditionalAdmin(adminAuth, settings, 'restrictPlaybackControlsToAdmin');
   const requireAdminForDownloads = conditionalAdmin(adminAuth, settings, 'restrictDownloadsToAdmin');
+  // Speed/Key/Volume (see src/playback.js and PlaybackOrchestrator's
+  // setVolume/setMuted) — used to be hardcoded unconditionally admin-only
+  // with no settings flag at all; moved onto the same conditionalAdmin shape
+  // as everything else here so a guest who can't use them also doesn't see
+  // them (see index.html/app.js), not just a disabled slider. Default true
+  // (see src/settings.js) preserves that old always-admin behavior until an
+  // admin opts to open it up.
+  const requireAdminForPlaybackSliders = conditionalAdmin(adminAuth, settings, 'restrictPlaybackSlidersToAdmin');
   // Gates both YouTube routes below regardless of admin status — this is a
   // full kill switch (see src/settings.js), not a restriction, per explicit
   // request: "off" means off for everyone, admins included.
@@ -343,7 +391,7 @@ function createApp(
     }
   }));
 
-  app.post('/api/playback/speed', adminAuth.middleware(), asyncRoute(async (req, res) => {
+  app.post('/api/playback/speed', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
     try {
       res.json(await playback.setSpeed(Number(req.body?.speed)));
     } catch (err) {
@@ -352,7 +400,7 @@ function createApp(
     }
   }));
 
-  app.post('/api/playback/key', adminAuth.middleware(), asyncRoute(async (req, res) => {
+  app.post('/api/playback/key', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
     try {
       res.json(await playback.setKey(Number(req.body?.semitones)));
     } catch (err) {
@@ -361,8 +409,36 @@ function createApp(
     }
   }));
 
+  // Global volume/mute (see PlaybackOrchestrator's setVolume/setMuted) —
+  // lives on the orchestrator, not PlaybackController, since it's the one
+  // class that already owns every other mpv volume decision (intermission
+  // fades, idle-screen mute) and needs to apply a chosen volume regardless
+  // of what's currently loaded. Same admin gating as speed/key above.
+  app.post('/api/playback/volume', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
+    try {
+      res.json(await orchestrator.setVolume(Number(req.body?.volume)));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      res.status(503).json({ error: err.message });
+    }
+  }));
+
+  app.post('/api/playback/mute', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
+    try {
+      res.json(await orchestrator.setMuted(req.body?.muted));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      res.status(503).json({ error: err.message });
+    }
+  }));
+
   app.get('/api/songs', (req, res) => {
-    res.json(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch));
+    const results = songIndex.search(req.query.q, settings.getState().russianTransliterationSearch);
+    // isDownloaded lets the frontend show the metadata-edit action only on
+    // songs this app itself downloaded (see POST
+    // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
+    // sent to every client the same as hasThumbnail/isCompilation already are.
+    res.json(results.map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
   });
 
   // Main-search filters (settings.searchFiltersEnabled — see CLAUDE.md's
@@ -674,12 +750,19 @@ function createApp(
   // (found during real use: yt-dlp wasn't on PATH yet, so every search
   // silently resolved [] with zero feedback — looked exactly like the button
   // "not doing anything").
+  //
+  // Results already downloaded through this app's own fallback (see
+  // downloadedVideos/POST /api/youtube/download below) are filtered out here
+  // rather than left for the frontend to dedupe — always on, no settings
+  // flag, same reasoning as the always-on "already in library" text-match
+  // check in the confirm modal (docs/youtube-fallback.md's Duplicate
+  // detection section): it only ever helps, there's no heuristic to misfire.
   app.get('/api/youtube/search', requireYoutubeEnabled, asyncRoute(async (req, res) => {
     const [results, ytDlpAvailable] = await Promise.all([
       searchYoutubeImpl(req.query.q),
       checkYtDlpAvailableImpl(),
     ]);
-    res.json({ results, ytDlpAvailable });
+    res.json({ results: results.filter((r) => !downloadedVideos.has(r.videoId)), ytDlpAvailable });
   }));
 
   // Backend correction of the frontend's synchronous naive "Artist - Title"
@@ -829,10 +912,67 @@ function createApp(
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
       const queueItem = queue.add(record.id, addedBy, avatar, deviceId, settings.getState().queueOrderMode);
+      // Best-effort, same as every other persistence write in this app — a
+      // failure to record it just means this exact video could show up in a
+      // future search again, not a failed download.
+      await downloadedVideos.add(videoId).catch((err) => log.warn('Failed to record downloaded YouTube video id:', err.message));
       res.status(201).json({ song: record, queueItem });
     } catch (err) {
       if (!controller.signal.aborted) res.status(502).json({ error: err.message });
     }
+  }));
+
+  // Narrow carve-out of CLAUDE.md's "no song-library editing UI, index is
+  // read-only" rule (docs/feedback.md live-test feedback, 2026-09-20):
+  // MusicBrainz/Yandex auto-tagging (see POST /api/youtube/download above)
+  // isn't always right, and until now there was no way to fix a wrong
+  // artist/title afterward short of hand-editing the file. Scoped to exactly
+  // what an admin can actually be trusted to touch — a file THIS app itself
+  // downloaded (isDownloadedSongPath) — never a scanned library file, which
+  // stays read-only exactly as before.
+  //
+  // Renames the file (not just its tags): src/songIndex.js's buildSongRecord
+  // treats filename parsing as authoritative over embedded tags for exactly
+  // this reason (provider tags are unreliable) — leaving the old, wrong
+  // filename in place would mean a later rescan silently reverts this edit
+  // right back. A renamed file gets a new id (ids are a hash of the path
+  // relative to mediaDir, see CLAUDE.md's Song index entry) — handled the
+  // same way a rescan already handles any file appearing/disappearing:
+  // replace the record wholesale and prune any queue entry pointing at the
+  // old id (Queue#pruneMissingSongs, the same call POST /api/library/rescan
+  // makes).
+  app.post('/api/library/downloaded-songs/:id/metadata', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song) return res.status(404).json({ error: 'not found' });
+    if (!isDownloadedSongPath(song.filePath)) {
+      return res.status(403).json({ error: 'only songs downloaded through this app can have their metadata edited' });
+    }
+    const artist = sanitizeFilenameComponent(req.body?.artist || '');
+    const title = sanitizeFilenameComponent(req.body?.title || '');
+    if (!artist || !title) return res.status(400).json({ error: 'artist and title are required' });
+
+    const newPath = path.join(path.dirname(song.filePath), `${artist} - ${title}${path.extname(song.filePath)}`);
+    if (newPath !== song.filePath) {
+      // A real collision, not this same file under a case-insensitive FS —
+      // fs.access happily "finds" song.filePath itself on Windows when only
+      // casing differs, which would otherwise 409 a no-op-ish rename.
+      const collides = await fs.access(newPath).then(() => true, () => false);
+      if (collides && path.resolve(newPath) !== path.resolve(song.filePath)) {
+        return res.status(409).json({ error: 'a file with that artist/title already exists' });
+      }
+    }
+
+    // Best-effort, same philosophy as the download route's own tagging call
+    // above — filename parsing (below) is what actually makes the new
+    // artist/title take effect either way, tags are enrichment on top.
+    await applyMetadataTagsImpl(song.filePath, { artist, title }).catch(() => {});
+    if (newPath !== song.filePath) await fs.rename(song.filePath, newPath);
+
+    const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
+    const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
+    songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
+    queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
+    res.json({ song: record });
   }));
 
   app.get('/api/queue', (req, res) => {
@@ -1262,6 +1402,7 @@ async function main() {
       .catch((err) => log.warn('Failed to persist settings:', err.message));
   });
   const modePresets = await CustomModePresets.load();
+  const downloadedVideos = await DownloadedVideoIds.load();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1295,9 +1436,14 @@ async function main() {
   // renderQrCaptions) whether the actual baked QR row (see idleScreen.js)
   // has one or two codes, and the WiFi ssid to name if so — the QR images
   // themselves stay baked in the video, invisible to PlaybackOrchestrator,
-  // so it needs this passed in rather than inferring it.
+  // so it needs this passed in rather than inferring it. `url` is the one
+  // exception: the live playback-time corner join QR (settings.
+  // showJoinQrDuringPlayback, see renderPlaybackJoinQrHtml) has no baked
+  // equivalent to defer to — the real karaoke video is on screen, not the
+  // idle background — so PlaybackOrchestrator generates that QR itself and
+  // needs the actual join URL, not just a boolean.
   const hasWifiQr = !!(config.wifiSsid && config.wifiPassword);
-  const qrInfo = { hasAppQr: !!hostInfo.url, hasWifiQr, ssid: hasWifiQr ? config.wifiSsid : null };
+  const qrInfo = { hasAppQr: !!hostInfo.url, hasWifiQr, ssid: hasWifiQr ? config.wifiSsid : null, url: hostInfo.url };
 
   const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo, statsLog);
   // Established on every (re)connect, not just once at boot, so the idle
@@ -1316,7 +1462,7 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
