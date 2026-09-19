@@ -119,6 +119,11 @@ with a short undo action.
 
 Avoid unnecessary confirmation screens.
 
+> **Adjacent fix (2026-09-20), from live-party feedback:** the search input had no way to
+> clear it besides deleting every character by hand. Added an X/clear button
+> (`#search-clear`, `public/app.js`) that appears once there's text, clears the field, and
+> refocuses it.
+
 ### 1.5 Chrome for iOS shows a generic icon on "Add to Home Screen," unlike Safari
 
 > **Confirmed by the project owner, not just a reviewer guess:** saving the app via Safari on
@@ -337,6 +342,17 @@ This is especially valuable if the system later supports multiple singers, duets
 > re-checking this note if that ever changes — e.g. if the intermission screen later gets
 > its own distinct framing (a "thanks for singing X!" moment, say) instead of just showing
 > "up next" like the empty-queue state does. (2026-09-09)
+
+> **Real bug found at the project owner's first live party with 3 singers, fixed
+> (2026-09-20):** the idle/"up next" overlay would sometimes stay on screen through an
+> entire song instead of clearing when playback started. Root cause: `#renderOverlay()`
+> is async (a headless-Chromium render), and a render already in flight when a song
+> started could finish *after* the start-of-playback `clear()` call, redrawing the stale
+> overlay back over the now-playing video with nothing left to clear it again. Fixed with
+> a generation counter (`#overlayGeneration` in `src/playbackOrchestrator.js`) — every
+> idle→playing and playing→idle transition bumps it, and a render that finishes against a
+> stale generation self-clears instead of drawing. Covered by a regression test that
+> reproduces the exact race (`test/playbackOrchestrator.test.js`).
 >
 > **Update (2026-09-10):** asked to review the shared screen's actual visual quality (not
 > the consistency question above — this was already true) — a real composited screenshot
@@ -378,6 +394,21 @@ This is especially valuable if the system later supports multiple singers, duets
 > gone from the code entirely — there's no shared edge between the two cards left to
 > space out. Not re-verified against a real phone camera per the original ask; worth
 > a real scan test before calling the "hard to scan" complaint fully closed.
+
+### 2.4.3 Show a small join-QR during actual playback, not just idle/intermission
+
+> **Requested by the project owner from live-party feedback (2026-09-20):** the join QR
+> only ever showed on the idle/intermission screen — while a song was actually playing,
+> a guest had no way to see it and join. Asked for a small corner QR shown during
+> playback too, redesigned (no caption line, a join icon centered in the app QR).
+
+> **Implemented (2026-09-20):** `settings.showJoinQrDuringPlayback` (default `false`,
+> admin opt-in — this sits directly over the video, so off-by-default matches every
+> other guest-facing toggle). When on, `renderPlaybackJoinQrHtml()`
+> (`src/idleOverlayTemplates.js`) draws a small bottom-corner card with the join QR and a
+> centered circular join-icon badge, no caption text, reusing the idle screen's overlay
+> compositing path. Only the app-join QR, not the WiFi QR — the WiFi credentials aren't
+> needed again once already connected.
 
 ### 2.4.1 Bigger QR code on the intermission screen specifically
 
@@ -476,6 +507,14 @@ This can make the system easier to use without requiring users to know exactly w
 > `false`, admin opt-in). Shown in the search tab's empty state alongside `bestOfAllTime`/
 > `random` (see 4.4 below) rather than as a separate "Popular tonight" surface, but
 > functionally the same ask. See CLAUDE.md's Stats & recommendations entry.
+
+> **Bug fixed (2026-09-20), from live-party feedback:** stats were being tracked
+> correctly server-side, but the recommendations panel only ever fetched them once —
+> whichever song was hot/recent at the moment a guest first opened the empty search
+> state stayed frozen there for the rest of the party, since nothing re-fetched it as
+> new plays came in. `public/app.js` now calls `refreshRecommendationsIfVisible()` off
+> the WS `nowPlaying` handler whenever the now-playing song changes, so the panel
+> reflects live play counts without a manual reload.
 
 ### 4.4 Consider a random/surprise mode
 
@@ -613,6 +652,16 @@ After a YouTube download, allow users to correct:
 - Artwork, if supported
 
 The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metadata will not always be correct.
+
+> **Partially implemented (2026-09-20), narrow scope by deliberate choice:** an admin-only
+> edit button (`.song-action.edit`, gated by `song.isDownloaded`) now appears on search
+> results for songs downloaded through this app's own YouTube fallback specifically —
+> `POST /api/library/downloaded-songs/:id/metadata` (`src/server.js`) lets artist/title be
+> corrected, rewrites both the file's tags (`applyMetadataTags`) and its on-disk filename,
+> then re-indexes and prunes the queue of the old id. Deliberately does **not** open this up
+> to the rest of the library (CLAUDE.md's "no song-library editing UI, index is read-only" —
+> scoped to only files this app itself downloaded, sign-off from the project owner). Artwork
+> editing still not implemented.
 
 ### 5.5 No spacing between the YouTube results list and the local-search panel above it
 
