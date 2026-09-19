@@ -11,7 +11,11 @@ class ConflictError extends Error {}
 class Queue extends EventEmitter {
   #items = [];
 
-  add(songId, addedBy, avatar, deviceId) {
+  // orderMode ('fifo', the default, or 'round-robin' — see Settings'
+  // queueOrderMode) only changes where a NEW item is inserted; it never
+  // touches items already in the queue, so it composes cleanly with
+  // whatever an admin last did via reorder() below.
+  add(songId, addedBy, avatar, deviceId, orderMode = 'fifo') {
     const item = {
       id: crypto.randomUUID(),
       songId,
@@ -24,9 +28,39 @@ class Queue extends EventEmitter {
       deviceId: deviceId ?? null,
       addedAt: Date.now(),
     };
-    this.#items.push(item);
+    if (orderMode === 'round-robin') {
+      this.#items.splice(this.#roundRobinInsertIndex(item), 0, item);
+    } else {
+      this.#items.push(item);
+    }
     this.#emitChange();
     return item;
+  }
+
+  // "Round" = how many-th song this singer has added, counting only items
+  // currently in the queue (1 for a singer's first still-queued song, 2 for
+  // their second, etc). A new item is inserted right after the last item
+  // whose round is <= its own round — i.e. after everyone's Nth song before
+  // anyone's (N+1)th. Items with no deviceId (no identity known) each count
+  // as their own singer-of-one, so they stay FIFO relative to each other
+  // without being unfairly lumped together.
+  #roundRobinInsertIndex(newItem) {
+    const priorSameSinger = newItem.deviceId
+      ? this.#items.filter((i) => i.deviceId === newItem.deviceId).length
+      : 0;
+    const newRound = priorSameSinger + 1;
+
+    const counts = new Map();
+    let insertIndex = 0;
+    this.#items.forEach((item, idx) => {
+      let round = 1;
+      if (item.deviceId) {
+        round = (counts.get(item.deviceId) ?? 0) + 1;
+        counts.set(item.deviceId, round);
+      }
+      if (round <= newRound) insertIndex = idx + 1;
+    });
+    return insertIndex;
   }
 
   // Read-only lookup by id — used by the "remove my own song" permission

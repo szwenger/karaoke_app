@@ -211,6 +211,14 @@ const DEFAULTS = {
   // admin-facing per-filter toggle. New UI surface, off by default, same shape
   // as showPartyStats/catalogueEnabled.
   searchFiltersEnabled: false,
+  // Queue fairness (docs/feedback.md 1.2, src/queue.js's Queue#add) — 'fifo'
+  // (default) keeps the classic "whoever taps first plays first" behavior;
+  // 'round-robin' inserts a new song right after the last song from anyone
+  // who has queued fewer songs than this singer, so one enthusiastic guest
+  // can't front-load the whole queue. Only changes where NEW songs land —
+  // manual admin drag-reorder (Queue#reorder) is completely unaffected by
+  // this setting, by design.
+  queueOrderMode: 'fifo',
 };
 
 const VALIDATORS = {
@@ -249,6 +257,7 @@ const VALIDATORS = {
   showSearchResultDuration: (v) => typeof v === 'boolean',
   catalogueEnabled: (v) => typeof v === 'boolean',
   searchFiltersEnabled: (v) => typeof v === 'boolean',
+  queueOrderMode: (v) => v === 'fifo' || v === 'round-robin',
 };
 
 class Settings extends EventEmitter {

@@ -274,6 +274,7 @@
       showPartyStats: false,
       showRecommendations: false,
       showPersonalStats: false,
+      queueOrderMode: 'fifo',
     },
     nowPlaying: null,
     paused: false,
@@ -2392,6 +2393,7 @@
     }
     document.getElementById('idle-overlay-template-select').value = state.settings.idleOverlayTemplate;
     document.getElementById('singer-identity-select').value = state.settings.singerIdentityDisplay;
+    document.getElementById('queue-order-mode-select').value = state.settings.queueOrderMode;
     const intermissionSlider = document.getElementById('intermission-slider');
     if (document.activeElement !== intermissionSlider) intermissionSlider.value = String(state.settings.intermissionSeconds);
     document.getElementById('intermission-value').textContent = formatIntermission(state.settings.intermissionSeconds, t('settings.intermissionNonStop'));
@@ -2509,6 +2511,18 @@
         await patchSettings({ singerIdentityDisplay: desired });
       } catch (err) {
         singerIdentitySelect.value = previous;
+        showToast(err.message);
+      }
+    });
+
+    const queueOrderModeSelect = document.getElementById('queue-order-mode-select');
+    queueOrderModeSelect.addEventListener('change', async () => {
+      const desired = queueOrderModeSelect.value;
+      const previous = state.settings.queueOrderMode;
+      try {
+        await patchSettings({ queueOrderMode: desired });
+      } catch (err) {
+        queueOrderModeSelect.value = previous;
         showToast(err.message);
       }
     });

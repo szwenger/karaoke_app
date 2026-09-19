@@ -38,6 +38,7 @@ const DEFAULT_STATE = {
   showSearchResultDuration: true,
   catalogueEnabled: false,
   searchFiltersEnabled: false,
+  queueOrderMode: 'fifo',
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {
