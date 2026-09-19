@@ -76,3 +76,38 @@ test('reorder rejects duplicate or unknown ids', () => {
   assert.throws(() => queue.reorder([a.id, a.id]), ConflictError);
   assert.throws(() => queue.reorder(['not-a-real-id']), ConflictError);
 });
+
+test('round-robin order mode interleaves by singer instead of appending to the end', () => {
+  const queue = new Queue();
+  const a1 = queue.add('song-a1', 'alice', null, 'device-a', 'round-robin');
+  const a2 = queue.add('song-a2', 'alice', null, 'device-a', 'round-robin');
+  const a3 = queue.add('song-a3', 'alice', null, 'device-a', 'round-robin');
+  // Bob's first song should slot in right after Alice's first, not behind all 3.
+  const b1 = queue.add('song-b1', 'bob', null, 'device-b', 'round-robin');
+  // Carol's first song should slot in right after Bob's first, ahead of Alice's 2nd/3rd.
+  const c1 = queue.add('song-c1', 'carol', null, 'device-c', 'round-robin');
+
+  assert.deepEqual(queue.snapshot().map((i) => i.id), [a1.id, b1.id, c1.id, a2.id, a3.id]);
+});
+
+test('fifo order mode (the default) ignores deviceId and always appends', () => {
+  const queue = new Queue();
+  const a1 = queue.add('song-a1', 'alice', null, 'device-a');
+  const a2 = queue.add('song-a2', 'alice', null, 'device-a');
+  const b1 = queue.add('song-b1', 'bob', null, 'device-b');
+
+  assert.deepEqual(queue.snapshot().map((i) => i.id), [a1.id, a2.id, b1.id]);
+});
+
+test('round-robin mode treats items with no deviceId as fifo among themselves', () => {
+  const queue = new Queue();
+  const a1 = queue.add('song-a1', 'alice', null, 'device-a', 'round-robin');
+  const a2 = queue.add('song-a2', 'alice', null, 'device-a', 'round-robin');
+  const anon1 = queue.add('song-anon1', null, null, null, 'round-robin');
+  const anon2 = queue.add('song-anon2', null, null, null, 'round-robin');
+
+  // Each anonymous add counts as round 1 (no identity to detect repeats), so
+  // both land ahead of Alice's 2nd song but stay in FIFO order relative to
+  // each other.
+  assert.deepEqual(queue.snapshot().map((i) => i.id), [a1.id, anon1.id, anon2.id, a2.id]);
+});

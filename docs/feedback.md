@@ -68,6 +68,18 @@ Round-robin should probably be the default once singer identities exist.
 
 The goal is to prevent "whoever taps fastest controls the night".
 
+> **Round-robin mode implemented (2026-09-19):** `settings.queueOrderMode`
+> (`'fifo'` default / `'round-robin'`, admin-panel select next to "Admin-only
+> queue controls") changes only where a *newly added* song is inserted
+> (`Queue#add` in `src/queue.js`) — grouped by the hidden per-device
+> `deviceId`, not the self-reported `addedBy` name, so it works even when
+> `singerIdentityDisplay` is off. Explicit design goal: manual admin
+> drag-reorder (`Queue#reorder`, `POST /api/queue/reorder`) is completely
+> untouched by this — round-robin only decides where new items land, never
+> re-sorts existing ones, so an admin's manual order is never fought or
+> overridden. Still open from the original ask: "max N queued songs per
+> singer" and "one active song per singer" caps are not implemented.
+
 ### 1.3 Show queue position and ETA
 
 Guests should be able to see:

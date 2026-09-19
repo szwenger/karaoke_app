@@ -828,7 +828,7 @@ function createApp(
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       songIndex.setSongs([...songIndex.getAll(), record]);
-      const queueItem = queue.add(record.id, addedBy, avatar, deviceId);
+      const queueItem = queue.add(record.id, addedBy, avatar, deviceId, settings.getState().queueOrderMode);
       res.status(201).json({ song: record, queueItem });
     } catch (err) {
       if (!controller.signal.aborted) res.status(502).json({ error: err.message });
@@ -847,7 +847,7 @@ function createApp(
     // attribution (src/statsLog.js), not displayed anywhere.
     const { songId, addedBy, avatar, deviceId } = req.body || {};
     if (!songId) return res.status(400).json({ error: 'songId is required' });
-    res.status(201).json(queue.add(songId, addedBy, avatar, deviceId));
+    res.status(201).json(queue.add(songId, addedBy, avatar, deviceId, settings.getState().queueOrderMode));
   });
 
   // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md 1.1):

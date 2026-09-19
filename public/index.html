@@ -330,6 +330,13 @@
           </div>
           <input type="checkbox" id="restrict-queue-controls-checkbox" />
         </label>
+        <div class="settings-row">
+          <span data-i18n="settings.queueOrderMode">New songs join</span>
+          <select id="queue-order-mode-select" class="settings-select">
+            <option value="fifo" data-i18n="settings.queueOrderModeFifo">First come, first served</option>
+            <option value="round-robin" data-i18n="settings.queueOrderModeRoundRobin">Round-robin by singer</option>
+          </select>
+        </div>
         <label class="switch-row">
           <div class="option-copy">
             <span data-i18n="settings.confirmDuplicateQueueAdd">Confirm duplicate adds</span>
