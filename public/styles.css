@@ -1669,6 +1669,40 @@ main {
   display: none;
 }
 
+.progress-steps {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.progress-steps[hidden] {
+  display: none;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-dim, #8d8373);
+}
+
+.progress-step-done {
+  color: var(--text, inherit);
+}
+
+.progress-step-pending {
+  opacity: 0.5;
+}
+
+.progress-step .spinner {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
 .youtube-search-prompt:active {
   opacity: 0.85;
 }
