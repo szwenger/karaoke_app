@@ -252,6 +252,12 @@ const DEFAULTS = {
   // every row for every guest, so it defaults off/admin opt-in, same shape
   // as catalogueEnabled/searchFiltersEnabled above.
   favoritesEnabled: false,
+  // Child toggle of favoritesEnabled — only meaningful while that's on. A
+  // small star badge on every favorited row (search/recommendations/browse/
+  // catalogue), separate from desktop's clickable toggle star, so mobile
+  // (which has no per-row star at all, see attachLongPressFavorite) still
+  // gets a visible "you favorited this" indicator.
+  favoriteStarBadge: true,
   // Lyrics for YouTube-downloaded songs (docs/superpowers/specs/2026-09-20-lyrics-design.md,
   // src/lyrics.js/src/lyricsStore.js) — unlike favoritesEnabled/catalogueEnabled,
   // defaults ON: it adds no visible UI surface until a song actually has
@@ -301,6 +307,7 @@ const VALIDATORS = {
   restrictPlaybackSlidersToAdmin: (v) => typeof v === 'boolean',
   showJoinQrDuringPlayback: (v) => typeof v === 'boolean',
   favoritesEnabled: (v) => typeof v === 'boolean',
+  favoriteStarBadge: (v) => typeof v === 'boolean',
   lyricsEnabled: (v) => typeof v === 'boolean',
 };
 

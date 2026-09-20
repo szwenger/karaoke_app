@@ -44,6 +44,7 @@ const DEFAULT_STATE = {
   restrictPlaybackSlidersToAdmin: true,
   showJoinQrDuringPlayback: false,
   favoritesEnabled: false,
+  favoriteStarBadge: true,
   lyricsEnabled: true,
 };
 

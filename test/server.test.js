@@ -428,6 +428,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      favoriteStarBadge: true,
       lyricsEnabled: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false, volume: 100, muted: false });
@@ -501,6 +502,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      favoriteStarBadge: true,
       lyricsEnabled: true,
     });
 
@@ -1072,6 +1074,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      favoriteStarBadge: true,
       lyricsEnabled: true,
     };
 
@@ -1915,7 +1918,7 @@ test('POST /api/library/downloaded-songs/:id/metadata: re-fetches lyrics under t
   }
 });
 
-test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for each real step, in order (renaming last)', async () => {
+test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for each real step, in order (finishing last)', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-edit-meta-'));
   try {
     const filePath = path.join(dir, 'karaoke_app-downloads', 'YouTube', 'Old Artist - Old Title.mp4');
@@ -1945,6 +1948,7 @@ test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for
         'lyrics:active', 'lyrics:done',
         'tagging:active', 'tagging:done',
         'renaming:active', 'renaming:done',
+        'finishing:active', 'finishing:done',
       ]);
       assert.ok(seen.every((p) => p.progressId === 'job-2'));
     } finally {
@@ -2436,6 +2440,7 @@ test('POST /api/youtube/download broadcasts jobProgress active/done for each rea
         'cover:active', 'cover:done',
         'lyrics:active', 'lyrics:done',
         'tagging:active', 'tagging:done',
+        'queuing:active', 'queuing:done',
       ]);
       assert.ok(seen.every((p) => p.progressId === 'job-1'));
     } finally {

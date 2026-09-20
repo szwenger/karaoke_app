@@ -253,8 +253,16 @@
   // Code-accurate step order (see docs/superpowers/specs/2026-09-20-lyrics-design.md's
   // Global Constraints — the routes have no separate merge phase, and the
   // edit-metadata route renames the file after tagging, not before).
-  const DOWNLOAD_PROGRESS_STEPS = ['downloading', 'metadata', 'cover', 'lyrics', 'tagging'];
-  const EDIT_PROGRESS_STEPS = ['metadata', 'cover', 'lyrics', 'tagging', 'renaming'];
+  // Trailing 'queuing'/'finishing' steps (docs/feedback.md live-test
+  // feedback, 2026-09-20): both routes do real work AFTER their last
+  // reportProgress call — rebuilding the song record, a full songIndex
+  // reindex, queue.add/pruneMissingSongs — with no step representing it, so
+  // the spinner had nothing left to animate and the modal looked stuck for
+  // that whole tail before it self-closed. A spinner now stays active right
+  // up until the response comes back and the modal closes (src/server.js
+  // reports these two the same way as every other step).
+  const DOWNLOAD_PROGRESS_STEPS = ['downloading', 'metadata', 'cover', 'lyrics', 'tagging', 'queuing'];
+  const EDIT_PROGRESS_STEPS = ['metadata', 'cover', 'lyrics', 'tagging', 'renaming', 'finishing'];
 
   const PROGRESS_STEP_LABEL_KEYS = {
     downloading: 'youtube.progressDownloading',
@@ -263,6 +271,8 @@
     lyrics: 'youtube.progressLyrics',
     tagging: 'youtube.progressTagging',
     renaming: 'youtube.progressRenaming',
+    queuing: 'youtube.progressQueuing',
+    finishing: 'youtube.progressFinishing',
   };
 
   // ---- Browser-only code below; skipped entirely under node:test ----
@@ -641,11 +651,18 @@
     const favoriteButton = state.settings.favoritesEnabled
       ? `<button type="button" class="song-action favorite${song.isFavorite ? ' is-favorited' : ''}" data-favorite="${escapeHtml(song.id)}" aria-label="${escapeHtml(t(song.isFavorite ? 'action.removeFavorite' : 'action.addFavorite'))}">${ICONS.favorite}</button>`
       : '';
+    // Always-visible highlight (settings.favoriteStarBadge, a child of
+    // favoritesEnabled) — separate from favoriteButton above, which is
+    // desktop-only and IS the toggle control. This is just an indicator, so
+    // it also shows on mobile, which has no per-row star button at all.
+    const favoriteBadge = state.settings.favoritesEnabled && state.settings.favoriteStarBadge && song.isFavorite
+      ? `<span class="song-favorite-badge" aria-hidden="true">${ICONS.favorite}</span>`
+      : '';
     return `
       <li class="song-item" data-id="${escapeHtml(song.id)}"${duplicateAttr}>
         ${songThumbHtml(song)}
         <div class="song-info">
-          <div class="song-title">${escapeHtml(song.title)}</div>
+          <div class="song-title">${favoriteBadge}${escapeHtml(song.title)}</div>
           <div class="song-artist">${escapeHtml(song.artist || '')}</div>
           ${songDetailsHtml(song, Boolean(duplicateGroupId))}
           ${duplicateBadge}
@@ -662,6 +679,25 @@
   // mobile long-press confirm, the same row's otherwise-hidden star element
   // (still in the DOM even though CSS hides it below 900px) — reused here so
   // both paths keep the DOM and state.songsById in sync the same way.
+  // songItemHtml()'s favoriteBadge is baked into each row's markup at render
+  // time and never re-rendered on its own — without this, the title-badge
+  // star silently drifts from the real state (visible only after a refresh
+  // or a fresh search re-render) even though the toggle itself succeeded.
+  // Every row for this song across all currently-rendered containers (search
+  // results + recommendations can both show the same song at once) shares
+  // data-id, so update them all.
+  function updateFavoriteBadges(songId, favorited) {
+    if (!state.settings.favoritesEnabled || !state.settings.favoriteStarBadge) return;
+    document.querySelectorAll(`.song-item[data-id="${CSS.escape(songId)}"] .song-title`).forEach((titleEl) => {
+      const badge = titleEl.querySelector('.song-favorite-badge');
+      if (favorited && !badge) {
+        titleEl.insertAdjacentHTML('afterbegin', `<span class="song-favorite-badge" aria-hidden="true">${ICONS.favorite}</span>`);
+      } else if (!favorited && badge) {
+        badge.remove();
+      }
+    });
+  }
+
   async function toggleFavorite(songId, button) {
     const wasFavorited = button.classList.contains('is-favorited');
     const nextFavorited = !wasFavorited;
@@ -674,10 +710,12 @@
       // render (not from the button's own class), so it must be kept in
       // sync here too or the next unrelated render would stomp the toggle.
       if (state.nowPlaying?.songId === songId) state.nowPlayingFavorite = favorited;
+      updateFavoriteBadges(songId, favorited);
     };
     applyState(nextFavorited);
     try {
       await api(nextFavorited ? 'POST' : 'DELETE', `/api/favorites/${encodeURIComponent(songId)}`);
+      showToast(t(nextFavorited ? 'toast.addedToFavorites' : 'toast.removedFromFavorites'));
     } catch (err) {
       applyState(wasFavorited);
       showToast(err.message);
@@ -780,18 +818,26 @@
       longPressLi = li;
       fired = false;
       cancel();
+      li.classList.add('long-press-active');
       timer = setTimeout(() => {
         fired = true;
+        // Second-stage cue: outline alone only says "this is registering" —
+        // this says "let go now, it'll trigger the favorite confirm."
+        longPressLi?.classList.add('long-press-ready');
       }, LONG_PRESS_MS);
     });
 
     container.addEventListener('pointermove', (e) => {
       if (!timer) return;
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) cancel();
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+        cancel();
+        longPressLi?.classList.remove('long-press-active', 'long-press-ready');
+      }
     });
 
     async function endPress() {
       cancel();
+      longPressLi?.classList.remove('long-press-active', 'long-press-ready');
       if (!fired || !longPressLi) {
         fired = false;
         longPressLi = null;
@@ -821,6 +867,7 @@
     container.addEventListener('pointerup', endPress);
     container.addEventListener('pointercancel', () => {
       cancel();
+      longPressLi?.classList.remove('long-press-active', 'long-press-ready');
       fired = false;
       longPressLi = null;
     });
@@ -1050,6 +1097,20 @@
     rememberSongsById(state.songsById, songs);
     state.browseResultsPending = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker);
     appendBrowseResultsBatch();
+  }
+
+  // Browse's list is fetched once and cached in the DOM/state.browseResultsPending
+  // indefinitely (see loadLibraryBrowse/renderSearchResults's "only load when
+  // empty" guard) — unlike search, which re-queries on every keystroke. A
+  // download or edit-metadata save changes/creates song ids (renamed files get
+  // a new id, src/songIndex.js) with no live push to tell Browse its cached
+  // rows are now stale, so a tap on a since-invalidated row silently queues a
+  // songId nothing resolves to (queue.add() never validates it — see
+  // src/queue.js — so it "succeeds" client-side with no visible effect). Called
+  // after both flows succeed so the next time Browse is shown it refetches.
+  function invalidateLibraryBrowse() {
+    document.getElementById('search-browse-list').innerHTML = '';
+    state.browseResultsPending = [];
   }
 
   function initLibraryBrowse() {
@@ -1488,6 +1549,7 @@
         // of looking like this app just didn't try.
         showToast(t(downloadResponse.metadataFound === false ? 'toast.downloadSuccessNoMetadata' : 'toast.downloadSuccess'));
         if (state.librarySize !== null) state.librarySize += 1;
+        invalidateLibraryBrowse();
         renderSearchResults(state.lastSongs);
       } catch (err) {
         if (err.name === 'AbortError') return; // user canceled — modal is already closed
@@ -1557,6 +1619,7 @@
         // simpler and more correct than trying to patch state.lastSongs in
         // place. Reuses the input's own 'search' handler (bypasses the
         // debounce, same as pressing Enter) rather than duplicating its logic.
+        invalidateLibraryBrowse();
         document.getElementById('search-input').dispatchEvent(new Event('search'));
       } catch (err) {
         error.textContent = err.message;
@@ -3072,6 +3135,7 @@
     'catalogue-enabled-checkbox': 'catalogueEnabled',
     'search-filters-enabled-checkbox': 'searchFiltersEnabled',
     'favorites-enabled-checkbox': 'favoritesEnabled',
+    'favorite-star-badge-checkbox': 'favoriteStarBadge',
   };
 
   function updateAdminSettingsPanel() {
@@ -3112,6 +3176,7 @@
     setRowDisabled('search-result-details-subcard', !s.showSearchResultDetails);
     setRowDisabled('downloads-subcard', !s.youtubeDownloadsEnabled);
     setRowDisabled('stats-subcard', !s.logServerStats);
+    setRowDisabled('favorite-star-badge-subcard', !s.favoritesEnabled);
   }
 
   // Generic yes/no confirmation matching the app's own modal look (dimmed
