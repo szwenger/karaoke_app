@@ -1,4 +1,5 @@
 const http = require('node:http');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const express = require('express');
@@ -245,6 +246,7 @@ function createApp(
   modePresets = new CustomModePresets(),
   downloadedVideos = new DownloadedVideoIds(),
   lyrics = new LyricsStore(),
+  jobProgress = new EventEmitter(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -1150,6 +1152,7 @@ function attachWebSocketServer(
   playback = new PlaybackController(null),
   settings = new Settings(),
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
+  jobProgress = new EventEmitter(),
   // Trailing options object, same injectable convention as createApp's
   // `ensureThumbnail`/`youtubeDeps` — lets tests use a short interval
   // instead of waiting out the real 15s cadence.
@@ -1184,6 +1187,11 @@ function attachWebSocketServer(
   playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
   orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));
+  // Ephemeral, per-request signal (no persistent "model" to emit a change on)
+  // — routes in createApp() emit on this shared EventEmitter instead of
+  // calling broadcast() directly, since broadcast() is private to this
+  // closure. See docs/superpowers/specs/2026-09-20-lyrics-design.md.
+  jobProgress.on('progress', (payload) => broadcast({ type: 'jobProgress', ...payload }));
 
   // Real open-connection count, feeding the idle overlay's "N connected"
   // line (see PlaybackOrchestrator#setConnectedCount /
@@ -1512,6 +1520,7 @@ async function main() {
   const modePresets = await CustomModePresets.load();
   const downloadedVideos = await DownloadedVideoIds.load();
   const lyrics = await LyricsStore.load();
+  const jobProgress = new EventEmitter();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1578,9 +1587,9 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, lyrics);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, lyrics, jobProgress);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
+  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress);
 
   scanStatus.writeStatus({ phase: 'Starting web server...', progress: BOOT_PROGRESS.mpvEnd });
   server.listen(PORT, () => {
