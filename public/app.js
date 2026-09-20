@@ -93,11 +93,16 @@
   // so a guest who's never touched the controls sees search behave exactly
   // as it did before this feature existed.
   function filterSongsForDisplay(songs, filterState) {
-    const { hiddenChannels, hideCompilations } = filterState;
-    if ((!hiddenChannels || hiddenChannels.length === 0) && !hideCompilations) return songs;
+    const { hiddenChannels, hideCompilations, hideYoutubeDownloads } = filterState;
+    if ((!hiddenChannels || hiddenChannels.length === 0) && !hideCompilations && !hideYoutubeDownloads) return songs;
     const hidden = new Set(hiddenChannels);
     return songs.filter((song) => {
       if (hideCompilations && song.isCompilation) return false;
+      // YouTube downloads get one umbrella toggle instead of individual
+      // per-channel ones (docs/feedback.md live-party feedback: one-off
+      // downloads were flooding the channel list) — hiddenChannels only
+      // ever applies to a library song's channel, never a download's.
+      if (song.isDownloaded) return !hideYoutubeDownloads;
       if (song.channel && hidden.has(song.channel)) return false;
       return true;
     });
@@ -287,6 +292,8 @@
     // Collapsed search results not yet appended to #search-results — see
     // appendSearchResultsBatch()/SEARCH_RESULTS_BATCH_SIZE.
     searchResultsPending: [],
+    // Same, for #search-browse-list — see appendBrowseResultsBatch().
+    browseResultsPending: [],
     lastYoutubeResults: [],
     connected: false,
     // True from the moment a socket is opened up to its first 'open' event
@@ -615,6 +622,36 @@
     list.insertAdjacentHTML('beforeend', batch.map(songItemHtml).join(''));
   }
 
+  // Wires the "append the next batch once the last rendered row nears the
+  // bottom of the viewport" behavior shared by #search-results and
+  // #search-browse-list. Checked via the row's own getBoundingClientRect()
+  // rather than the container's scrollTop/scrollHeight — these containers
+  // are only their own scrolling element (overflow-y: auto) at the ≥900px
+  // two-column layout (styles.css); below that breakpoint .tab-panel is
+  // just normal flow and the *page* scrolls instead, so a container-scroll
+  // listener alone never fires on mobile. Bounding-rect distance from the
+  // viewport works the same way regardless of which element actually owns
+  // the scrollbar, so one check covers both layouts — hence listening on
+  // both the container and the window. offsetParent check skips the
+  // (irrelevant, display:none) hidden tab on mobile, so scrolling the Queue
+  // tab can't silently drain the other tab's pending batch.
+  // scrollContainerId is the element that actually scrolls on desktop
+  // (overflow-y: auto in styles.css); listId is the <ul> whose last row's
+  // position is checked — the same element for #search-results, but
+  // #search-browse-list's scrolling ancestor is its #search-browse wrapper
+  // (it also holds the sort <select>), so the two differ there.
+  function attachInfiniteScroll(scrollContainerId, listId, hasPending, appendBatch) {
+    function maybeLoadMore() {
+      if (!hasPending()) return;
+      const list = document.getElementById(listId);
+      const lastRow = list.lastElementChild;
+      if (!lastRow || list.offsetParent === null) return;
+      if (lastRow.getBoundingClientRect().bottom <= window.innerHeight + 200) appendBatch();
+    }
+    document.getElementById(scrollContainerId).addEventListener('scroll', maybeLoadMore, { passive: true });
+    window.addEventListener('scroll', maybeLoadMore, { passive: true });
+  }
+
   function renderSearchResults(rawSongs) {
     state.lastSongs = rawSongs;
     // searchFilterState (channels/compilations, see the "Main-search filters"
@@ -651,6 +688,19 @@
     const showRecommendations = !hasQuery && songs.length === 0 && !libraryEmpty && state.settings.showRecommendations;
     recoContainer.hidden = !showRecommendations;
     if (showRecommendations) loadRecommendations();
+
+    // Library browse (settings.showLibraryBrowse, admin opt-in) — sits below
+    // Recommendations in the same empty-search-box screen, same gating.
+    // Loads automatically (2026-09-20 follow-up — no more "choose a sort
+    // first" dead end) the first time it becomes visible; the dropdown stays
+    // around just to switch to Recent/Most played afterward, so this only
+    // fires once per empty-search-box visit rather than on every re-render.
+    const showLibraryBrowse = !hasQuery && songs.length === 0 && !libraryEmpty && state.settings.showLibraryBrowse;
+    const browseSection = document.getElementById('search-browse');
+    browseSection.hidden = !showLibraryBrowse;
+    if (showLibraryBrowse && document.getElementById('search-browse-list').children.length === 0 && state.browseResultsPending.length === 0) {
+      loadLibraryBrowse(document.getElementById('search-browse-sort').value);
+    }
 
     noLibraryText.hidden = !libraryEmpty;
     noLibraryYoutubeHint.hidden = !libraryEmpty || !state.settings.youtubeDownloadsEnabled;
@@ -740,6 +790,49 @@
     list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
   }
 
+  // ---- Library browse (settings.showLibraryBrowse, search box empty) ----
+  //
+  // Sits below Recommendations in the same empty-search-box screen — a real
+  // gap reported live: there was no way to list/sort the full library at
+  // all (e.g. to find a song just downloaded from YouTube) short of typing
+  // a query that happens to match it. Loads alphabetically as soon as it's
+  // visible (see renderSearchResults()'s showLibraryBrowse block) — the
+  // dropdown is just for switching to Recent/Most played afterward, not a
+  // required first step anymore.
+
+  function appendBrowseResultsBatch() {
+    const list = document.getElementById('search-browse-list');
+    const batch = state.browseResultsPending.splice(0, SEARCH_RESULTS_BATCH_SIZE);
+    list.insertAdjacentHTML('beforeend', batch.map(songItemHtml).join(''));
+  }
+
+  async function loadLibraryBrowse(sort) {
+    const list = document.getElementById('search-browse-list');
+    state.browseResultsPending = [];
+    list.innerHTML = '';
+    if (!sort) return;
+    let songs;
+    try {
+      songs = await api('GET', `/api/songs?sort=${encodeURIComponent(sort)}`);
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    // Same batch-render as #search-results (SEARCH_RESULTS_BATCH_SIZE) —
+    // rendering the whole library (every row's thumbnail firing at once) is
+    // exactly what made this crash/hang the app when tried unbatched.
+    state.browseResultsPending = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker);
+    appendBrowseResultsBatch();
+  }
+
+  function initLibraryBrowse() {
+    attachAddToQueueHandler('search-browse-list');
+    document.getElementById('search-browse-sort').addEventListener('change', (e) => {
+      loadLibraryBrowse(e.target.value);
+    });
+    attachInfiniteScroll('search-browse', 'search-browse-list', () => state.browseResultsPending.length > 0, appendBrowseResultsBatch);
+  }
+
   function initSearch() {
     const input = document.getElementById('search-input');
     const clearButton = document.getElementById('search-clear');
@@ -792,26 +885,7 @@
     attachAddToQueueHandler('search-results');
     attachAddToQueueHandler('search-recommendations');
 
-    // Appends the next batch once the last rendered row nears the bottom of the viewport.
-    // Deliberately checked via the row's own getBoundingClientRect() rather than the
-    // container's scrollTop/scrollHeight — #search-results is only its own scrolling
-    // element (overflow-y: auto) at the ≥900px two-column layout (styles.css); below that
-    // breakpoint .tab-panel is just normal flow and the *page* scrolls instead, so a
-    // container-scroll listener alone never fires on mobile. Bounding-rect distance from
-    // the viewport works the same way regardless of which element actually owns the
-    // scrollbar, so one check covers both layouts — hence listening on both the container
-    // and the window. offsetParent check skips the (irrelevant, display:none) hidden tab
-    // on mobile, so scrolling the Queue tab can't silently drain the other tab's pending
-    // batch. No-op once state.searchResultsPending is empty.
-    function maybeLoadMoreSearchResults() {
-      if (state.searchResultsPending.length === 0) return;
-      const list = document.getElementById('search-results');
-      const lastRow = list.lastElementChild;
-      if (!lastRow || list.offsetParent === null) return;
-      if (lastRow.getBoundingClientRect().bottom <= window.innerHeight + 200) appendSearchResultsBatch();
-    }
-    document.getElementById('search-results').addEventListener('scroll', maybeLoadMoreSearchResults, { passive: true });
-    window.addEventListener('scroll', maybeLoadMoreSearchResults, { passive: true });
+    attachInfiniteScroll('search-results', 'search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
   }
 
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
@@ -1153,7 +1227,7 @@
       activeDownloadController = new AbortController();
       try {
         const profile = loadAccountProfile();
-        await api(
+        const downloadResponse = await api(
           'POST',
           '/api/youtube/download',
           {
@@ -1168,7 +1242,12 @@
           { signal: activeDownloadController.signal },
         );
         modal.hidden = true;
-        showToast(t('toast.downloadSuccess'));
+        // metadataFound (src/server.js) distinguishes "downloaded fine, just
+        // nothing to enrich with" from a real failure — surfaced instead of
+        // silently succeeding, so a wrong-looking artist/title has an
+        // obvious next step (the edit action, docs/feedback.md 5.4) instead
+        // of looking like this app just didn't try.
+        showToast(t(downloadResponse.metadataFound === false ? 'toast.downloadSuccessNoMetadata' : 'toast.downloadSuccess'));
         if (state.librarySize !== null) state.librarySize += 1;
         renderSearchResults(state.lastSongs);
       } catch (err) {
@@ -1222,9 +1301,9 @@
       saveButton.disabled = true;
       error.hidden = true;
       try {
-        await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title });
+        const editResponse = await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title });
         modal.hidden = true;
-        showToast(t('toast.metadataUpdated'));
+        showToast(t(editResponse.metadataFound === false ? 'toast.metadataUpdatedNoMatch' : 'toast.metadataUpdated'));
         // The song's id changed server-side (a renamed file gets a new id,
         // see the route's own comment) — re-running the current search is
         // simpler and more correct than trying to patch state.lastSongs in
@@ -1427,6 +1506,41 @@
       } else if (e.target?.closest?.('[data-queue-skip]')) {
         await skipSong();
       }
+    });
+  }
+
+  // Floating "jump back to top" buttons (#queue-back-to-top,
+  // #search-back-to-top) — only shown once the relevant tab is actually
+  // scrolled down some. `scrollEls` covers every element that might be the
+  // real scrolling container: the panel itself (mobile's whole-page passive
+  // scroll, and desktop's Recommendations/Browse passive scroll — see
+  // styles.css's ">=900px .tab-panel{overflow-y:auto}") plus any internally-
+  // scrolling list within it (desktop's #queue-list/#search-results/
+  // #youtube-results, each overflow-y:auto — see styles.css). At most one of
+  // these is ever actually scrolled at a given breakpoint/state, so taking
+  // the max works in every layout without needing to detect which one
+  // currently applies — same dual-listener idea as attachInfiniteScroll()
+  // above, just for the opposite direction (show past a threshold instead of
+  // load near the bottom).
+  const BACK_TO_TOP_THRESHOLD = 240;
+
+  function initBackToTop(buttonId, panelId, scrollElIds) {
+    const button = document.getElementById(buttonId);
+    const panel = document.getElementById(panelId);
+    const scrollEls = [panel, ...scrollElIds.map((id) => document.getElementById(id))];
+
+    function updateVisibility() {
+      if (panel.offsetParent === null) return; // this tab not visible (mobile, other tab active)
+      const maxScroll = Math.max(window.scrollY, ...scrollEls.map((el) => el.scrollTop));
+      button.hidden = maxScroll < BACK_TO_TOP_THRESHOLD;
+    }
+
+    scrollEls.forEach((el) => el.addEventListener('scroll', updateVisibility, { passive: true }));
+    window.addEventListener('scroll', updateVisibility, { passive: true });
+
+    button.addEventListener('click', () => {
+      scrollEls.forEach((el) => el.scrollTo({ top: 0, behavior: 'smooth' }));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
 
@@ -1822,9 +1936,10 @@
       return {
         hiddenChannels: Array.isArray(parsed.hiddenChannels) ? parsed.hiddenChannels : [],
         hideCompilations: parsed.hideCompilations === true,
+        hideYoutubeDownloads: parsed.hideYoutubeDownloads === true,
       };
     } catch {
-      return { hiddenChannels: [], hideCompilations: false };
+      return { hiddenChannels: [], hideCompilations: false, hideYoutubeDownloads: false };
     }
   }
 
@@ -1845,21 +1960,29 @@
   }
 
   function updateSearchFilterBadge() {
-    const count = searchFilterState.hiddenChannels.length + (searchFilterState.hideCompilations ? 1 : 0);
+    const count = searchFilterState.hiddenChannels.length
+      + (searchFilterState.hideCompilations ? 1 : 0)
+      + (searchFilterState.hideYoutubeDownloads ? 1 : 0);
     const badge = document.getElementById('search-filter-badge');
     badge.hidden = count === 0;
     badge.textContent = String(count);
   }
 
   function renderSearchFilterChannels() {
-    document.getElementById('search-filters-channels-empty').hidden = (searchFilterChannels || []).length > 0;
-    document.getElementById('search-filters-channel-list').innerHTML = (searchFilterChannels || [])
+    const libraryChannels = searchFilterChannels?.libraryChannels || [];
+    document.getElementById('search-filters-channels-empty').hidden = libraryChannels.length > 0;
+    document.getElementById('search-filters-channel-list').innerHTML = libraryChannels
       .map((channel) => {
         const checked = searchFilterState.hiddenChannels.includes(channel) ? '' : 'checked';
         const safeChannel = escapeHtml(channel);
         return `<label class="switch-row"><span>${safeChannel}</span><input type="checkbox" data-channel="${safeChannel}" ${checked} /></label>`;
       })
       .join('');
+    // One umbrella toggle for every YouTube-fallback download instead of a
+    // per-video-channel row each (docs/feedback.md live-party feedback) —
+    // only shown at all once there's at least one downloaded song to hide.
+    document.getElementById('search-filter-youtube-row').hidden = !searchFilterChannels?.hasDownloadedSongs;
+    document.getElementById('search-filter-hide-youtube-downloads').checked = searchFilterState.hideYoutubeDownloads;
   }
 
   // Checkbox checked = channel visible (the natural reading), so it's the
@@ -1895,7 +2018,7 @@
       try {
         searchFilterChannels = await api('GET', '/api/songs/channels');
       } catch {
-        searchFilterChannels = [];
+        searchFilterChannels = { libraryChannels: [], hasDownloadedSongs: false };
       }
     }
     renderSearchFilterChannels();
@@ -1910,6 +2033,10 @@
     document.getElementById('search-filters-close').addEventListener('click', closeSearchFiltersModal);
     document.getElementById('search-filter-hide-compilations').addEventListener('change', (e) => {
       searchFilterState.hideCompilations = e.target.checked;
+      applySearchFilterChange();
+    });
+    document.getElementById('search-filter-hide-youtube-downloads').addEventListener('change', (e) => {
+      searchFilterState.hideYoutubeDownloads = e.target.checked;
       applySearchFilterChange();
     });
     document.getElementById('search-filters-channel-list').addEventListener('change', (e) => {
@@ -2579,9 +2706,11 @@
     'show-search-result-duration-checkbox': 'showSearchResultDuration',
     'log-server-stats-checkbox': 'logServerStats',
     'idle-screen-muted-checkbox': 'idleScreenMuted',
+    'show-join-qr-during-playback-checkbox': 'showJoinQrDuringPlayback',
     'show-party-stats-checkbox': 'showPartyStats',
     'show-personal-stats-checkbox': 'showPersonalStats',
     'show-recommendations-checkbox': 'showRecommendations',
+    'show-library-browse-checkbox': 'showLibraryBrowse',
     'require-singer-identity-checkbox': 'requireSingerIdentity',
     'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
     'catalogue-enabled-checkbox': 'catalogueEnabled',
@@ -4064,11 +4193,14 @@
     initDuplicatePicker();
     initYoutubeSearch();
     initQueue();
+    initBackToTop('queue-back-to-top', 'tab-queue', ['queue-list']);
+    initBackToTop('search-back-to-top', 'tab-search', ['search-results', 'youtube-results']);
     initPlayback();
     initNowPlaying();
     initNowPlayingFullscreen();
     initCatalogue();
     initSearchFilters();
+    initLibraryBrowse();
     initSettingsSheet();
     initAccountModal();
     initAdmin();

@@ -36,7 +36,10 @@ async function resolveDownloadsRoot(mediaDir) {
       await fs.access(mediaDir);
       return mediaDir;
     } catch {
-      // drive not mounted — fall through to the local fallback
+      // Worth a warning, not silence: a download landing in the app's own
+      // folder instead of the real library (with no explanation) looked
+      // exactly like a bug the one time this was actually hit for real.
+      log.warn(`MEDIA_DIR (${mediaDir}) isn't reachable — this download will land in the app's own folder instead of your library.`);
     }
   }
   return APP_LOCAL_MEDIA_ROOT;
@@ -144,8 +147,14 @@ function sanitizeFilenameComponent(str) {
 // than restart; `-i` (ignore-errors)/`-w` (no-overwrites) are harmless for a
 // single video like this (they matter more for the playlist/channel use this
 // recipe was written for) but kept for parity with the known-working command.
-// Never throws — resolves false on any failure (bad videoId, network error,
-// missing binary, disk full, an aborted `signal`, etc.); a generous timeout
+// Never throws — resolves `{ ok, reason }` on any failure (bad videoId,
+// network error, missing binary, disk full, an aborted `signal`, etc.), `ok`
+// true and `reason` null on success. `reason` is yt-dlp's own last stderr
+// line — its actual failure cause (bot-check, age/region block, no format
+// match, disk error, etc.) — threaded all the way back to the admin's
+// download-modal error text (src/server.js's POST /api/youtube/download),
+// instead of a bare boolean forcing a generic "download failed" with no way
+// to tell those apart short of digging through logs. A generous timeout
 // since this is a real download, not a metadata/thumbnail call like this
 // codebase's other execFile timeouts.
 //
@@ -167,22 +176,18 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile, signa
       ],
       { timeout: 10 * 60_000, signal },
       (err, stdout, stderr) => {
-        // The function itself still only ever resolves a boolean (never
-        // throws — see the doc comment above), but a bare `false` gave no
-        // way to find out *why* a real download failed short of adding
-        // ad-hoc instrumentation after the fact. yt-dlp puts its actual
-        // failure reason (bot-check, age/region block, no PATH match, disk
-        // error, etc.) on stderr, so log it here — this is what shows up in
-        // the console window launch.bat opens (un-minimize it to read it).
-        if (err) {
-          if (signal?.aborted) {
-            log.info(`YouTube download canceled for video ${videoId}`);
-          } else {
-            log.error(`YouTube download failed for video ${videoId}:`, err.message);
-            if (stderr) log.error(stderr.trim());
-          }
+        if (!err) return resolve({ ok: true, reason: null });
+        if (signal?.aborted) {
+          log.info(`YouTube download canceled for video ${videoId}`);
+          return resolve({ ok: false, reason: null });
         }
-        resolve(!err);
+        // yt-dlp puts its actual failure reason on stderr — this is what
+        // shows up in the console window launch.bat opens (un-minimize it
+        // to read it), and, via `reason` below, in the admin's error text.
+        const reason = stderr?.trim().split('\n').pop() || err.message;
+        log.error(`YouTube download failed for video ${videoId}:`, err.message);
+        if (stderr) log.error(stderr.trim());
+        resolve({ ok: false, reason });
       },
     );
   });
@@ -237,7 +242,16 @@ async function applyMetadataTags(filePath, tags, { execFileImpl = execFile, cove
   for (const [key, value] of entries) args.push('-metadata', `${key}=${value}`);
   args.push(tmpPath);
   const ok = await new Promise((resolve) => {
-    execFileImpl('ffmpeg', args, { timeout: 60_000 }, (err) => resolve(!err));
+    execFileImpl('ffmpeg', args, { timeout: 60_000 }, (err, stdout, stderr) => {
+      // Best-effort per the doc comment above, but a silent `false` here was
+      // exactly the "downloads giving error msgs, but the logs are bare"
+      // report — nothing recorded why tagging/cover-art failed, so a bad
+      // ffmpeg build or a locked file looked identical to a totally silent
+      // no-op. ffmpeg's real reason is on stderr, same convention as
+      // downloadYoutubeVideo above.
+      if (err) log.warn(`Tagging failed for ${filePath}:`, (stderr?.trim().split('\n').pop()) || err.message);
+      resolve(!err);
+    });
   });
   if (!ok) {
     await fs.rm(tmpPath, { force: true }).catch(() => {});
@@ -246,7 +260,8 @@ async function applyMetadataTags(filePath, tags, { execFileImpl = execFile, cove
   try {
     await fs.rename(tmpPath, filePath);
     return true;
-  } catch {
+  } catch (err) {
+    log.warn(`Tagging succeeded but swapping the tagged file into place failed for ${filePath}:`, err.message);
     await fs.rm(tmpPath, { force: true }).catch(() => {});
     return false;
   }

@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { log } = require('./log');
 
 // User-created mode presets — saved via the "Save current as new mode"
 // action in the Modes modal (public/app.js), distinct from the hardcoded
@@ -12,7 +13,8 @@ async function loadCustomPresets(presetsPath = DEFAULT_PRESETS_PATH) {
   try {
     const parsed = JSON.parse(await fs.readFile(presetsPath, 'utf8'));
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
+  } catch (err) {
+    if (err.code !== 'ENOENT') log.warn(`Failed to read ${presetsPath} — starting with no custom mode presets:`, err.message);
     return []; // missing/corrupt file — first boot, or hand-edited away — start empty
   }
 }

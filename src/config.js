@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { log } = require('./log');
 
 // User-editable, gitignored (see .gitignore's existing config.local.json
 // entry) local config — currently just the optional WiFi credentials for the
@@ -18,7 +19,12 @@ function loadConfig(configPath = CONFIG_PATH) {
   try {
     const raw = fs.readFileSync(configPath, 'utf8');
     return JSON.parse(raw);
-  } catch {
+  } catch (err) {
+    // ENOENT (no config.local.json at all) is the common, expected case —
+    // only warn when the file exists but couldn't actually be used (bad
+    // JSON, permissions), which otherwise silently drops an admin's hand-
+    // edited WiFi credentials/parser rules with zero explanation.
+    if (err.code !== 'ENOENT') log.warn(`Failed to read ${configPath} — starting with no local config overrides:`, err.message);
     return {};
   }
 }

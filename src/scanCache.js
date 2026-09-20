@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { log } = require('./log');
 
 // One shared cache file, not one per MEDIA_DIR — see the key shape below,
 // which deliberately has no absolute path or mediaDir in it. That's what
@@ -11,7 +12,8 @@ const DEFAULT_CACHE_PATH = path.join(__dirname, '..', '.cache', 'song-scan-cache
 async function loadScanCache(cachePath = DEFAULT_CACHE_PATH) {
   try {
     return JSON.parse(await fs.readFile(cachePath, 'utf8'));
-  } catch {
+  } catch (err) {
+    if (err.code !== 'ENOENT') log.warn(`Failed to read ${cachePath} — starting with an empty scan cache (next scan will be slower):`, err.message);
     return {}; // missing file, first run, or corrupt cache — start fresh, never fatal
   }
 }

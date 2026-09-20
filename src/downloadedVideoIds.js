@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { log } = require('./log');
 
 // Tracks every YouTube video ID this app's own download fallback has ever
 // downloaded (see src/server.js's POST /api/youtube/download) so a later
@@ -18,7 +19,8 @@ async function loadDownloadedVideoIds(idsPath = DEFAULT_IDS_PATH) {
   try {
     const parsed = JSON.parse(await fs.readFile(idsPath, 'utf8'));
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
+  } catch (err) {
+    if (err.code !== 'ENOENT') log.warn(`Failed to read ${idsPath} — already-downloaded YouTube videos may be re-offered in search:`, err.message);
     return []; // missing/corrupt file — first boot, or hand-edited away — start empty
   }
 }

@@ -559,6 +559,13 @@
           </div>
           <input type="checkbox" id="idle-screen-muted-checkbox" />
         </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.showJoinQrDuringPlayback">Show join QR during playback</span>
+            <span class="option-hint" data-i18n="settings.showJoinQrDuringPlaybackHint">A small corner QR code lets a guest join while a song is actually playing, not just during idle/intermission</span>
+          </div>
+          <input type="checkbox" id="show-join-qr-during-playback-checkbox" />
+        </label>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupDownloads">Downloads</p>
@@ -608,6 +615,13 @@
               <span class="option-hint" data-i18n="settings.showRecommendationsHint">Suggest songs when a guest's search box is empty</span>
             </div>
             <input type="checkbox" id="show-recommendations-checkbox" />
+          </label>
+          <label class="switch-row">
+            <div class="option-copy">
+              <span data-i18n="settings.showLibraryBrowse">Browse library</span>
+              <span class="option-hint" data-i18n="settings.showLibraryBrowseHint">Let a guest list and sort the whole library (recently added, most played) when their search box is empty</span>
+            </div>
+            <input type="checkbox" id="show-library-browse-checkbox" />
           </label>
         </div>
       </div>
@@ -780,6 +794,10 @@
         <span data-i18n="searchFilters.hideCompilations">Hide compilations</span>
         <input type="checkbox" id="search-filter-hide-compilations" />
       </label>
+      <label class="switch-row" id="search-filter-youtube-row" hidden>
+        <span data-i18n="searchFilters.hideYoutubeDownloads">Hide YouTube downloads</span>
+        <input type="checkbox" id="search-filter-hide-youtube-downloads" />
+      </label>
       <p class="settings-eyebrow settings-eyebrow-spaced" data-i18n="searchFilters.channels">Channels</p>
       <p id="search-filters-channels-empty" class="option-hint" data-i18n="searchFilters.noChannels" hidden>No channels in your library.</p>
       <div id="search-filters-channel-list" class="search-filter-channel-list"></div>
@@ -846,8 +864,35 @@
         </div>
       </div>
 
+      <!-- settings.showLibraryBrowse (admin opt-in) — lets a guest list/sort
+           the whole library (e.g. find a just-downloaded YouTube song)
+           without a dedicated "downloaded songs" search, docs/feedback.md
+           live-party feedback. Collapsed (no list fetched) until a sort is
+           picked. Deliberately a sibling of #search-empty, not nested inside
+           its .empty-state card, so it reads as its own section below the
+           recommendations card rather than another card inside it. -->
+      <div id="search-browse" hidden>
+        <div class="settings-row">
+          <p class="list-eyebrow" data-i18n="browse.title">Browse library</p>
+          <select id="search-browse-sort" class="settings-select">
+            <option value="alphabetical" data-i18n="browse.sortAlphabetical">Alphabetical</option>
+            <option value="recent" data-i18n="browse.sortRecent">Recently added</option>
+            <option value="mostPlayed" data-i18n="browse.sortMostPlayed">Most played</option>
+          </select>
+        </div>
+        <ul id="search-browse-list" class="song-list"></ul>
+      </div>
+
       <ul id="youtube-results" class="song-list" hidden></ul>
       <p id="youtube-empty" class="empty-state" hidden></p>
+
+      <!-- Shown once this tab is scrolled down some (results, browse, or
+           recommendations) — see initBackToTop() in app.js. Icon-only on
+           mobile, icon + label on desktop. -->
+      <button type="button" id="search-back-to-top" class="back-to-top" data-i18n-aria-label="common.backToTop" aria-label="Jump back to top" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
+        <span class="btn-label" data-i18n="common.backToTop">Jump back to top</span>
+      </button>
     </section>
 
     <section id="tab-queue" class="tab-panel">
@@ -908,6 +953,14 @@
 
       <ul id="queue-list" class="song-list sortable"></ul>
       <p id="queue-empty" class="empty-state" data-i18n="queue.empty">Queue is empty — add a song from Search.</p>
+
+      <!-- Shown once the queue is scrolled down some — see
+           initBackToTop() in app.js. Icon-only on mobile, icon + label
+           on desktop (>=900px, same breakpoint as everything else). -->
+      <button type="button" id="queue-back-to-top" class="back-to-top" data-i18n-aria-label="common.backToTop" aria-label="Jump back to top" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></svg>
+        <span class="btn-label" data-i18n="common.backToTop">Jump back to top</span>
+      </button>
     </section>
   </main>
 

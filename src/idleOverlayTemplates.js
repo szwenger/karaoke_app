@@ -1,6 +1,7 @@
 const path = require('node:path');
 const QRCode = require('qrcode');
 const { WIDTH, HEIGHT, computeQrLayout, QR_COLUMN_X } = require('./idleScreen');
+const { buildWifiQrPayload } = require('./hostInfo');
 
 // Real committed font files (see assets/fonts/), not a live Google Fonts
 // fetch — this app is designed to run on an offline LAN hotspot with no
@@ -248,12 +249,24 @@ const QR_MODULE_COLOR = '#20222b';
 const QR_CARD_COLOR = '#f4f2fa';
 const CORNER_QR_SIZE = 152;
 const CORNER_QR_MARGIN = 48;
+// Trimmed from an earlier 14 (2026-09-20 live feedback: "white borders are
+// quite large") — the SVG's own marginModules quiet zone (below) still
+// provides the spec-required blank border on top of this, so this is purely
+// the card's cosmetic outer padding.
+const CORNER_QR_PADDING = 9;
+// Shrunk from an earlier 0.34, then 0.26 (2026-09-20 live feedback, twice:
+// the badge kept scanning unreliably even after the quiet-zone fix below).
+// The 0.26 value was never actually verified against a real decoder — it
+// "should" have been within errorCorrectionLevel:'H's ~30% budget by area
+// math, but real QR error correction isn't distributed evenly across the
+// code, so area math alone doesn't prove decodability. Verified this time
+// with an actual jsQR decode (see test/idleOverlayTemplates.test.js): 0.26
+// reliably FAILED to decode a real join URL through this exact badge+card
+// render pipeline, 0.22 was the first passing size in a sweep, 0.20 chosen
+// for headroom below that boundary. Re-verify with the same harness before
+// ever raising this again.
+const CORNER_QR_BADGE_SIZE = Math.round(CORNER_QR_SIZE * 0.2);
 
-// Small "scan to join" badge shown in a screen corner while a real song is
-// playing (settings.showJoinQrDuringPlayback) — the baked idle-screen QR
-// (idleScreen.js) never shows here since the actual karaoke video is on
-// screen, not the idle background, so this generates its own QR straight
-// into the overlay instead of depending on that baked asset.
 // QRCode.create() is synchronous (unlike toDataURL/toFile — it only builds
 // the module matrix, no file/canvas I/O), so this fits the same plain
 // synchronous-template shape as renderRichOverlayHtml/renderMinimalOverlayHtml
@@ -262,34 +275,96 @@ const CORNER_QR_MARGIN = 48;
 // headroom for the centered join badge below without the code becoming
 // unscannable — confirmed against the same "H tolerates a small centered
 // logo" technique most QR-with-logo generators use.
-function renderQrSvg(url) {
+//
+// `marginModules` bakes a real quiet zone into the SVG's own module grid
+// (per the QR spec — a minimum of 4 blank modules around the code) rather
+// than relying on the card's own CSS padding to look like one from the
+// outside. Missing entirely before this fix: the previous version had zero
+// margin baked in at all, which — not the center logo, already within its
+// error-correction budget — is what real feedback (2026-09-20) tracked down
+// as the actual reason this badge failed to scan in practice; the known-
+// working idle-screen QR (idleScreen.js) gets its margin from the qrcode
+// library's own `margin` option, this hand-rolled SVG renderer just never
+// had an equivalent.
+function renderQrSvg(url, marginModules = 4) {
   const qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
   const { size, data } = qr.modules;
+  const total = size + marginModules * 2;
   let rects = '';
   for (let row = 0; row < size; row += 1) {
     for (let col = 0; col < size; col += 1) {
-      if (data[row * size + col]) rects += `<rect x="${col}" y="${row}" width="1" height="1"/>`;
+      if (data[row * size + col]) rects += `<rect x="${col + marginModules}" y="${row + marginModules}" width="1" height="1"/>`;
     }
   }
-  return `<svg viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><g fill="${QR_MODULE_COLOR}">${rects}</g></svg>`;
+  return `<svg viewBox="0 0 ${total} ${total}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><g fill="${QR_MODULE_COLOR}">${rects}</g></svg>`;
 }
 
-// No caption/description line by design (explicit request) — unlike the
-// idle screen's QR, there's no room to spare on top of a real performance,
-// and "what this is" is obvious enough from the badge's own join icon.
-function renderPlaybackJoinQrHtml({ url }) {
-  if (!url) return null; // no known join URL (e.g. LAN IP never resolved) — nothing to render
-  const badgeSize = Math.round(CORNER_QR_SIZE * 0.34);
-  const style = `
-    .join-qr-card{ position:absolute; right:${CORNER_QR_MARGIN}px; bottom:${CORNER_QR_MARGIN}px; width:${CORNER_QR_SIZE}px; height:${CORNER_QR_SIZE}px; padding:14px; border-radius:22px; background:${QR_CARD_COLOR}; box-shadow:0 10px 24px -8px rgba(0,0,0,.45); }
-    .join-qr-card svg{ display:block; width:100%; height:100%; }
-    .join-qr-badge{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:${badgeSize}px; height:${badgeSize}px; border-radius:50%; background:${COLORS.accent}; box-shadow:0 0 0 4px ${QR_CARD_COLOR}; display:flex; align-items:center; justify-content:center; }
+// A simple "play/join" triangle — the same shape used for the rest of this
+// app's play affordances, so it reads as "join in" rather than needing its
+// own bespoke icon.
+const JOIN_ICON = `<svg width="${Math.round(CORNER_QR_BADGE_SIZE * 0.42)}" height="${Math.round(CORNER_QR_BADGE_SIZE * 0.42)}" viewBox="0 0 24 24"><path fill="${QR_CARD_COLOR}" d="M6 4l14 8-14 8V4z"/></svg>`;
+// A plain signal-strength wifi glyph, distinguishing the WiFi badge from the
+// join one at a glance without needing a caption (see the "no caption"
+// comment below).
+const WIFI_ICON = `<svg width="${Math.round(CORNER_QR_BADGE_SIZE * 0.5)}" height="${Math.round(CORNER_QR_BADGE_SIZE * 0.5)}" viewBox="0 0 24 24" fill="none" stroke="${QR_CARD_COLOR}" stroke-width="2.4" stroke-linecap="round"><path d="M2 8.5a16 16 0 0 1 20 0"/><path d="M5.5 12.5a11 11 0 0 1 13 0"/><path d="M9 16.5a6 6 0 0 1 6 0"/><circle cx="12" cy="20" r="1.3" fill="${QR_CARD_COLOR}" stroke="none"/></svg>`;
+
+function qrCard(url, { side, icon }) {
+  return `<div class="join-qr-card ${side}">${renderQrSvg(url)}<div class="join-qr-badge">${icon}</div></div>`;
+}
+
+// overlay-add (see idleOverlay.js) stretches this page's fixed 1920x1080
+// render to fill mpv's actual window pixel size (`dw`/`dh`) — a UNIFORM
+// design canvas but a NON-uniform stretch whenever the window itself isn't
+// 16:9 (2026-09-20 live feedback: the corner QR "stretches weirdly" in
+// fullscreen on a 3:2 laptop panel, looks fine in a 1920x1080 window). The
+// idle screen's own baked QR doesn't have this problem — it's part of the
+// pre-rendered background *video*, which mpv scales as a normal video layer
+// (aspect-preserved by default), a completely different pipeline from this
+// HTML-overlay layer. Rather than fix the general non-uniform stretch (out
+// of scope — nothing else on this overlay was reported as visibly
+// distorted), this counter-scales just the two QR cards so they land square
+// on screen regardless of the window's real aspect ratio: pre-widen (or
+// narrow) them in the OPPOSITE direction mpv's own per-axis stretch will
+// apply, so the two cancel out. `windowSize` is mpv's real osd-dimensions,
+// fetched by the caller (playbackOrchestrator.js) right before building this
+// html — see idleOverlay.js's own dw/dh comment for why there's no
+// resolution-independent alternative to feed this from.
+function qrAspectCorrectionStyle(windowSize) {
+  if (!windowSize?.w || !windowSize?.h) return '';
+  const scaleX = windowSize.w / WIDTH;
+  const scaleY = windowSize.h / HEIGHT;
+  if (Math.abs(scaleX - scaleY) < 0.005) return ''; // already ~16:9 — nothing to correct
+  const correctionX = scaleY / scaleX;
+  return `
+    .join-qr-card.join{ transform-origin:left bottom; transform:scaleX(${correctionX}); }
+    .join-qr-card.wifi{ transform-origin:right bottom; transform:scaleX(${correctionX}); }
   `;
-  // A simple "play/join" triangle — the same shape used for the rest of
-  // this app's play affordances, so it reads as "join in" rather than
-  // needing its own bespoke icon.
-  const icon = `<svg width="${Math.round(badgeSize * 0.42)}" height="${Math.round(badgeSize * 0.42)}" viewBox="0 0 24 24"><path fill="${QR_CARD_COLOR}" d="M6 4l14 8-14 8V4z"/></svg>`;
-  return page(`<div class="join-qr-card">${renderQrSvg(url)}<div class="join-qr-badge">${icon}</div></div>`, style);
+}
+
+// Small "scan to join"/"join WiFi" badges shown in opposite bottom screen
+// corners while a real song is playing (settings.showJoinQrDuringPlayback)
+// — the baked idle-screen QR(s) (idleScreen.js) never show here since the
+// actual karaoke video is on screen, not the idle background, so this
+// generates its own QR(s) straight into the overlay instead of depending on
+// those baked assets. Join sits bottom-left, WiFi bottom-right — the same
+// corners (and pairing) idleScreen.js's computeQrLayout uses for the idle
+// screen's own dual-QR layout, so returning to idle doesn't jump either
+// code to a different corner. No caption/description line by design
+// (explicit request) — unlike the idle screen's QR there's no room to spare
+// on top of a real performance, and each badge's own icon distinguishes it.
+function renderPlaybackJoinQrHtml({ url, hasWifiQr = false, ssid = null, password = null, windowSize = null }) {
+  const wifiUrl = hasWifiQr && ssid && password ? buildWifiQrPayload(ssid, password) : null;
+  if (!url && !wifiUrl) return null; // no known join URL and no WiFi to share — nothing to render
+  const style = `
+    .join-qr-card{ position:absolute; bottom:${CORNER_QR_MARGIN}px; width:${CORNER_QR_SIZE}px; height:${CORNER_QR_SIZE}px; padding:${CORNER_QR_PADDING}px; border-radius:22px; background:${QR_CARD_COLOR}; box-shadow:0 10px 24px -8px rgba(0,0,0,.45); }
+    .join-qr-card.join{ left:${CORNER_QR_MARGIN}px; }
+    .join-qr-card.wifi{ right:${CORNER_QR_MARGIN}px; }
+    .join-qr-card > svg{ display:block; width:100%; height:100%; }
+    .join-qr-badge{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:${CORNER_QR_BADGE_SIZE}px; height:${CORNER_QR_BADGE_SIZE}px; border-radius:50%; background:${COLORS.accent}; box-shadow:0 0 0 4px ${QR_CARD_COLOR}; display:flex; align-items:center; justify-content:center; }
+    ${qrAspectCorrectionStyle(windowSize)}
+  `;
+  const cards = [url ? qrCard(url, { side: 'join', icon: JOIN_ICON }) : '', wifiUrl ? qrCard(wifiUrl, { side: 'wifi', icon: WIFI_ICON }) : ''].join('');
+  return page(cards, style);
 }
 
 module.exports = {

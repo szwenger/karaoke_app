@@ -25,6 +25,7 @@ const DEFAULT_STATE = {
   logServerStats: true,
   showPartyStats: false,
   showRecommendations: false,
+  showLibraryBrowse: false,
   showPersonalStats: false,
   requireSingerIdentity: false,
   allowRemoveOwnSong: false,

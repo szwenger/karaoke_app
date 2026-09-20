@@ -97,6 +97,40 @@ test('getTopSongs ranks by play count within a rolling window, and null window m
   assert.deepEqual(allTime.map((s) => s.songId).sort(), ['a', 'b', 'c']);
 });
 
+test('getTopSongs with weighted:true lets one recent play outrank several plays from days ago (the "Hot looks frozen" bug)', () => {
+  const now = Date.now();
+  const statsLog = new StatsLog([
+    // 4 repeats, but all 3 days ago — a real live-party session's worth of
+    // one-off songs used to be permanently unable to beat this under a flat
+    // count (docs/feedback.md live-party feedback, 2026-09-20).
+    entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY }),
+    entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY + 1000 }),
+    entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY + 2000 }),
+    entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY + 3000 }),
+    entry({ songId: 'tonight', startedAt: now }),
+  ]);
+
+  const unweighted = statsLog.getTopSongs({ windowDays: 7, limit: 5 });
+  assert.equal(unweighted[0].songId, 'stale-favorite'); // the old, now-fixed behavior
+
+  const weighted = statsLog.getTopSongs({ windowDays: 7, limit: 5, weighted: true });
+  assert.equal(weighted[0].songId, 'tonight');
+  assert.equal(weighted[0].count, 1); // count itself is unaffected, only the ranking is
+  assert.equal(weighted[1].songId, 'stale-favorite');
+  assert.equal(weighted[1].count, 4);
+});
+
+test('getTopSongs with weighted:true keeps same-session repeats ranked ahead of a single older play', () => {
+  const now = Date.now();
+  const statsLog = new StatsLog([
+    entry({ songId: 'sung-twice-tonight', startedAt: now - 90 * 60 * 1000 }),
+    entry({ songId: 'sung-twice-tonight', startedAt: now }),
+    entry({ songId: 'sung-once-yesterday', startedAt: now - 1 * DAY }),
+  ]);
+  const weighted = statsLog.getTopSongs({ windowDays: 7, limit: 5, weighted: true });
+  assert.equal(weighted[0].songId, 'sung-twice-tonight');
+});
+
 test('getPartyStats computes totals, unique devices, and session-based aggregates', () => {
   const now = Date.now();
   const statsLog = new StatsLog([

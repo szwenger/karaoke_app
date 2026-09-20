@@ -96,6 +96,41 @@
   box-sizing: border-box;
 }
 
+/* Thin, app-themed scrollbar instead of the OS default — most visible on
+   desktop's internally-scrolling columns (#search-results/#youtube-results/
+   #queue-list/.tab-panel, see the >=900px rules further down), but applied
+   everywhere for consistency (2026-09-20 live feedback: the native
+   scrollbar "looks really out of place" next to the rest of the app).
+   Firefox uses scrollbar-width/scrollbar-color; Chromium/Safari use the
+   ::-webkit-scrollbar pseudo-elements below. Elements that deliberately hide
+   their scrollbar entirely (.duplicate-picker-filename, .modes-carousel)
+   keep doing so — their own class-scoped ::-webkit-scrollbar rule has
+   higher specificity than this unscoped one and still wins. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
 html {
   /* Installed PWAs use a translucent status bar (see index.html's
      apple-mobile-web-app-status-bar-style) that blurs whatever's behind it.
@@ -2310,6 +2345,17 @@ body.is-admin .song-action.edit.admin-only {
   gap: 1.1rem;
 }
 
+/* Library browse (settings.showLibraryBrowse) — a plain sibling of
+   #search-empty now, not nested inside its .empty-state card, so it needs
+   its own top spacing instead of inheriting .empty-state's gap/padding. */
+#search-browse {
+  margin-top: 1.1rem;
+}
+
+#search-browse[hidden] {
+  display: none;
+}
+
 /* See CLAUDE.md's frontend gotcha: a class with its own `display` needs an
    explicit [hidden] override, since author CSS beats the UA's [hidden] rule. */
 #search-recommendations[hidden] {
@@ -2380,6 +2426,45 @@ body.now-playing-bar-visible {
 
 body.now-playing-bar-visible .toast {
   bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+/* "Jump back to top" buttons (#queue-back-to-top and #search-back-to-top,
+   see initBackToTop() in app.js) — same fixed-centered/now-playing-bar-
+   avoidance pattern as .toast above. Icon-only circle by default (mobile);
+   the ≥900px override below turns each into an icon+label pill and
+   re-centers it on its own column instead of the full (two-column) viewport
+   width — see that override's own comment. */
+.back-to-top {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
+}
+
+.back-to-top[hidden] {
+  display: none;
+}
+
+body.now-playing-bar-visible .back-to-top {
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+.back-to-top .btn-label {
+  display: none;
 }
 
 .now-playing-cover-button {
@@ -3061,7 +3146,7 @@ body.now-playing-bar-visible .toast {
   #search-results:not(:empty),
   #youtube-results:not(:empty),
   #queue-list:not(:empty),
-  .empty-state {
+  .empty-state:not(#search-empty) {
     flex: 1 1 auto;
     min-height: 0;
   }
@@ -3072,12 +3157,68 @@ body.now-playing-bar-visible .toast {
     overflow-y: auto;
   }
 
-  /* `safe` + overflow: content taller than the grown box (e.g. all three
-     recommendation lists) scrolls instead of spilling past both edges of
-     the column — plain `center` overflows symmetrically, top unreachable. */
-  .empty-state {
+  /* `safe` + overflow: content taller than the grown box scrolls instead of
+     spilling past both edges of the column — plain `center` overflows
+     symmetrically, top unreachable. #search-empty is excluded (see below):
+     it hosts Recommendations and the "Search YouTube?" prompt, and forcing
+     it to grow-and-scroll-internally the same way made that content snap/
+     collapse instantly the moment a search hid it, instead of scrolling out
+     of view smoothly like mobile does (2026-09-20 follow-up request).
+     #queue-empty/#youtube-empty keep this — that's the real, screenshot-
+     verified "Queue is empty card only filled 40% of the column" fix from
+     the comment above, unrelated to this. */
+  .empty-state:not(#search-empty) {
     justify-content: safe center;
     overflow-y: auto;
+  }
+
+  /* Recommendations (#search-empty) and #search-browse deliberately don't
+     get the flex-grow/internal-scroll treatment above — .tab-panel scrolls
+     instead, the same passive page-flow mobile already gets them. */
+  .tab-panel {
+    overflow-y: auto;
+  }
+
+  /* Both back-to-top buttons grow from an icon-only circle into a real
+     icon+label pill on desktop (same conversion as .youtube-search-prompt
+     elsewhere), then get re-centered on their OWN column instead of the
+     full two-column viewport width `left:50%`/`transform:translateX(-50%)`
+     gives them by default — each column's own rule below does that; see
+     each one's own comment for the math. */
+  .back-to-top {
+    width: auto;
+    height: auto;
+    padding: 0.65rem 1.35rem 0.65rem 1.1rem;
+  }
+
+  .back-to-top .btn-label {
+    display: inline;
+    font-size: 0.85rem;
+    font-weight: 700;
+  }
+
+  /* Re-centers #queue-back-to-top on the queue column (main's own right
+     track: grid-template-columns: minmax(0, 1fr) 400px, padding-right
+     1.75rem — both from the `main` rule above). `right` places the button's
+     right edge that many px from the viewport's right edge; translateX(50%)
+     then shifts the whole button right by half its own width, landing its
+     *center* — not its edge — exactly on the column's horizontal midpoint
+     (the width cancels out of that math, so it works the same for the
+     mobile circle and this wider pill). */
+  #queue-back-to-top {
+    left: auto;
+    right: calc(1.75rem + 200px);
+    transform: translateX(50%);
+  }
+
+  /* Same idea, mirrored, for #search-back-to-top on the OTHER (flexible-
+     width, minmax(0, 1fr)) column: `left:Y; transform:translateX(-50%)`
+     centers the button at x=Y regardless of its own width, by the same
+     cancellation as above. Column 1 spans [1.75rem, 100vw - 3.25rem -
+     400px] (viewport minus both paddings, the 1.5rem gap, and the queue
+     column's fixed 400px) — its midpoint is 50vw - 0.75rem - 200px. */
+  #search-back-to-top {
+    left: calc(50vw - 0.75rem - 200px);
   }
 }
 

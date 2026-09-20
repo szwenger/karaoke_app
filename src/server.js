@@ -432,8 +432,27 @@ function createApp(
     }
   }));
 
+  // sort=alphabetical/recent/mostPlayed (settings.showLibraryBrowse,
+  // docs/feedback.md live-party feedback: no way to browse/find the full
+  // library, e.g. a just-downloaded YouTube song, without typing a query
+  // that happens to match it) — applies on top of whatever search() already
+  // returned, including a plain "list everything" call (empty q). Anything
+  // else (missing, unrecognized) leaves the existing relevance/scan order
+  // alone. alphabetical is the frontend's default (2026-09-20 follow-up —
+  // browsing no longer requires picking a sort first), by title rather than
+  // artist since that's the song list's own primary/left-most label.
+  function sortSongs(songs, sort) {
+    if (sort === 'alphabetical') return [...songs].sort((a, b) => a.title.localeCompare(b.title));
+    if (sort === 'recent') return [...songs].sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
+    if (sort === 'mostPlayed') {
+      const counts = new Map(statsLog.getTopSongs({ windowDays: null, limit: Infinity }).map((s) => [s.songId, s.count]));
+      return [...songs].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
+    }
+    return songs;
+  }
+
   app.get('/api/songs', (req, res) => {
-    const results = songIndex.search(req.query.q, settings.getState().russianTransliterationSearch);
+    const results = sortSongs(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch), req.query.sort);
     // isDownloaded lets the frontend show the metadata-edit action only on
     // songs this app itself downloaded (see POST
     // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
@@ -449,9 +468,25 @@ function createApp(
   // list) — songs with no channel (root-level files) are omitted since
   // they're never individually toggleable, only "hide compilations" covers
   // those that also happen to be compilations.
+  //
+  // libraryChannels excludes every YouTube-fallback download's own channel
+  // subfolder (docs/feedback.md live-party feedback): each download nests
+  // under its own per-video channel (see POST /api/youtube/download above),
+  // so a party doing a handful of one-off downloads used to flood this list
+  // with one-song channels a guest would never actually want to toggle.
+  // hasDownloadedSongs instead lets the frontend offer one umbrella
+  // "hide YouTube downloads" toggle covering all of them at once.
   app.get('/api/songs/channels', (req, res) => {
-    const channels = [...new Set(songIndex.getAll().map((s) => s.channel).filter(Boolean))].sort();
-    res.json(channels);
+    const libraryChannels = new Set();
+    let hasDownloadedSongs = false;
+    for (const song of songIndex.getAll()) {
+      if (isDownloadedSongPath(song.filePath)) {
+        hasDownloadedSongs = true;
+      } else if (song.channel) {
+        libraryChannels.add(song.channel);
+      }
+    }
+    res.json({ libraryChannels: [...libraryChannels].sort(), hasDownloadedSongs });
   });
 
   // Registered BEFORE the /api/songs/:id route below — Express matches in
@@ -463,7 +498,7 @@ function createApp(
   // `random` alone covers a party with no stats yet. Frontend only renders a
   // section that isn't empty.
   app.get('/api/songs/recommendations', (req, res) => {
-    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
+    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true }), songIndex, RECOMMENDATION_LIMIT);
     const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
     res.json({ hot, bestOfAllTime, random });
@@ -582,7 +617,7 @@ function createApp(
           // the end).
           if (dueToSave) {
             lastSavedAt = now;
-            saveScanCache(cache).catch(() => {});
+            saveScanCache(cache).catch((err) => log.warn('Failed to save scan cache (next scan will be slower):', err.message));
           }
         },
       });
@@ -837,7 +872,7 @@ function createApp(
       const filenameStem = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}`;
       const outPath = path.join(downloadDir, `${filenameStem}.mp4`);
 
-      const downloaded = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
+      const { ok: downloaded, reason: downloadFailureReason } = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
       // Canceled mid-download: yt-dlp was killed (downloaded resolves false
       // either way), and whatever it had written so far — the finished file,
       // or in-progress fragments — must not linger. The client is already
@@ -847,7 +882,12 @@ function createApp(
         return;
       }
       if (!downloaded) {
-        return res.status(502).json({ error: 'download failed' });
+        // downloadFailureReason is yt-dlp's own last stderr line (see
+        // src/youtube.js) — an admin seeing "download failed" with no reason
+        // was a real complaint (docs/feedback.md/live-party feedback):
+        // bot-check, age/region block, and no-PATH-match all looked
+        // identical from the UI, forcing a dig through logs every time.
+        return res.status(502).json({ error: downloadFailureReason || 'download failed' });
       }
 
       // Both best-effort — a tagging or metadata-lookup failure must not fail
@@ -896,7 +936,8 @@ function createApp(
           await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
         }
       }
-      await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => {});
+      const tagged = await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
+      if (!tagged) log.warn(`No metadata tags written for ${outPath} — see the ffmpeg failure above, if any.`);
       if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
 
       // Canceled while the file was already fully downloaded, during the
@@ -916,7 +957,12 @@ function createApp(
       // failure to record it just means this exact video could show up in a
       // future search again, not a failed download.
       await downloadedVideos.add(videoId).catch((err) => log.warn('Failed to record downloaded YouTube video id:', err.message));
-      res.status(201).json({ song: record, queueItem });
+      // Surfaced to the frontend so a guest/admin sees *why* an artist/title
+      // guess wasn't enriched further, instead of a silently plain-looking
+      // result indistinguishable from a real MusicBrainz/Yandex miss vs this
+      // app just not trying — see docs/feedback.md's "make imported metadata
+      // editable" entry for the fix-it-afterward path this points at.
+      res.status(201).json({ song: record, queueItem, metadataFound: Boolean(enrichment) });
     } catch (err) {
       if (!controller.signal.aborted) res.status(502).json({ error: err.message });
     }
@@ -962,17 +1008,38 @@ function createApp(
       }
     }
 
+    // Re-run the exact same MusicBrainz -> Yandex -> cover-art enrichment as
+    // a fresh download (see POST /api/youtube/download above) — a real gap
+    // reported live: correcting a wrong artist/title guess only fixed the
+    // filename/floor tags, it never re-looked-up album/date/cover art, so a
+    // song corrected from a bad guess to the right one kept whatever (or no)
+    // enrichment the ORIGINAL wrong guess had happened to find.
+    let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
+    if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
+    const { recordingId, releaseGroupId, releaseId, ...enrichmentFields } = enrichment || {};
+    const tags = { artist, title, album: null, date: null, comment: null, ...enrichmentFields };
+
+    let coverImagePath = null;
+    if (releaseGroupId || releaseId) {
+      const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
+      if (cover) {
+        coverImagePath = `${song.filePath}.cover.tmp${cover.contentType?.includes('png') ? '.png' : '.jpg'}`;
+        await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
+      }
+    }
     // Best-effort, same philosophy as the download route's own tagging call
     // above — filename parsing (below) is what actually makes the new
     // artist/title take effect either way, tags are enrichment on top.
-    await applyMetadataTagsImpl(song.filePath, { artist, title }).catch(() => {});
+    const tagged = await applyMetadataTagsImpl(song.filePath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
+    if (!tagged) log.warn(`No metadata tags written for ${song.filePath} during edit — see the ffmpeg failure above, if any.`);
+    if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
     if (newPath !== song.filePath) await fs.rename(song.filePath, newPath);
 
     const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
     songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
     queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
-    res.json({ song: record });
+    res.json({ song: record, metadataFound: Boolean(enrichment) });
   }));
 
   app.get('/api/queue', (req, res) => {
@@ -1436,14 +1503,21 @@ async function main() {
   // renderQrCaptions) whether the actual baked QR row (see idleScreen.js)
   // has one or two codes, and the WiFi ssid to name if so — the QR images
   // themselves stay baked in the video, invisible to PlaybackOrchestrator,
-  // so it needs this passed in rather than inferring it. `url` is the one
-  // exception: the live playback-time corner join QR (settings.
-  // showJoinQrDuringPlayback, see renderPlaybackJoinQrHtml) has no baked
-  // equivalent to defer to — the real karaoke video is on screen, not the
-  // idle background — so PlaybackOrchestrator generates that QR itself and
-  // needs the actual join URL, not just a boolean.
+  // so it needs this passed in rather than inferring it. `url`/`password`
+  // are the exception: the live playback-time corner join/WiFi QRs
+  // (settings.showJoinQrDuringPlayback, see renderPlaybackJoinQrHtml) have
+  // no baked equivalent to defer to — the real karaoke video is on screen,
+  // not the idle background — so PlaybackOrchestrator generates those QRs
+  // itself and needs the real join URL and WiFi password, not just a
+  // boolean/ssid (which is all the idle overlay's caption text needs).
   const hasWifiQr = !!(config.wifiSsid && config.wifiPassword);
-  const qrInfo = { hasAppQr: !!hostInfo.url, hasWifiQr, ssid: hasWifiQr ? config.wifiSsid : null, url: hostInfo.url };
+  const qrInfo = {
+    hasAppQr: !!hostInfo.url,
+    hasWifiQr,
+    ssid: hasWifiQr ? config.wifiSsid : null,
+    password: hasWifiQr ? config.wifiPassword : null,
+    url: hostInfo.url,
+  };
 
   const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo, statsLog);
   // Established on every (re)connect, not just once at boot, so the idle
