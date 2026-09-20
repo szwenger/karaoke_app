@@ -327,6 +327,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      lyricsEnabled: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false, volume: 100, muted: false });
 
@@ -398,6 +399,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      lyricsEnabled: true,
     });
 
     ws.close();
@@ -945,6 +947,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      lyricsEnabled: true,
     };
 
     // GET /api/settings is public.
