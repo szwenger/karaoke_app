@@ -1283,7 +1283,7 @@
       error.hidden = true;
       freezeWidth(downloadButton);
       downloadLabel.textContent = t('youtube.downloading');
-      const progressId = crypto.randomUUID();
+      const progressId = randomId();
       activeProgressId = progressId;
       activeProgressHandler = createProgressRenderer(progressNote, DOWNLOAD_PROGRESS_STEPS);
       activeDownloadController = new AbortController();
@@ -1368,7 +1368,7 @@
       }
       saveButton.disabled = true;
       error.hidden = true;
-      const progressId = crypto.randomUUID();
+      const progressId = randomId();
       activeProgressId = progressId;
       const progressEl = document.getElementById('edit-song-progress');
       activeProgressHandler = createProgressRenderer(progressEl, EDIT_PROGRESS_STEPS);
@@ -3697,6 +3697,16 @@
   // Hidden per-device id used only for stats attribution (src/statsLog.js) —
   // distinct from the self-reported display name/avatar above, which are
   // prone to collisions between guests. Never shown in the UI.
+  // crypto.randomUUID() only exists in a secure context (HTTPS/localhost) —
+  // this app is deliberately plain HTTP on a LAN hotspot (see CLAUDE.md), so
+  // every guest phone needs the fallback. Used for one-shot ids (e.g.
+  // download/edit-metadata progress tracking) — see generateDeviceId() below
+  // for the same guard applied to a persisted per-device id.
+  function randomId() {
+    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+
   const DEVICE_ID_KEY = 'karaoke.deviceId';
   function generateDeviceId() {
     // crypto.randomUUID() only exists in a secure context (HTTPS/localhost)

@@ -903,6 +903,14 @@ button.settings-row {
   z-index: 20;
 }
 
+/* #lyrics-panel is opened from the lyrics button inside .np-fs (the
+   fullscreen now-playing view, z-index: 30) - without its own override it
+   inherited .modal-overlay's z-index: 10 and rendered behind that opaque
+   fullscreen view instead of on top of it. */
+#lyrics-panel {
+  z-index: 40;
+}
+
 .modal-overlay[hidden] {
   display: none;
 }
