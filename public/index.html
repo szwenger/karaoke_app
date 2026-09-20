@@ -166,14 +166,11 @@
           <span class="btn-label" data-i18n="youtube.downloadButton">Download</span>
         </button>
       </div>
-      <!-- Replaces the old approach of stuffing "Downloading... this can take
-           a minute" into the button's own label (made it comically tall) -
-           a small dim info line below the actions instead, shown only while
-           a download is in flight. -->
-      <p id="youtube-confirm-progress" class="modal-progress-note" hidden>
-        <span class="spinner"></span>
-        <span data-i18n="youtube.downloadingNote">This can take a minute.</span>
-      </p>
+      <!-- Step list replacing the old single "this can take a minute" line
+           (docs/superpowers/specs/2026-09-20-lyrics-design.md) — populated by
+           renderProgressStepsHtml() in public/app.js, driven by jobProgress
+           WS broadcasts keyed by this request's own progressId. -->
+      <ul id="youtube-confirm-progress" class="progress-steps" hidden></ul>
     </div>
   </div>
 
@@ -190,6 +187,7 @@
       <label class="confirm-field-label" for="edit-song-title" data-i18n="youtube.songnameLabel">Song name</label>
       <input id="edit-song-title" type="text" class="text-input" autocomplete="off" />
       <p id="edit-song-error" class="modal-error" hidden></p>
+      <ul id="edit-song-progress" class="progress-steps" hidden></ul>
       <div class="modal-actions">
         <button type="button" id="edit-song-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
         <button type="button" id="edit-song-save" class="modal-button primary" data-i18n="editSong.save">Save</button>
