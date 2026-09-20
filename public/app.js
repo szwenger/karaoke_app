@@ -239,6 +239,32 @@
       '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3.4l2.62 5.52 6.02.7-4.4 4.18 1.14 6-5.38-2.9-5.38 2.9 1.14-6-4.4-4.18 6.02-.7z"/></svg>',
   };
 
+  // Pure state-transition for the download/edit-metadata progress step list
+  // (docs/superpowers/specs/2026-09-20-lyrics-design.md) — the caller derives
+  // `activeStep`/`doneSteps` from incoming jobProgress WS messages, this just
+  // maps that onto an ordered per-step render state.
+  function buildProgressSteps(stepKeys, activeStep, doneSteps) {
+    return stepKeys.map((key) => ({
+      key,
+      state: doneSteps.includes(key) ? 'done' : key === activeStep ? 'active' : 'pending',
+    }));
+  }
+
+  // Code-accurate step order (see docs/superpowers/specs/2026-09-20-lyrics-design.md's
+  // Global Constraints — the routes have no separate merge phase, and the
+  // edit-metadata route renames the file after tagging, not before).
+  const DOWNLOAD_PROGRESS_STEPS = ['downloading', 'metadata', 'cover', 'lyrics', 'tagging'];
+  const EDIT_PROGRESS_STEPS = ['metadata', 'cover', 'lyrics', 'tagging', 'renaming'];
+
+  const PROGRESS_STEP_LABEL_KEYS = {
+    downloading: 'youtube.progressDownloading',
+    metadata: 'youtube.progressMetadata',
+    cover: 'youtube.progressCover',
+    lyrics: 'youtube.progressLyrics',
+    tagging: 'youtube.progressTagging',
+    renaming: 'youtube.progressRenaming',
+  };
+
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
@@ -260,6 +286,7 @@
       filterArtists,
       filterSongsForDisplay,
       rememberSongsById,
+      buildProgressSteps,
     };
     return;
   }
@@ -298,6 +325,11 @@
       queueOrderMode: 'fifo',
     },
     nowPlaying: null,
+    // Fetched via GET /api/songs/:id on every real song change — see
+    // loadNowPlayingSongMeta(). false until that fetch resolves, and reset
+    // to false immediately on any song change so a stale true doesn't
+    // flash the lyrics button before the new song's fetch resolves.
+    nowPlayingHasLyrics: false,
     paused: false,
     // Whether the currently-playing song is favorited — nowPlaying's own WS
     // payload doesn't carry this (built at song-start time by
@@ -561,6 +593,28 @@
     if (s.showSearchResultChannel && song.channel) parts.push(`<span class="song-details-channel">${escapeHtml(song.channel)}</span>`);
     if (showDurationDetail(song)) parts.push(`<span class="song-details-duration">${formatDuration(song.duration)}</span>`);
     return parts.length ? `<div class="song-details">${parts.join('<span aria-hidden="true"> · </span>')}</div>` : '';
+  }
+
+  function renderProgressStepsHtml(steps) {
+    return steps.map(({ key, state }) => `
+      <li class="progress-step progress-step-${state}">
+        ${state === 'active' ? '<span class="spinner"></span>' : state === 'done' ? ICONS.added : ''}
+        <span>${escapeHtml(t(PROGRESS_STEP_LABEL_KEYS[key]))}</span>
+      </li>`).join('');
+  }
+
+  // Renders `stepKeys` into `listEl` from the jobProgress events seen so far
+  // for one in-flight request. Returns a handler to pass to a jobProgress WS
+  // listener; `doneSteps` accumulates as 'done' events arrive.
+  function createProgressRenderer(listEl, stepKeys) {
+    const doneSteps = [];
+    listEl.innerHTML = renderProgressStepsHtml(buildProgressSteps(stepKeys, null, doneSteps));
+    listEl.hidden = false;
+    return (msg) => {
+      if (msg.status === 'done') doneSteps.push(msg.step);
+      const activeStep = msg.status === 'active' ? msg.step : null;
+      listEl.innerHTML = renderProgressStepsHtml(buildProgressSteps(stepKeys, activeStep, doneSteps));
+    };
   }
 
   // Shared markup for a song row with an "add" action — used by both real
@@ -1297,6 +1351,12 @@
     });
   }
 
+  // Only one of the download/edit-metadata modals can be submitting at a
+  // time (they're mutually exclusive modals) — a single active handler is
+  // enough, no need for a Map keyed by progressId.
+  let activeProgressId = null;
+  let activeProgressHandler = null;
+
   function openYoutubeConfirmModal(result) {
     const modal = document.getElementById('youtube-confirm-modal');
     const thumb = document.getElementById('youtube-confirm-thumb');
@@ -1399,7 +1459,9 @@
       error.hidden = true;
       freezeWidth(downloadButton);
       downloadLabel.textContent = t('youtube.downloading');
-      progressNote.hidden = false;
+      const progressId = randomId();
+      activeProgressId = progressId;
+      activeProgressHandler = createProgressRenderer(progressNote, DOWNLOAD_PROGRESS_STEPS);
       activeDownloadController = new AbortController();
       try {
         const profile = loadAccountProfile();
@@ -1414,6 +1476,7 @@
             addedBy: profile.name || null,
             avatar: profile.avatar,
             deviceId: getDeviceId(),
+            progressId,
           },
           { signal: activeDownloadController.signal },
         );
@@ -1436,6 +1499,10 @@
         releaseWidth(downloadButton);
       } finally {
         activeDownloadController = null;
+        if (activeProgressId === progressId) {
+          activeProgressId = null;
+          activeProgressHandler = null;
+        }
       }
     }
 
@@ -1465,6 +1532,7 @@
     error.hidden = true;
     saveButton.disabled = false;
     modal.hidden = false;
+    document.getElementById('edit-song-progress').hidden = true;
 
     async function save() {
       const artist = artistInput.value.trim();
@@ -1476,8 +1544,12 @@
       }
       saveButton.disabled = true;
       error.hidden = true;
+      const progressId = randomId();
+      activeProgressId = progressId;
+      const progressEl = document.getElementById('edit-song-progress');
+      activeProgressHandler = createProgressRenderer(progressEl, EDIT_PROGRESS_STEPS);
       try {
-        const editResponse = await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title });
+        const editResponse = await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title, progressId });
         modal.hidden = true;
         showToast(t(editResponse.metadataFound === false ? 'toast.metadataUpdatedNoMatch' : 'toast.metadataUpdated'));
         // The song's id changed server-side (a renamed file gets a new id,
@@ -1491,6 +1563,11 @@
         error.hidden = false;
       } finally {
         saveButton.disabled = false;
+        progressEl.hidden = true;
+        if (activeProgressId === progressId) {
+          activeProgressId = null;
+          activeProgressHandler = null;
+        }
       }
     }
 
@@ -2012,12 +2089,37 @@
     return rowsHtml + singerIdentityHtml(song);
   }
 
+  // GET /api/songs/:id carries hasLyrics (Task 5), which the 'nowPlaying' WS
+  // payload itself doesn't (it's built by PlaybackOrchestrator, which has no
+  // LyricsStore access) — so fetch it separately on every real song change.
+  // requestToken guards against an older song's fetch resolving after a
+  // newer song has already started (same monotonic-token pattern as
+  // initSearch()'s searchRequestId).
+  let nowPlayingSongMetaRequestToken = 0;
+  async function loadNowPlayingSongMeta(songId) {
+    const token = ++nowPlayingSongMetaRequestToken;
+    try {
+      const song = await api('GET', `/api/songs/${encodeURIComponent(songId)}`);
+      if (token !== nowPlayingSongMetaRequestToken) return; // superseded by a newer song change
+      state.nowPlayingHasLyrics = Boolean(song?.hasLyrics);
+    } catch {
+      if (token !== nowPlayingSongMetaRequestToken) return;
+      state.nowPlayingHasLyrics = false; // best-effort — worst case the button stays hidden
+    }
+    updateLyricsVisibility();
+  }
+
+  function updateLyricsVisibility() {
+    document.getElementById('np-fs-lyrics-button').hidden = !state.settings.lyricsEnabled || !state.nowPlayingHasLyrics;
+  }
+
   function renderNowPlayingFullscreenContent() {
     const song = state.nowPlaying;
     if (!song) return;
     document.getElementById('np-fs-title').textContent = song.title;
     document.getElementById('np-fs-artist').textContent = song.artist || '';
     document.getElementById('np-fs-meta').innerHTML = renderNowPlayingFullscreenMeta(song);
+    updateLyricsVisibility();
 
     const showThumb = song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally();
     document.getElementById('np-fs-cover-front').classList.toggle('no-thumb', !showThumb);
@@ -2112,6 +2214,29 @@
     setTimeout(finish, 300);
   }
 
+  async function openLyricsPanel() {
+    if (!state.nowPlaying) return;
+    const panel = document.getElementById('lyrics-panel');
+    const textEl = document.getElementById('lyrics-panel-text');
+    textEl.textContent = '';
+    panel.hidden = false;
+    try {
+      const { lyrics } = await api('GET', `/api/songs/${encodeURIComponent(state.nowPlaying.songId)}/lyrics`);
+      textEl.textContent = lyrics;
+    } catch (err) {
+      panel.hidden = true;
+      showToast(err.message);
+    }
+  }
+
+  function closeLyricsPanel() {
+    document.getElementById('lyrics-panel').hidden = true;
+  }
+
+  function initLyricsPanel() {
+    document.getElementById('lyrics-panel-close').addEventListener('click', closeLyricsPanel);
+  }
+
   function toggleNowPlayingFlip() {
     npFsFlipped = !npFsFlipped;
     document.getElementById('np-fs-cover').classList.toggle('np-fs-cover-flipped', npFsFlipped);
@@ -2122,6 +2247,7 @@
     document.getElementById('np-fs-flip-button').addEventListener('click', toggleNowPlayingFlip);
     document.getElementById('np-fs-playpause-button').addEventListener('click', togglePause);
     document.getElementById('np-fs-skip-button').addEventListener('click', skipSong);
+    document.getElementById('np-fs-lyrics-button').addEventListener('click', openLyricsPanel);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && npFsOpen) closeNowPlayingFullscreen();
     });
@@ -2698,6 +2824,7 @@
         updateCatalogueVisibility();
         updateSearchFilterVisibility();
         updateFavoritesVisibility();
+        updateLyricsVisibility();
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
@@ -2712,6 +2839,11 @@
           pauseStartedAt = null;
         }
         state.nowPlaying = msg.nowPlaying;
+        if (songChanged) {
+          nowPlayingSongMetaRequestToken++; // invalidate any in-flight fetch for the previous song
+          state.nowPlayingHasLyrics = false; // unknown until the fetch below resolves
+          if (msg.nowPlaying) loadNowPlayingSongMeta(msg.nowPlaying.songId);
+        }
         state.paused = msg.paused;
         // volume/muted live on PlaybackOrchestrator (this message's source),
         // not PlaybackController (the 'playback' message above) — merged
@@ -2732,6 +2864,8 @@
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
         updateQueueEtaUi();
         if (songChanged && msg.nowPlaying) refreshRecommendationsIfVisible();
+      } else if (msg.type === 'jobProgress') {
+        if (activeProgressHandler && msg.progressId === activeProgressId) activeProgressHandler(msg);
       }
     });
 
@@ -2910,6 +3044,7 @@
     'show-now-playing-bar-checkbox': 'showNowPlayingBar',
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
     'now-playing-fullscreen-checkbox': 'nowPlayingFullscreenEnabled',
+    'lyrics-enabled-checkbox': 'lyricsEnabled',
     'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
     'install-banner-enabled-checkbox': 'installBannerEnabled',
@@ -3784,6 +3919,16 @@
   // Hidden per-device id used only for stats attribution (src/statsLog.js) —
   // distinct from the self-reported display name/avatar above, which are
   // prone to collisions between guests. Never shown in the UI.
+  // crypto.randomUUID() only exists in a secure context (HTTPS/localhost) —
+  // this app is deliberately plain HTTP on a LAN hotspot (see CLAUDE.md), so
+  // every guest phone needs the fallback. Used for one-shot ids (e.g.
+  // download/edit-metadata progress tracking) — see generateDeviceId() below
+  // for the same guard applied to a persisted per-device id.
+  function randomId() {
+    if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+
   const DEVICE_ID_KEY = 'karaoke.deviceId';
   function generateDeviceId() {
     // crypto.randomUUID() only exists in a secure context (HTTPS/localhost)
@@ -4420,6 +4565,7 @@
     initPlayback();
     initNowPlaying();
     initNowPlayingFullscreen();
+    initLyricsPanel();
     initCatalogue();
     initSearchFilters();
     initLibraryBrowse();

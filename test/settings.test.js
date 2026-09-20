@@ -44,6 +44,7 @@ const DEFAULT_STATE = {
   restrictPlaybackSlidersToAdmin: true,
   showJoinQrDuringPlayback: false,
   favoritesEnabled: false,
+  lyricsEnabled: true,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

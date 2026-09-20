@@ -166,14 +166,11 @@
           <span class="btn-label" data-i18n="youtube.downloadButton">Download</span>
         </button>
       </div>
-      <!-- Replaces the old approach of stuffing "Downloading... this can take
-           a minute" into the button's own label (made it comically tall) -
-           a small dim info line below the actions instead, shown only while
-           a download is in flight. -->
-      <p id="youtube-confirm-progress" class="modal-progress-note" hidden>
-        <span class="spinner"></span>
-        <span data-i18n="youtube.downloadingNote">This can take a minute.</span>
-      </p>
+      <!-- Step list replacing the old single "this can take a minute" line
+           (docs/superpowers/specs/2026-09-20-lyrics-design.md) — populated by
+           renderProgressStepsHtml() in public/app.js, driven by jobProgress
+           WS broadcasts keyed by this request's own progressId. -->
+      <ul id="youtube-confirm-progress" class="progress-steps" hidden></ul>
     </div>
   </div>
 
@@ -190,6 +187,7 @@
       <label class="confirm-field-label" for="edit-song-title" data-i18n="youtube.songnameLabel">Song name</label>
       <input id="edit-song-title" type="text" class="text-input" autocomplete="off" />
       <p id="edit-song-error" class="modal-error" hidden></p>
+      <ul id="edit-song-progress" class="progress-steps" hidden></ul>
       <div class="modal-actions">
         <button type="button" id="edit-song-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
         <button type="button" id="edit-song-save" class="modal-button primary" data-i18n="editSong.save">Save</button>
@@ -547,6 +545,13 @@
             <span class="option-hint" data-i18n="settings.nowPlayingFullscreenHint">Tap the cover art (bar or queue) to open a full-screen view with a flip-to-reveal-details cover</span>
           </div>
           <input type="checkbox" id="now-playing-fullscreen-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
+            <span data-i18n="settings.lyricsEnabled">Lyrics</span>
+            <span class="option-hint" data-i18n="settings.lyricsEnabledHint">Fetch and show lyrics for YouTube-downloaded songs (lrclib.net, optional Genius fallback)</span>
+          </div>
+          <input type="checkbox" id="lyrics-enabled-checkbox" />
         </label>
       </div>
 
@@ -1111,6 +1116,27 @@
           <button type="button" id="np-fs-playpause-button" class="np-fs-play-button" data-i18n-aria-label="nowPlaying.pause" aria-label="Pause"></button>
           <button type="button" id="np-fs-skip-button" class="np-fs-skip-button" data-i18n-aria-label="nowPlaying.skip" aria-label="Skip"></button>
         </div>
+        <!-- Not inside .np-fs-controls/playback-controls-only on purpose —
+             viewing lyrics isn't a playback control. Hidden unless
+             settings.lyricsEnabled AND the current song has lyrics — see
+             updateLyricsVisibility(). -->
+        <button type="button" id="np-fs-lyrics-button" class="np-fs-lyrics-button" data-i18n-aria-label="action.viewLyrics" aria-label="View lyrics" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h9l3 3v13H6z"/><path d="M15 4v3h3"/><line x1="8.5" y1="11" x2="15.5" y2="11"/><line x1="8.5" y1="14" x2="15.5" y2="14"/><line x1="8.5" y1="17" x2="13" y2="17"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen static (non-synced) lyrics text (docs/superpowers/specs/2026-09-20-lyrics-design.md).
+       Reuses the generic .modal-overlay/.modal shell — no bespoke overlay
+       mechanism needed for plain scrollable text. Opened from
+       #np-fs-lyrics-button, fetched lazily via GET /api/songs/:id/lyrics. -->
+  <div id="lyrics-panel" class="modal-overlay" hidden>
+    <div class="modal">
+      <h2 data-i18n="lyrics.panelTitle">Lyrics</h2>
+      <p id="lyrics-panel-text" class="lyrics-panel-text"></p>
+      <div class="modal-actions">
+        <button type="button" id="lyrics-panel-close" class="modal-button secondary" data-i18n="lyrics.close">Close lyrics</button>
       </div>
     </div>
   </div>

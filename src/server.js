@@ -1,4 +1,5 @@
 const http = require('node:http');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const express = require('express');
@@ -22,6 +23,8 @@ const { loadPersistedSettings, savePersistedSettings } = require('./settingsPers
 const { CustomModePresets } = require('./modePresets');
 const { DownloadedVideoIds } = require('./downloadedVideoIds');
 const { Favorites } = require('./favorites');
+const { LyricsStore } = require('./lyricsStore');
+const { fetchLyrics } = require('./lyrics');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -244,6 +247,8 @@ function createApp(
   modePresets = new CustomModePresets(),
   downloadedVideos = new DownloadedVideoIds(),
   favorites = new Favorites(),
+  lyrics = new LyricsStore(),
+  jobProgress = new EventEmitter(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -255,6 +260,7 @@ function createApp(
     applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
     lookupRecording: lookupRecordingImpl = lookupRecording,
     lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
+    fetchLyrics: fetchLyricsImpl = fetchLyrics,
     fetchCoverArt: fetchCoverArtImpl = fetchCoverArt,
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
     resolveDownloadsRoot: resolveDownloadsRootImpl = resolveDownloadsRoot,
@@ -468,13 +474,22 @@ function createApp(
     return songs.map((song) => ({ ...song, isFavorite: favorites.has(song.id) }));
   }
 
+  // hasLyrics rides alongside isDownloaded/hasThumbnail on every song record —
+  // same "just send it, the flag gates the frontend" convention (settings.lyricsEnabled
+  // gates whether the fullscreen button renders, not this field).
+  function withHasLyrics(songs) {
+    return songs.map((song) => ({ ...song, hasLyrics: lyrics.has(song.id) }));
+  }
+
   app.get('/api/songs', (req, res) => {
     const results = sortSongs(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch), req.query.sort);
     // isDownloaded lets the frontend show the metadata-edit action only on
     // songs this app itself downloaded (see POST
     // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
     // sent to every client the same as hasThumbnail/isCompilation already are.
-    res.json(withIsFavorite(results).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+    res.json(
+      withHasLyrics(withIsFavorite(results)).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })),
+    );
   });
 
   // Favorites (settings.favoritesEnabled) — global, no accounts (see
@@ -539,7 +554,11 @@ function createApp(
     const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true }), songIndex, RECOMMENDATION_LIMIT);
     const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
-    res.json({ hot: withIsFavorite(hot), bestOfAllTime: withIsFavorite(bestOfAllTime), random: withIsFavorite(random) });
+    res.json({
+      hot: withHasLyrics(withIsFavorite(hot)),
+      bestOfAllTime: withHasLyrics(withIsFavorite(bestOfAllTime)),
+      random: withHasLyrics(withIsFavorite(random)),
+    });
   });
 
   // isFavorite lets the now-playing bar star bootstrap its correct state for
@@ -549,7 +568,7 @@ function createApp(
   app.get('/api/songs/:id', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
-    res.json({ ...withIsFavorite([song])[0], isDownloaded: isDownloadedSongPath(song.filePath) });
+    res.json({ ...withHasLyrics(withIsFavorite([song]))[0], isDownloaded: isDownloadedSongPath(song.filePath) });
   });
 
   // Caps concurrent lazy thumbnail extractions across simultaneous requests
@@ -590,6 +609,15 @@ function createApp(
     res.sendFile(thumbPath);
   }));
 
+  // Lazy, same convention as the thumbnail route above — lyrics text is
+  // only fetched when the fullscreen lyrics panel is actually opened
+  // (public/app.js), not pushed to every song list response.
+  app.get('/api/songs/:id/lyrics', (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song || !lyrics.has(song.id)) return res.status(404).json({ error: 'not found' });
+    res.json({ lyrics: lyrics.get(song.id).lyrics });
+  });
+
   // Sibling members of a song's duplicate group (see src/duplicateDetection.js
   // + src/songIndex.js's SongIndex.setSongs) for the frontend's version
   // picker — includes the song itself so the frontend can render the whole
@@ -613,7 +641,7 @@ function createApp(
   app.get('/api/artists/:key/songs', (req, res) => {
     const songs = songIndex.getArtistSongs(req.params.key);
     if (!songs) return res.status(404).json({ error: 'not found' });
-    res.json(withIsFavorite(songs));
+    res.json(withHasLyrics(withIsFavorite(songs)));
   });
 
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
@@ -875,10 +903,13 @@ function createApp(
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
-    const { videoId, artist, title, channel, addedBy, avatar, deviceId } = req.body || {};
+    const { videoId, artist, title, channel, addedBy, avatar, deviceId, progressId } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
+    const reportProgress = (step, status) => {
+      if (progressId) jobProgress.emit('progress', { progressId, step, status });
+    };
     // Cancel support (real report: the confirm modal's Cancel button was
     // disabled — and so entirely unusable — for the whole download): the
     // frontend aborts its own fetch, which Node surfaces here as the
@@ -914,7 +945,9 @@ function createApp(
       const filenameStem = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}`;
       const outPath = path.join(downloadDir, `${filenameStem}.mp4`);
 
+      reportProgress('downloading', 'active');
       const { ok: downloaded, reason: downloadFailureReason } = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
+      reportProgress('downloading', 'done');
       // Canceled mid-download: yt-dlp was killed (downloaded resolves false
       // either way), and whatever it had written so far — the finished file,
       // or in-progress fragments — must not linger. The client is already
@@ -955,8 +988,10 @@ function createApp(
       // best-effort/never-throwing; either failing or finding nothing just
       // means less enrichment on top of the confirmed-artist/title floor
       // above, never a failed download.
+      reportProgress('metadata', 'active');
       let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
       if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
+      reportProgress('metadata', 'done');
 
       // artist/title/album/date/comment are the only fields that actually
       // survive as mp4 container tags (see src/musicbrainz.js) —
@@ -970,6 +1005,7 @@ function createApp(
       // art up by) found a match. A cover-fetch/write/attach failure must
       // never fail an otherwise-successful download; the temp cover file is
       // always cleaned up regardless of outcome.
+      reportProgress('cover', 'active');
       let coverImagePath = null;
       if (releaseGroupId || releaseId) {
         const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
@@ -978,9 +1014,24 @@ function createApp(
           await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
         }
       }
+      reportProgress('cover', 'done');
+
+      // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+      // best-effort, never-fail contract as the enrichment above. The song's
+      // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+      // only stored once `record` is built, below.
+      reportProgress('lyrics', 'active');
+      let lyricsResult = null;
+      if (settings.getState().lyricsEnabled) {
+        lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+      }
+      reportProgress('lyrics', 'done');
+
+      reportProgress('tagging', 'active');
       const tagged = await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
       if (!tagged) log.warn(`No metadata tags written for ${outPath} — see the ffmpeg failure above, if any.`);
       if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
+      reportProgress('tagging', 'done');
 
       // Canceled while the file was already fully downloaded, during the
       // MusicBrainz/Yandex/tagging enrichment above (the exact case reported:
@@ -993,6 +1044,7 @@ function createApp(
       }
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
+      if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
       songIndex.setSongs([...songIndex.getAll(), record]);
       const queueItem = queue.add(record.id, addedBy, avatar, deviceId, settings.getState().queueOrderMode);
       // Best-effort, same as every other persistence write in this app — a
@@ -1038,6 +1090,10 @@ function createApp(
     const artist = sanitizeFilenameComponent(req.body?.artist || '');
     const title = sanitizeFilenameComponent(req.body?.title || '');
     if (!artist || !title) return res.status(400).json({ error: 'artist and title are required' });
+    const { progressId } = req.body || {};
+    const reportProgress = (step, status) => {
+      if (progressId) jobProgress.emit('progress', { progressId, step, status });
+    };
 
     const newPath = path.join(path.dirname(song.filePath), `${artist} - ${title}${path.extname(song.filePath)}`);
     if (newPath !== song.filePath) {
@@ -1056,11 +1112,15 @@ function createApp(
     // filename/floor tags, it never re-looked-up album/date/cover art, so a
     // song corrected from a bad guess to the right one kept whatever (or no)
     // enrichment the ORIGINAL wrong guess had happened to find.
+    reportProgress('metadata', 'active');
     let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
     if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
+    reportProgress('metadata', 'done');
+
     const { recordingId, releaseGroupId, releaseId, ...enrichmentFields } = enrichment || {};
     const tags = { artist, title, album: null, date: null, comment: null, ...enrichmentFields };
 
+    reportProgress('cover', 'active');
     let coverImagePath = null;
     if (releaseGroupId || releaseId) {
       const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
@@ -1069,16 +1129,35 @@ function createApp(
         await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
       }
     }
+    reportProgress('cover', 'done');
+
+    // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+    // best-effort, never-fail contract as the enrichment above. The song's
+    // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+    // only stored once `record` is built, below.
+    reportProgress('lyrics', 'active');
+    let lyricsResult = null;
+    if (settings.getState().lyricsEnabled) {
+      lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+    }
+    reportProgress('lyrics', 'done');
+
     // Best-effort, same philosophy as the download route's own tagging call
     // above — filename parsing (below) is what actually makes the new
     // artist/title take effect either way, tags are enrichment on top.
+    reportProgress('tagging', 'active');
     const tagged = await applyMetadataTagsImpl(song.filePath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
     if (!tagged) log.warn(`No metadata tags written for ${song.filePath} during edit — see the ffmpeg failure above, if any.`);
     if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
+    reportProgress('tagging', 'done');
+
+    reportProgress('renaming', 'active');
     if (newPath !== song.filePath) await fs.rename(song.filePath, newPath);
+    reportProgress('renaming', 'done');
 
     const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
+    if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
     songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
     queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
     res.json({ song: record, metadataFound: Boolean(enrichment) });
@@ -1151,6 +1230,7 @@ function attachWebSocketServer(
   playback = new PlaybackController(null),
   settings = new Settings(),
   orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings),
+  jobProgress = new EventEmitter(),
   // Trailing options object, same injectable convention as createApp's
   // `ensureThumbnail`/`youtubeDeps` — lets tests use a short interval
   // instead of waiting out the real 15s cadence.
@@ -1185,6 +1265,11 @@ function attachWebSocketServer(
   playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
   orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));
+  // Ephemeral, per-request signal (no persistent "model" to emit a change on)
+  // — routes in createApp() emit on this shared EventEmitter instead of
+  // calling broadcast() directly, since broadcast() is private to this
+  // closure. See docs/superpowers/specs/2026-09-20-lyrics-design.md.
+  jobProgress.on('progress', (payload) => broadcast({ type: 'jobProgress', ...payload }));
 
   // Real open-connection count, feeding the idle overlay's "N connected"
   // line (see PlaybackOrchestrator#setConnectedCount /
@@ -1513,6 +1598,8 @@ async function main() {
   const modePresets = await CustomModePresets.load();
   const downloadedVideos = await DownloadedVideoIds.load();
   const favorites = await Favorites.load();
+  const lyrics = await LyricsStore.load();
+  const jobProgress = new EventEmitter();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1579,9 +1666,9 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, favorites);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
+  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress);
 
   scanStatus.writeStatus({ phase: 'Starting web server...', progress: BOOT_PROGRESS.mpvEnd });
   server.listen(PORT, () => {
