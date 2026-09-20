@@ -2159,6 +2159,91 @@ test('POST /api/youtube/download: skips the cover art fetch when enrichment has 
   }
 });
 
+test('POST /api/youtube/download: fetches lyrics via the injected fetchLyrics and stores them under the new song id', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const lyrics = new LyricsStore();
+    let capturedArtistTitle;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      lookupYandexTrack: async () => null,
+      fetchLyrics: async (artist, title) => {
+        capturedArtistTitle = [artist, title];
+        return { lyrics: 'la la la', source: 'lrclib' };
+      },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(capturedArtistTitle, ['a-ha', 'Take on Me']);
+      assert.equal(lyrics.has(res.json().song.id), true);
+      assert.equal(lyrics.get(res.json().song.id).lyrics, 'la la la');
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: a lyrics-fetch failure is best-effort, the request still succeeds with no lyrics stored', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const lyrics = new LyricsStore();
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      fetchLyrics: async () => { throw new Error('lyrics provider down'); },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.equal(lyrics.has(res.json().song.id), false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: does not fetch lyrics when lyricsEnabled is false', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const settings = new Settings({ lyricsEnabled: false });
+    let called = false;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      fetchLyrics: async () => { called = true; return { lyrics: 'x', source: 'lrclib' }; },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, settings });
+    try {
+      await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(called, false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET /api/youtube/resolve-title corrects a swapped "Artist - Title" guess when MusicBrainz confirms the swap', async () => {
   const calls = [];
   const youtubeDeps = {
