@@ -936,6 +936,15 @@ function createApp(
       let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
       if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
 
+      // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+      // best-effort, never-fail contract as the enrichment above. The song's
+      // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+      // only stored once `record` is built, below.
+      let lyricsResult = null;
+      if (settings.getState().lyricsEnabled) {
+        lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+      }
+
       // artist/title/album/date/comment are the only fields that actually
       // survive as mp4 container tags (see src/musicbrainz.js) —
       // recordingId/releaseGroupId/releaseId are MusicBrainz-only IDs, kept
@@ -971,6 +980,7 @@ function createApp(
       }
 
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
+      if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
       songIndex.setSongs([...songIndex.getAll(), record]);
       const queueItem = queue.add(record.id, addedBy, avatar, deviceId, settings.getState().queueOrderMode);
       // Best-effort, same as every other persistence write in this app — a
