@@ -46,3 +46,6 @@ desktop.ini
 
 # Test coverage
 coverage/
+
+# Isolated git worktrees for subagent-driven plan execution (superpowers)
+.worktrees/
