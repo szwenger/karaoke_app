@@ -225,6 +225,17 @@
     edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   };
 
+  // Pure state-transition for the download/edit-metadata progress step list
+  // (docs/superpowers/specs/2026-09-20-lyrics-design.md) — the caller derives
+  // `activeStep`/`doneSteps` from incoming jobProgress WS messages, this just
+  // maps that onto an ordered per-step render state.
+  function buildProgressSteps(stepKeys, activeStep, doneSteps) {
+    return stepKeys.map((key) => ({
+      key,
+      state: doneSteps.includes(key) ? 'done' : key === activeStep ? 'active' : 'pending',
+    }));
+  }
+
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
@@ -245,6 +256,7 @@
       artistLabel,
       filterArtists,
       filterSongsForDisplay,
+      buildProgressSteps,
     };
     return;
   }

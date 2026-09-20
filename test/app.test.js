@@ -19,6 +19,7 @@ const {
   deriveFileDisplayName,
   artistLabel,
   filterArtists,
+  buildProgressSteps,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -191,4 +192,18 @@ test('filterArtists: trimmed case- and ё-insensitive substring on label, transl
   assert.deepEqual(filterArtists(artists, 'елк', false).map((a) => a.label), ['Ёлка']);
   assert.deepEqual(filterArtists(artists, 'lazar', true).map((a) => a.label), ['Лазарев']);
   assert.deepEqual(filterArtists(artists, 'lazar', false), []);
+});
+
+test('buildProgressSteps marks steps before the active one done, the active one active, the rest pending', () => {
+  const steps = buildProgressSteps(['downloading', 'metadata', 'cover'], 'metadata', ['downloading']);
+  assert.deepEqual(steps, [
+    { key: 'downloading', state: 'done' },
+    { key: 'metadata', state: 'active' },
+    { key: 'cover', state: 'pending' },
+  ]);
+});
+
+test('buildProgressSteps marks every step done once none is active', () => {
+  const steps = buildProgressSteps(['a', 'b'], null, ['a', 'b']);
+  assert.deepEqual(steps, [{ key: 'a', state: 'done' }, { key: 'b', state: 'done' }]);
 });
