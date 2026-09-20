@@ -21,6 +21,8 @@ const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
 const { DownloadedVideoIds } = require('./downloadedVideoIds');
+const { LyricsStore } = require('./lyricsStore');
+const { fetchLyrics } = require('./lyrics');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -242,6 +244,7 @@ function createApp(
   statsLog = new StatsLog(),
   modePresets = new CustomModePresets(),
   downloadedVideos = new DownloadedVideoIds(),
+  lyrics = new LyricsStore(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -253,6 +256,7 @@ function createApp(
     applyMetadataTags: applyMetadataTagsImpl = applyMetadataTags,
     lookupRecording: lookupRecordingImpl = lookupRecording,
     lookupYandexTrack: lookupYandexTrackImpl = lookupYandexTrack,
+    fetchLyrics: fetchLyricsImpl = fetchLyrics,
     fetchCoverArt: fetchCoverArtImpl = fetchCoverArt,
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
     resolveDownloadsRoot: resolveDownloadsRootImpl = resolveDownloadsRoot,
@@ -451,13 +455,20 @@ function createApp(
     return songs;
   }
 
+  // hasLyrics rides alongside isDownloaded/hasThumbnail on every song record —
+  // same "just send it, the flag gates the frontend" convention (settings.lyricsEnabled
+  // gates whether the fullscreen button renders, not this field).
+  function withHasLyrics(songs) {
+    return songs.map((song) => ({ ...song, hasLyrics: lyrics.has(song.id) }));
+  }
+
   app.get('/api/songs', (req, res) => {
     const results = sortSongs(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch), req.query.sort);
     // isDownloaded lets the frontend show the metadata-edit action only on
     // songs this app itself downloaded (see POST
     // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
     // sent to every client the same as hasThumbnail/isCompilation already are.
-    res.json(results.map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+    res.json(withHasLyrics(results).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
   });
 
   // Main-search filters (settings.searchFiltersEnabled — see CLAUDE.md's
@@ -501,13 +512,13 @@ function createApp(
     const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true }), songIndex, RECOMMENDATION_LIMIT);
     const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
-    res.json({ hot, bestOfAllTime, random });
+    res.json({ hot: withHasLyrics(hot), bestOfAllTime: withHasLyrics(bestOfAllTime), random: withHasLyrics(random) });
   });
 
   app.get('/api/songs/:id', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
-    res.json(song);
+    res.json(withHasLyrics([song])[0]);
   });
 
   // Caps concurrent lazy thumbnail extractions across simultaneous requests
@@ -548,6 +559,15 @@ function createApp(
     res.sendFile(thumbPath);
   }));
 
+  // Lazy, same convention as the thumbnail route above — lyrics text is
+  // only fetched when the fullscreen lyrics panel is actually opened
+  // (public/app.js), not pushed to every song list response.
+  app.get('/api/songs/:id/lyrics', (req, res) => {
+    const song = songIndex.getById(req.params.id);
+    if (!song || !lyrics.has(song.id)) return res.status(404).json({ error: 'not found' });
+    res.json({ lyrics: lyrics.get(song.id).lyrics });
+  });
+
   // Sibling members of a song's duplicate group (see src/duplicateDetection.js
   // + src/songIndex.js's SongIndex.setSongs) for the frontend's version
   // picker — includes the song itself so the frontend can render the whole
@@ -571,7 +591,7 @@ function createApp(
   app.get('/api/artists/:key/songs', (req, res) => {
     const songs = songIndex.getArtistSongs(req.params.key);
     if (!songs) return res.status(404).json({ error: 'not found' });
-    res.json(songs);
+    res.json(withHasLyrics(songs));
   });
 
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
@@ -1470,6 +1490,7 @@ async function main() {
   });
   const modePresets = await CustomModePresets.load();
   const downloadedVideos = await DownloadedVideoIds.load();
+  const lyrics = await LyricsStore.load();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1536,7 +1557,7 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, lyrics);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 
