@@ -18,8 +18,9 @@ const { Settings } = require('../src/settings');
 const { StatsLog, loadStatsLog } = require('../src/statsLog');
 const { CustomModePresets } = require('../src/modePresets');
 const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
+const { LyricsStore } = require('../src/lyricsStore');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, lyrics, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -33,7 +34,8 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos);
+  const sharedLyrics = lyrics ?? new LyricsStore();
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedLyrics);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -100,6 +102,41 @@ test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async
 
     const missingRes = await request(baseUrl, 'GET', '/api/songs/nope');
     assert.equal(missingRes.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs and GET /api/songs/:id include hasLyrics', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'A', artist: 'X' },
+    { id: 'b', title: 'B', artist: 'Y' },
+  ]);
+  const lyricsPath = path.join(os.tmpdir(), `karaoke-lyrics-route-${Date.now()}.json`);
+  const lyrics = new LyricsStore({ a: { lyrics: 'la la', source: 'lrclib', fetchedAt: 1 } }, lyricsPath);
+  const { server, baseUrl } = await startServer({ songIndex, lyrics });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs');
+    assert.deepEqual(res.json().map((s) => [s.id, s.hasLyrics]), [['a', true], ['b', false]]);
+
+    const one = await request(baseUrl, 'GET', '/api/songs/a');
+    assert.equal(one.json().hasLyrics, true);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/:id/lyrics returns the stored lyrics text, 404 when none stored or the song is unknown', async () => {
+  const songIndex = new SongIndex([{ id: 'a', title: 'A', artist: 'X' }]);
+  const lyrics = new LyricsStore({ a: { lyrics: 'la la la', source: 'lrclib', fetchedAt: 1 } });
+  const { server, baseUrl } = await startServer({ songIndex, lyrics });
+  try {
+    const found = await request(baseUrl, 'GET', '/api/songs/a/lyrics');
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.json(), { lyrics: 'la la la' });
+
+    const noLyrics = await request(baseUrl, 'GET', '/api/songs/b/lyrics');
+    assert.equal(noLyrics.status, 404);
   } finally {
     closeServer(server);
   }
