@@ -1042,6 +1042,10 @@ function createApp(
     const artist = sanitizeFilenameComponent(req.body?.artist || '');
     const title = sanitizeFilenameComponent(req.body?.title || '');
     if (!artist || !title) return res.status(400).json({ error: 'artist and title are required' });
+    const { progressId } = req.body || {};
+    const reportProgress = (step, status) => {
+      if (progressId) jobProgress.emit('progress', { progressId, step, status });
+    };
 
     const newPath = path.join(path.dirname(song.filePath), `${artist} - ${title}${path.extname(song.filePath)}`);
     if (newPath !== song.filePath) {
@@ -1060,21 +1064,15 @@ function createApp(
     // filename/floor tags, it never re-looked-up album/date/cover art, so a
     // song corrected from a bad guess to the right one kept whatever (or no)
     // enrichment the ORIGINAL wrong guess had happened to find.
+    reportProgress('metadata', 'active');
     let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
     if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
-
-    // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
-    // best-effort, never-fail contract as the enrichment above. The song's
-    // id doesn't exist yet (buildSongRecord hasn't run) so the result is
-    // only stored once `record` is built, below.
-    let lyricsResult = null;
-    if (settings.getState().lyricsEnabled) {
-      lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
-    }
+    reportProgress('metadata', 'done');
 
     const { recordingId, releaseGroupId, releaseId, ...enrichmentFields } = enrichment || {};
     const tags = { artist, title, album: null, date: null, comment: null, ...enrichmentFields };
 
+    reportProgress('cover', 'active');
     let coverImagePath = null;
     if (releaseGroupId || releaseId) {
       const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
@@ -1083,13 +1081,31 @@ function createApp(
         await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
       }
     }
+    reportProgress('cover', 'done');
+
+    // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+    // best-effort, never-fail contract as the enrichment above. The song's
+    // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+    // only stored once `record` is built, below.
+    reportProgress('lyrics', 'active');
+    let lyricsResult = null;
+    if (settings.getState().lyricsEnabled) {
+      lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+    }
+    reportProgress('lyrics', 'done');
+
     // Best-effort, same philosophy as the download route's own tagging call
     // above — filename parsing (below) is what actually makes the new
     // artist/title take effect either way, tags are enrichment on top.
+    reportProgress('tagging', 'active');
     const tagged = await applyMetadataTagsImpl(song.filePath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
     if (!tagged) log.warn(`No metadata tags written for ${song.filePath} during edit — see the ffmpeg failure above, if any.`);
     if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
+    reportProgress('tagging', 'done');
+
+    reportProgress('renaming', 'active');
     if (newPath !== song.filePath) await fs.rename(song.filePath, newPath);
+    reportProgress('renaming', 'done');
 
     const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
