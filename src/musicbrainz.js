@@ -5,6 +5,8 @@
 // src/songIndex.js/CLAUDE.md's Song index notes) for real, tested reasons.
 // This is enrichment only, not a source of truth.
 
+const { log } = require('./log');
+
 // MusicBrainz's API policy requires a real, identifying User-Agent — generic
 // or missing ones get rejected/rate-limited. Confirmed against the real API
 // (not assumed from docs) that this exact header works.
@@ -78,7 +80,13 @@ async function runRecordingQuery(query, fetchImpl, delayImpl) {
     await delayImpl((Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec : 1.1) * 1000);
     res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT } });
   }
-  if (!res.ok) return null;
+  if (!res.ok) {
+    // Not a "no match" (that's a 200 with an empty recordings array, handled
+    // by the caller) — a real problem: rate-limited past the one retry
+    // above, a malformed query, or MusicBrainz itself down.
+    log.warn(`MusicBrainz lookup got HTTP ${res.status} for query: ${query}`);
+    return null;
+  }
   const data = await res.json();
   return data?.recordings?.[0] || null;
 }
@@ -140,7 +148,8 @@ async function lookupRecording(artist, title, { fetchImpl = fetch, delayImpl = (
       return recordingToResult(relaxedRecording, artist, title);
     }
     return null;
-  } catch {
+  } catch (err) {
+    log.warn(`MusicBrainz lookup threw for "${artist} - ${title}":`, err.message);
     return null;
   }
 }
@@ -167,8 +176,11 @@ async function fetchCoverArt(releaseGroupId, releaseId, { fetchImpl = fetch } = 
       const buffer = Buffer.from(await res.arrayBuffer());
       if (!buffer.length) continue;
       return { buffer, contentType: res.headers?.get?.('content-type') || 'image/jpeg' };
-    } catch {
-      // try the next candidate
+    } catch (err) {
+      // A plain non-ok (no cover art for this release) is expected and not
+      // logged — this is only a real network/parse problem, worth knowing
+      // about if cover art keeps silently not showing up.
+      log.warn(`Cover art fetch failed for ${url}:`, err.message);
     }
   }
   return null;

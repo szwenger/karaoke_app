@@ -78,15 +78,32 @@ test('sanitizeFilenameComponent strips filesystem-hostile characters and collaps
   assert.equal(sanitizeFilenameComponent('Multiple   Spaces'), 'Multiple Spaces');
 });
 
-test('downloadYoutubeVideo resolves true/false based on execFile succeeding or erroring, never throws', async () => {
-  assert.equal(
+test('downloadYoutubeVideo resolves { ok, reason } based on execFile succeeding or erroring, never throws', async () => {
+  assert.deepEqual(
     await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl: (bin, args, opts, cb) => cb(null) }),
-    true,
+    { ok: true, reason: null },
   );
-  assert.equal(
-    await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl: (bin, args, opts, cb) => cb(new Error('fail')) }),
-    false,
-  );
+  const failed = await downloadYoutubeVideo('vid123', '/out.mp4', { execFileImpl: (bin, args, opts, cb) => cb(new Error('fail')) });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'fail'); // no stderr given here — falls back to err.message
+});
+
+test('downloadYoutubeVideo surfaces yt-dlp\'s stderr as the failure reason when given', async () => {
+  const failed = await downloadYoutubeVideo('vid123', '/out.mp4', {
+    execFileImpl: (bin, args, opts, cb) => cb(new Error('fail'), '', 'first line\nERROR: Sign in to confirm you are not a bot\n'),
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'ERROR: Sign in to confirm you are not a bot');
+});
+
+test('downloadYoutubeVideo resolves { ok: false, reason: null } on a canceled (aborted) download', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const result = await downloadYoutubeVideo('vid123', '/out.mp4', {
+    execFileImpl: (bin, args, opts, cb) => cb(new Error('aborted')),
+    signal: controller.signal,
+  });
+  assert.deepEqual(result, { ok: false, reason: null });
 });
 
 test('downloadYoutubeVideo calls yt-dlp with the videoId watch URL and out path', async () => {

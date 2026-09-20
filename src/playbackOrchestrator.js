@@ -1,5 +1,6 @@
 const { EventEmitter } = require('node:events');
 const { renderRichOverlayHtml, renderMinimalOverlayHtml, renderPlaybackJoinQrHtml } = require('./idleOverlayTemplates');
+const { log } = require('./log');
 
 // Coalesces bursts of rapid triggers (several queue adds in a row, a run of
 // WS reconnects from initVisibilityResync() — see public/app.js) into one
@@ -96,7 +97,7 @@ class PlaybackOrchestrator extends EventEmitter {
     settings,
     idleScreenPath = null,
     idleOverlay = null,
-    qrInfo = { hasAppQr: true, hasWifiQr: false, ssid: null },
+    qrInfo = { hasAppQr: true, hasWifiQr: false, ssid: null, password: null },
     // Null for every existing caller that predates this (tests included) —
     // recording a play is then just skipped, same "optional dependency,
     // degrade gracefully" shape as idleOverlay/idleScreenPath above.
@@ -189,8 +190,19 @@ class PlaybackOrchestrator extends EventEmitter {
       // playing, this is the opt-in small corner join-QR instead (settings.
       // showJoinQrDuringPlayback, off by default).
       if (!this.#settings.getState().showJoinQrDuringPlayback) return;
-      html = renderPlaybackJoinQrHtml({ url: this.#qrInfo?.url });
-      if (!html) return; // no join URL known — nothing to show
+      // Fetched here (not left to idleOverlay.js's own later re-fetch) so the
+      // QR aspect-ratio correction below is computed from the same
+      // dimensions the screenshot actually gets stretched to — see
+      // renderPlaybackJoinQrHtml's qrAspectCorrectionStyle comment.
+      const dims = await this.#mpv.getProperty('osd-dimensions').catch(() => null);
+      html = renderPlaybackJoinQrHtml({
+        url: this.#qrInfo?.url,
+        hasWifiQr: this.#qrInfo?.hasWifiQr,
+        ssid: this.#qrInfo?.ssid,
+        password: this.#qrInfo?.password,
+        windowSize: dims ? { w: dims.w, h: dims.h } : null,
+      });
+      if (!html) return; // no join URL and no WiFi to share — nothing to show
     } else {
       const template = this.#settings.getState().idleOverlayTemplate === 'minimal' ? renderMinimalOverlayHtml : renderRichOverlayHtml;
       const upcoming = this.#queue
@@ -304,9 +316,17 @@ class PlaybackOrchestrator extends EventEmitter {
     if (message.event === 'property-change' && message.name === 'osd-dimensions') {
       // The window/OSD size actually changed — re-render so the overlay's
       // next overlay-add push picks up fresh dimensions (idleOverlay.js
-      // already re-queries osd-dimensions on every render). No-ops via the
-      // usual debounce if a song is currently playing (nothing to redraw).
-      if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
+      // already re-queries osd-dimensions on every render). Always
+      // scheduled, playing or not: #renderOverlay() itself already decides
+      // what (if anything) belongs on screen for either state — the corner
+      // join-QR while playing, the "up next" panel while idle, or nothing at
+      // all if neither applies — so gating this on !nowPlaying was actually
+      // a real bug once the corner-QR feature existed (real feedback,
+      // 2026-09-20): it left that badge's overlay-add stuck at whatever
+      // dw/dh it was pushed with at song start, silently mispositioned by
+      // any resize/move made mid-song instead of following it like the idle
+      // overlay already does.
+      this.#scheduleOverlayRefresh();
       return;
     }
     if (message.event !== 'end-file') return;
@@ -599,7 +619,7 @@ class PlaybackOrchestrator extends EventEmitter {
           addedBy: nextItem.addedBy ?? null,
           startedAt: this.#nowPlaying.startedAt,
         })
-        .catch(() => {});
+        .catch((err) => log.warn(`Failed to record play for stats (${song.title}):`, err.message));
     }
 
     try {

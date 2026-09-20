@@ -27,6 +27,8 @@
 // name here just means quieter fallback, never a crash — but if you're
 // touching this file from a network that isn't blocked, do confirm a real
 // response actually parses the way this expects.
+const { log } = require('./log');
+
 const SEARCH_URL = 'https://api.music.yandex.net/search';
 const CLIENT_HEADERS = {
   'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621',
@@ -53,6 +55,10 @@ async function lookupTrack(artist, title, { fetchImpl = fetch } = {}) {
   if (!artist || !title) return null;
   try {
     const res = await fetchImpl(buildSearchUrl(artist, title), { headers: CLIENT_HEADERS });
+    // Not logged as a warning: per the doc comment above, a 451 here is the
+    // *expected* result on a network where this host is blocked, not a
+    // problem with this app — spamming a "not found" fallback's non-2xx as a
+    // warning every single call would just be noise, not signal.
     if (!res.ok) return null;
     const data = await res.json();
     const track = data?.result?.tracks?.results?.[0];
@@ -64,7 +70,8 @@ async function lookupTrack(artist, title, { fetchImpl = fetch } = {}) {
       album: album?.title || null,
       date: album?.releaseDate || (album?.year ? String(album.year) : null),
     };
-  } catch {
+  } catch (err) {
+    log.warn(`Yandex Music lookup threw for "${artist} - ${title}":`, err.message);
     return null;
   }
 }

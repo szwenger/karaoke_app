@@ -25,6 +25,13 @@ function fakeMpv() {
     mpv.calls.push(['set_property', name, value]);
     return null;
   };
+  // #renderOverlay's nowPlaying branch calls mpv.getProperty('osd-dimensions')
+  // directly (see src/playbackOrchestrator.js's qrAspectCorrectionStyle
+  // wiring) — a fake missing this would throw "not a function" the moment
+  // the corner join-QR tries to render. Defaults to a plain 16:9 size (no
+  // aspect correction needed); tests that care about a specific window size
+  // override mpv.getProperty directly.
+  mpv.getProperty = async (name) => (name === 'osd-dimensions' ? { w: 1920, h: 1080 } : null);
   return mpv;
 }
 
@@ -708,7 +715,7 @@ test('an osd-dimensions property-change re-renders the overlay while idle', asyn
   assert.equal(idleOverlay.renderCalls.length, 1);
 });
 
-test('an osd-dimensions property-change does not re-render while a real song is playing', async () => {
+test('an osd-dimensions property-change renders nothing while playing when the corner QR is off (default)', async () => {
   const idleOverlay = fakeIdleOverlay();
   const { mpv, queue, orchestrator } = setup({ idleScreenPath: IDLE_PATH, idleOverlay });
   queue.add('song-a');
@@ -718,7 +725,35 @@ test('an osd-dimensions property-change does not re-render while a real song is 
   mpv.emit('event', { event: 'property-change', name: 'osd-dimensions', data: { w: 2560, h: 1440 } });
   await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
 
+  // #renderOverlay() itself still short-circuits here (showJoinQrDuringPlayback
+  // is off) — this is NOT the same thing as the resize being ignored while
+  // playing (see the next test for that, a real bug fixed 2026-09-20).
   assert.equal(idleOverlay.renderCalls.length, 0);
+});
+
+// Real bug (2026-09-20 live feedback): moving/resizing the mpv window mid-
+// song left the corner join-QR badge stuck at its old overlay-add dw/dh,
+// landing it in the wrong place — because this handler used to unconditionally
+// skip rescheduling a render while `nowPlaying`, a leftover from before the
+// corner-QR feature existed. It must now re-render (and pick up fresh
+// dimensions on the next overlay-add push, see idleOverlay.js) same as idle.
+test('an osd-dimensions property-change re-renders the corner join QR while playing (showJoinQrDuringPlayback on)', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const { mpv, queue, orchestrator, settings } = setup({
+    idleScreenPath: IDLE_PATH,
+    idleOverlay,
+    qrInfo: { url: 'http://192.168.1.50:3000' },
+  });
+  settings.update({ showJoinQrDuringPlayback: true });
+  queue.add('song-a');
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  idleOverlay.renderCalls = [];
+
+  mpv.emit('event', { event: 'property-change', name: 'osd-dimensions', data: { w: 2560, h: 1440 } });
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1);
+  assert.match(idleOverlay.renderCalls[0], /join-qr-card/);
 });
 
 // ---- Intermission (settings.intermissionSeconds) ----

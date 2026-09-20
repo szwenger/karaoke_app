@@ -105,18 +105,88 @@ test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async
   }
 });
 
-test('GET /api/songs/channels returns distinct channels, sorted, omitting songs with no channel', async () => {
+test('GET /api/songs?sort=recent orders by mtimeMs descending (newest first)', async () => {
   const songIndex = new SongIndex([
-    { id: 'a', title: 'One', artist: 'X', channel: 'ChannelB' },
-    { id: 'b', title: 'Two', artist: 'Y', channel: 'ChannelA' },
-    { id: 'c', title: 'Three', artist: 'Z', channel: 'ChannelA' },
-    { id: 'd', title: 'Four', artist: 'W', channel: null },
+    { id: 'oldest', title: 'A', artist: 'X', mtimeMs: 1000 },
+    { id: 'newest', title: 'B', artist: 'Y', mtimeMs: 3000 },
+    { id: 'middle', title: 'C', artist: 'Z', mtimeMs: 2000 },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs?sort=recent');
+    assert.deepEqual(res.json().map((s) => s.id), ['newest', 'middle', 'oldest']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs?sort=mostPlayed orders by all-time play count descending, unplayed songs last', async () => {
+  const songIndex = new SongIndex([
+    { id: 'never-played', title: 'A', artist: 'X' },
+    { id: 'played-once', title: 'B', artist: 'Y' },
+    { id: 'played-thrice', title: 'C', artist: 'Z' },
+  ]);
+  const statsLog = new StatsLog([
+    { songId: 'played-once', startedAt: Date.now() },
+    { songId: 'played-thrice', startedAt: Date.now() },
+    { songId: 'played-thrice', startedAt: Date.now() },
+    { songId: 'played-thrice', startedAt: Date.now() },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex, statsLog });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs?sort=mostPlayed');
+    assert.deepEqual(res.json().map((s) => s.id), ['played-thrice', 'played-once', 'never-played']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs with an unrecognized or missing sort leaves the existing order alone', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'A', artist: 'X', mtimeMs: 1000 },
+    { id: 'b', title: 'B', artist: 'Y', mtimeMs: 3000 },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs?sort=bogus');
+    assert.deepEqual(res.json().map((s) => s.id), ['a', 'b']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/channels returns distinct library channels, sorted, omitting songs with no channel', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'One', artist: 'X', channel: 'ChannelB', filePath: 'D:\\Karaoke\\ChannelB\\One.mp4' },
+    { id: 'b', title: 'Two', artist: 'Y', channel: 'ChannelA', filePath: 'D:\\Karaoke\\ChannelA\\Two.mp4' },
+    { id: 'c', title: 'Three', artist: 'Z', channel: 'ChannelA', filePath: 'D:\\Karaoke\\ChannelA\\Three.mp4' },
+    { id: 'd', title: 'Four', artist: 'W', channel: null, filePath: 'D:\\Karaoke\\Four.mp4' },
   ]);
   const { server, baseUrl } = await startServer({ songIndex });
   try {
     const res = await request(baseUrl, 'GET', '/api/songs/channels');
     assert.equal(res.status, 200);
-    assert.deepEqual(res.json(), ['ChannelA', 'ChannelB']);
+    assert.deepEqual(res.json(), { libraryChannels: ['ChannelA', 'ChannelB'], hasDownloadedSongs: false });
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/channels excludes YouTube-download channels from libraryChannels, flags hasDownloadedSongs instead', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'One', artist: 'X', channel: 'ChannelA', filePath: 'D:\\Karaoke\\ChannelA\\One.mp4' },
+    {
+      id: 'b',
+      title: 'Two',
+      artist: 'Y',
+      channel: 'Some One-Off Channel',
+      filePath: 'D:\\Karaoke\\karaoke_app-downloads\\Some One-Off Channel\\Two.mp4',
+    },
+  ]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs/channels');
+    assert.deepEqual(res.json(), { libraryChannels: ['ChannelA'], hasDownloadedSongs: true });
   } finally {
     closeServer(server);
   }
@@ -240,6 +310,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
+      showLibraryBrowse: false,
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
@@ -310,6 +381,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
+      showLibraryBrowse: false,
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
@@ -856,6 +928,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
+      showLibraryBrowse: false,
       showPersonalStats: false,
       requireSingerIdentity: false,
       allowRemoveOwnSong: false,
@@ -1341,7 +1414,7 @@ test('POST /api/youtube/download records the video id, so a later search filters
       mediaDir: dir,
       searchYoutube: async () => [{ videoId: 'abc', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: null }],
       checkYtDlpAvailable: async () => true,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       probe: async () => ({ title: null, artist: null, duration: 225, thumbnailStreamIndex: null }),
     };
     const { server, baseUrl } = await startServer({ youtubeDeps, downloadedVideos });
@@ -1406,7 +1479,7 @@ test('POST /api/youtube/download is admin-gated only when restrictDownloadsToAdm
     adminAuth,
     settings,
     youtubeDeps: {
-      downloadYoutubeVideo: async () => false, // fail fast, this test only cares about the auth gate
+      downloadYoutubeVideo: async () => ({ ok: false, reason: 'mock failure' }), // fail fast, this test only cares about the auth gate
     },
   });
   try {
@@ -1433,7 +1506,7 @@ test('POST /api/youtube/download falls back to a local downloads dir when mediaD
         resolveDownloadsRoot: async () => dir,
         downloadYoutubeVideo: async (videoId, outPath) => {
           await fs.writeFile(outPath, 'fake video data');
-          return true;
+          return { ok: true };
         },
         applyMetadataTags: async () => true,
         lookupRecording: async () => null,
@@ -1461,7 +1534,7 @@ test('POST /api/youtube/download places the file under a sanitized per-channel s
         mediaDir: dir,
         downloadYoutubeVideo: async (videoId, outPath) => {
           await fs.writeFile(outPath, 'fake video data');
-          return true;
+          return { ok: true };
         },
         applyMetadataTags: async () => true,
         lookupRecording: async () => null,
@@ -1491,7 +1564,7 @@ test('POST /api/youtube/download falls back to a "YouTube" subfolder when no cha
         mediaDir: dir,
         downloadYoutubeVideo: async (videoId, outPath) => {
           await fs.writeFile(outPath, 'fake video data');
-          return true;
+          return { ok: true };
         },
         applyMetadataTags: async () => true,
         lookupRecording: async () => null,
@@ -1527,7 +1600,7 @@ async function downloadFixture(overrides = {}) {
       mediaDir: dir,
       downloadYoutubeVideo: async (videoId, outPath) => {
         await fs.writeFile(outPath, 'fake video data');
-        return true;
+        return { ok: true };
       },
       applyMetadataTags: async () => true,
       lookupRecording: async () => null,
@@ -1555,6 +1628,44 @@ test('POST /api/library/downloaded-songs/:id/metadata renames the file and re-in
     const listing = (await request(baseUrl, 'GET', '/api/songs')).json();
     assert.equal(listing.some((s) => s.id === song.id), false); // old id gone
     assert.equal(listing.find((s) => s.id === updated.id)?.title, 'Take On Me (Corrected)');
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata re-runs MusicBrainz lookup with the corrected artist/title and writes the fresh tags', async () => {
+  let taggedWith = null;
+  const { dir, server, baseUrl, token, song } = await downloadFixture({
+    // The original download's own lookupRecording (called with the WRONG
+    // guess) found nothing — exactly the real scenario reported: a bad
+    // artist/title guess also means no enrichment, and simply fixing the
+    // filename later left it that way forever without this re-lookup.
+    lookupRecording: async (artist, title) => (artist === 'a-ha' && title === 'Take On Me (Corrected)'
+      ? { artist, title, album: 'Hunting High and Low', date: '1985' }
+      : null),
+    applyMetadataTags: async (filePath, tags) => {
+      taggedWith = tags;
+      return true;
+    },
+  });
+  try {
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Corrected)' }, { token });
+    assert.equal(res.status, 200);
+    assert.equal(res.json().metadataFound, true);
+    assert.equal(taggedWith.album, 'Hunting High and Low');
+    assert.equal(taggedWith.date, '1985');
+  } finally {
+    closeServer(server);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata reports metadataFound: false when re-lookup still finds nothing', async () => {
+  const { dir, server, baseUrl, token, song } = await downloadFixture();
+  try {
+    const res = await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Fixed)' }, { token });
+    assert.equal(res.json().metadataFound, false);
   } finally {
     closeServer(server);
     await fs.rm(dir, { recursive: true, force: true });
@@ -1741,7 +1852,7 @@ test('POST /api/youtube/download responds 502 and adds nothing when the download
     const { server, baseUrl } = await startServer({
       queue,
       songIndex,
-      youtubeDeps: { mediaDir: dir, downloadYoutubeVideo: async () => false },
+      youtubeDeps: { mediaDir: dir, downloadYoutubeVideo: async () => ({ ok: false, reason: 'mock failure' }) },
     });
     try {
       const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'v', artist: 'a-ha', title: 'Take on Me' });
@@ -1765,7 +1876,7 @@ test('POST /api/youtube/download: on success, indexes the song immediately and a
     let taggedWith;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async (artist, title) => ({ artist, title, album: 'Hunting High and Low', date: '1985' }),
       applyMetadataTags: async (filePath, tags) => {
         taggedPath = filePath;
@@ -1813,7 +1924,7 @@ test('POST /api/youtube/download: still tags the file with the confirmed artist/
     let taggedWith;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       // A real MusicBrainz response for an artist/title it simply has no
       // recording for — resolves null, same as a genuine "not found" (see
       // src/musicbrainz.js), not a thrown error. Yandex Music (the fallback
@@ -1853,7 +1964,7 @@ test('POST /api/youtube/download: falls back to Yandex Music for enrichment when
     let yandexCalledWith;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async () => null,
       lookupYandexTrack: async (artist, title) => {
         yandexCalledWith = { artist, title };
@@ -1886,7 +1997,7 @@ test('POST /api/youtube/download: does not call Yandex Music when MusicBrainz al
     let yandexCalled = false;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async (artist, title) => ({ artist, title, album: 'Hunting High and Low', date: '1985' }),
       lookupYandexTrack: async () => {
         yandexCalled = true;
@@ -1914,7 +2025,7 @@ test('POST /api/youtube/download: a MusicBrainz/tagging failure is best-effort, 
     const songIndex = new SongIndex();
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async () => {
         throw new Error('musicbrainz down');
       },
@@ -1947,7 +2058,7 @@ test('POST /api/youtube/download: fetches and attaches cover art when MusicBrain
     let taggedCoverPath;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async (artist, title) => ({
         artist, title, album: 'Hunting High and Low', date: '1985', comment: 'MusicBrainz: https://musicbrainz.org/recording/rec-mbid',
         recordingId: 'rec-mbid', releaseGroupId: 'rg-mbid', releaseId: 'release-mbid',
@@ -1985,7 +2096,7 @@ test('POST /api/youtube/download: skips the cover art fetch when enrichment has 
     let coverArtCalled = false;
     const youtubeDeps = {
       mediaDir: dir,
-      downloadYoutubeVideo: async () => true,
+      downloadYoutubeVideo: async () => ({ ok: true }),
       lookupRecording: async () => null,
       lookupYandexTrack: async (artist, title) => ({ artist, title, album: 'Да или', date: '2022' }),
       fetchCoverArt: async () => {

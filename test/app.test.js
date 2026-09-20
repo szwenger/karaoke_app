@@ -147,6 +147,25 @@ test('filterSongsForDisplay drops hidden channels and/or compilations, and is a 
   );
 });
 
+test('filterSongsForDisplay hides every downloaded song under one umbrella toggle, bypassing per-channel hiddenChannels for them', () => {
+  const songs = [
+    { id: 'a', channel: 'ChannelA', isCompilation: false, isDownloaded: false },
+    { id: 'b', channel: 'Some One-Off Channel', isCompilation: false, isDownloaded: true },
+    { id: 'c', channel: 'ChannelA', isCompilation: false, isDownloaded: true },
+  ];
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: [], hideCompilations: false, hideYoutubeDownloads: true }).map((s) => s.id),
+    ['a'],
+  );
+  // A downloaded song incidentally sharing a channel name with a hidden
+  // library channel must not be caught by that unrelated toggle — only the
+  // umbrella one governs downloads.
+  assert.deepEqual(
+    filterSongsForDisplay(songs, { hiddenChannels: ['ChannelA'], hideCompilations: false, hideYoutubeDownloads: false }).map((s) => s.id),
+    ['b', 'c'],
+  );
+});
+
 test('deriveFileDisplayName strips a known extension and keeps just the file name', () => {
   assert.equal(deriveFileDisplayName('D:\\Karaoke\\Sing King\\Ed Sheeran - Bad Habits.mkv'), 'Ed Sheeran - Bad Habits');
   assert.equal(deriveFileDisplayName('/media/Sing King/Ed Sheeran - Bad Habits.mp4'), 'Ed Sheeran - Bad Habits');

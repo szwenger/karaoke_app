@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const QRCode = require('qrcode');
 const {
   renderRichOverlayHtml,
   renderMinimalOverlayHtml,
@@ -152,14 +153,15 @@ test('single-QR templates do not cap the panel height (no bottom-left collision 
   assert.doesNotMatch(html, /\.panel\{\s*max-height/);
 });
 
-test('renderPlaybackJoinQrHtml returns null with no known join URL', () => {
+test('renderPlaybackJoinQrHtml returns null with no known join URL and no WiFi to share', () => {
   assert.equal(renderPlaybackJoinQrHtml({ url: null }), null);
   assert.equal(renderPlaybackJoinQrHtml({}), null);
 });
 
-test('renderPlaybackJoinQrHtml renders a scannable QR with no caption/description text', () => {
+test('renderPlaybackJoinQrHtml renders a scannable join QR, bottom-left, with no caption/description text', () => {
   const html = renderPlaybackJoinQrHtml({ url: 'http://192.168.1.50:3000' });
-  assert.match(html, /class="join-qr-card"/);
+  assert.match(html, /class="join-qr-card join"/);
+  assert.doesNotMatch(html, /class="join-qr-card wifi"/); // no WiFi info given — no WiFi badge
   assert.match(html, /<svg viewBox="0 0 \d+ \d+"/); // the QR itself, drawn as inline modules
   assert.match(html, /class="join-qr-badge"/); // the centered join icon
   assert.doesNotMatch(html, /Scan to join/); // no caption/description line, by design
@@ -171,4 +173,120 @@ test('renderPlaybackJoinQrHtml encodes the given URL, not a fixed/dropped one', 
   const htmlA = renderPlaybackJoinQrHtml({ url: 'http://192.168.1.50:3000' });
   const htmlB = renderPlaybackJoinQrHtml({ url: 'http://192.168.1.51:3000' });
   assert.notEqual(htmlA, htmlB);
+});
+
+// Real bug (2026-09-20 live feedback): the badge's hand-rolled SVG had zero
+// quiet zone (blank border) baked in at all, relying only on the card's own
+// CSS padding to look like one — under the QR spec's 4-module minimum, and
+// the actual reason this badge failed to scan in practice (not the center
+// logo, which was already within its error-correction budget). The SVG's
+// own viewBox must now be wider than the raw module matrix by 2 * 4 modules.
+test('renderPlaybackJoinQrHtml bakes a real quiet zone into the QR svg, not just card padding', () => {
+  const url = 'http://192.168.1.50:3000';
+  const rawModuleSize = QRCode.create(url, { errorCorrectionLevel: 'H' }).modules.size;
+  const html = renderPlaybackJoinQrHtml({ url });
+  const [, viewBoxSize] = html.match(/<svg viewBox="0 0 (\d+) \d+"/);
+  assert.equal(Number(viewBoxSize), rawModuleSize + 8);
+});
+
+test('renderPlaybackJoinQrHtml adds a WiFi badge, bottom-right, when ssid+password are both known', () => {
+  const html = renderPlaybackJoinQrHtml({
+    url: 'http://192.168.1.50:3000',
+    hasWifiQr: true,
+    ssid: 'PartyHotspot',
+    password: 'letmein123',
+  });
+  assert.match(html, /class="join-qr-card join"/);
+  assert.match(html, /class="join-qr-card wifi"/);
+  // Two distinct QR svgs (join + WiFi encode different payloads) and two badges.
+  assert.equal((html.match(/<svg viewBox="0 0 \d+ \d+"/g) || []).length, 2);
+  assert.equal((html.match(/class="join-qr-badge"/g) || []).length, 2);
+});
+
+// Real bug (2026-09-20 live feedback): overlay-add (see idleOverlay.js)
+// non-uniformly stretches this page's fixed 1920x1080 render to fill mpv's
+// actual window pixel size — fine at 16:9, but a real report of the corner
+// QR "stretching weirdly" in fullscreen on a non-16:9 laptop panel (looks
+// square in a 1920x1080 window). windowSize threads the real osd-dimensions
+// through so the QR cards can counter-scale and land square regardless.
+test('renderPlaybackJoinQrHtml counter-scales the QR cards when the window is not 16:9, and leaves them alone when it is', () => {
+  const url = 'http://192.168.1.50:3000';
+  const square169 = renderPlaybackJoinQrHtml({ url, windowSize: { w: 1920, h: 1080 } });
+  assert.doesNotMatch(square169, /join-qr-card\.join\{[^}]*transform:/);
+
+  const noWindowSize = renderPlaybackJoinQrHtml({ url });
+  assert.doesNotMatch(noWindowSize, /join-qr-card\.join\{[^}]*transform:/);
+
+  // A 3:2 window (e.g. a Surface Laptop 4 in fullscreen) stretches width
+  // more than height relative to the 16:9 canvas — needs a real correction.
+  const nonUniform = renderPlaybackJoinQrHtml({ url, windowSize: { w: 2256, h: 1504 } });
+  assert.match(nonUniform, /\.join-qr-card\.join\{\s*transform-origin:left bottom;\s*transform:scaleX\([\d.]+\);\s*\}/);
+  assert.match(nonUniform, /\.join-qr-card\.wifi\{\s*transform-origin:right bottom;\s*transform:scaleX\([\d.]+\);\s*\}/);
+});
+
+test('renderPlaybackJoinQrHtml omits the WiFi badge when ssid or password is missing', () => {
+  const noPassword = renderPlaybackJoinQrHtml({ url: 'http://192.168.1.50:3000', hasWifiQr: true, ssid: 'PartyHotspot', password: null });
+  assert.doesNotMatch(noPassword, /class="join-qr-card wifi"/);
+
+  const noSsid = renderPlaybackJoinQrHtml({ url: 'http://192.168.1.50:3000', hasWifiQr: true, ssid: null, password: 'letmein123' });
+  assert.doesNotMatch(noSsid, /class="join-qr-card wifi"/);
+});
+
+test('renderPlaybackJoinQrHtml renders just the WiFi badge when there is WiFi info but no join URL', () => {
+  const html = renderPlaybackJoinQrHtml({ url: null, hasWifiQr: true, ssid: 'PartyHotspot', password: 'letmein123' });
+  assert.doesNotMatch(html, /class="join-qr-card join"/);
+  assert.match(html, /class="join-qr-card wifi"/);
+});
+
+// Real bug (2026-09-20 live feedback, second report): the join badge still
+// didn't scan after the quiet-zone fix above — the center logo badge really
+// was the cause this time, just not provably so from viewBox/area math alone
+// (a real QR's error-correction bits aren't distributed evenly around the
+// code, so "should be within the ~30% H budget" doesn't guarantee any given
+// mask pattern actually tolerates a given center occlusion). This renders
+// the real card through a real headless-Chromium screenshot and feeds it to
+// a real QR decoder (jsQR) — the only way this specific regression is
+// actually caught; the structural quiet-zone test above didn't and
+// wouldn't. Same graceful-skip-if-unavailable convention as
+// test/frontend-thumbnails.test.js's own Playwright test.
+test('renderPlaybackJoinQrHtml\'s join badge actually decodes back to the join URL through a real screenshot+QR-decoder round trip', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright not installed');
+    return;
+  }
+  let jsQR;
+  try {
+    jsQR = require('jsqr');
+  } catch {
+    t.skip('jsqr not installed');
+    return;
+  }
+  const { PNG } = require('pngjs');
+
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (err) {
+    t.skip(`could not launch headless Chromium (${err.message}) — is it downloaded?`);
+    return;
+  }
+
+  try {
+    const url = 'http://192.168.1.50:3000';
+    const html = renderPlaybackJoinQrHtml({ url });
+    const page = await browser.newPage({ viewport: { width: 400, height: 400 }, deviceScaleFactor: 4 });
+    await page.setContent(html);
+    const card = await page.$('.join-qr-card.join');
+    const buf = await card.screenshot({ omitBackground: false });
+    await page.close();
+    const png = PNG.sync.read(buf);
+    const result = jsQR(new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.length), png.width, png.height);
+    assert.ok(result, 'a real QR decoder could not read the rendered join badge at all — the center logo is too large again');
+    assert.equal(result.data, url);
+  } finally {
+    await browser.close();
+  }
 });

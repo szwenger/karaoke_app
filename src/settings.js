@@ -134,6 +134,10 @@ const DEFAULTS = {
   logServerStats: true,
   showPartyStats: false,
   showRecommendations: false,
+  // Full-library browse (Recently added / Most played sorts, docs/feedback.md
+  // live-party feedback) below the recommendations panel — same admin-opt-in
+  // shape as showRecommendations right above it.
+  showLibraryBrowse: false,
   // Same shape as showPartyStats — admin opt-in, off by default — but gates
   // the per-device "Your Stats" panel instead. Explicit request: personal
   // stats used to be always-on/unconditional, which cluttered the settings
@@ -268,6 +272,7 @@ const VALIDATORS = {
   logServerStats: (v) => typeof v === 'boolean',
   showPartyStats: (v) => typeof v === 'boolean',
   showRecommendations: (v) => typeof v === 'boolean',
+  showLibraryBrowse: (v) => typeof v === 'boolean',
   showPersonalStats: (v) => typeof v === 'boolean',
   requireSingerIdentity: (v) => typeof v === 'boolean',
   allowRemoveOwnSong: (v) => typeof v === 'boolean',

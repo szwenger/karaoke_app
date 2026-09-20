@@ -410,6 +410,71 @@ This is especially valuable if the system later supports multiple singers, duets
 > compositing path. Only the app-join QR, not the WiFi QR — the WiFi credentials aren't
 > needed again once already connected.
 
+> **Bug found and fixed (2026-09-20):** the setting was fully implemented and tested
+> server-side, but never actually wired into the admin settings UI — no checkbox existed
+> in `index.html`, so there was no way to turn it on except hand-editing `data/settings.json`.
+> Reported as "I can't find a setting for that and there are no QR codes on songs playing" —
+> correct, it was completely unreachable as shipped. Added the missing checkbox under
+> Settings -> Idle Screen (`public/index.html`/`app.js`/`i18n.js`, all 3 languages).
+
+> **Bug found and fixed (2026-09-20):** live feedback — the corner badge was positioned
+> correctly but didn't actually scan, and separately drifted to the wrong spot if the mpv
+> window was moved/resized mid-song. Two distinct root causes, both in
+> `src/idleOverlayTemplates.js`/`src/playbackOrchestrator.js`:
+> - `renderQrSvg()` hand-built the badge's SVG straight from the raw QR module matrix with
+>   **zero quiet zone** baked in — it only had the card's own CSS padding to look like one,
+>   under the spec's 4-module minimum. Not the center logo (already within its
+>   error-correction budget) — fixed by baking a real 4-module margin into the SVG's own
+>   viewBox, matching how the known-working idle-screen QR gets its margin from the
+>   `qrcode` library's own `margin` option. Also shrank the logo badge (0.34 → 0.26 of the
+>   card) as extra headroom.
+> - `PlaybackOrchestrator#onMpvEvent`'s `osd-dimensions` handler unconditionally skipped
+>   rescheduling a render while `nowPlaying` — a leftover guard from before this feature
+>   existed, assuming there was nothing to redraw during playback. Once the corner QR
+>   existed, that was wrong: a resize/move mid-song left its `overlay-add` stuck at
+>   whatever `dw/dh` it was pushed with at song start. Fixed by always rescheduling on
+>   `osd-dimensions` change; `#renderOverlay()` itself already decides what (if anything)
+>   belongs on screen for either state.
+>
+> Also swapped/added corners and a WiFi badge (2026-09-20 follow-up request): the join QR
+> now sits bottom-left and a second WiFi-join badge (wifi-symbol icon, only rendered when
+> `qrInfo.hasWifiQr`/`ssid`/`password` are all known) sits bottom-right — the same corners
+> `computeQrLayout()` uses for the idle screen's own dual-QR layout, so returning to idle
+> doesn't jump either code to a different corner. Required threading `config.wifiPassword`
+> into `qrInfo` (`src/server.js`) — previously only `ssid` reached the playback overlay,
+> since the idle screen's own WiFi QR is baked into video ahead of time and never needed it
+> at render time the way this live-rendered badge does.
+
+> **Bug found and fixed (2026-09-20, second round):** the join badge *still* didn't scan
+> after the quiet-zone fix above — the WiFi badge (same card/badge code, different payload)
+> scanned fine, which is what had made "the center logo" look ruled out the first time
+> around. It wasn't: real QR error-correction isn't distributed evenly across a code, so
+> "should be within H's ~30% budget" by area math doesn't prove a given mask pattern
+> actually tolerates a given center occlusion — the join URL's specific module layout just
+> happened to be more sensitive to it than the WiFi payload's. Verified for real this time
+> with an actual headless-Chromium screenshot fed into a real QR decoder (`jsqr`, added as a
+> devDependency) instead of reasoning about area alone — confirmed the 0.26 badge reliably
+> **failed** to decode, swept badge sizes down to find where it started reliably passing
+> (0.22), and landed on 0.20 for headroom. Also shrank the card's own CSS padding
+> (14px → 9px, `CORNER_QR_PADDING`) to reduce the white border around the code, per the
+> same round of feedback ("the white borders are quite large"). See
+> `test/idleOverlayTemplates.test.js`'s new real-decode round-trip test — the
+> viewBox-size-only test from the first round wouldn't have caught this.
+>
+> Also fixed (same round): the corner badge **stretched non-uniformly** (no longer square)
+> in mpv fullscreen on a non-16:9 display (reported on a Surface Laptop 4's 3:2 panel; fine
+> in a 1920x1080 window). Root cause: `overlay-add` (`src/idleOverlay.js`) stretches this
+> overlay's fixed 1920x1080 render to fill mpv's actual window pixel size — a uniform design
+> canvas but a *non-uniform* stretch whenever the window itself isn't 16:9. (The idle
+> screen's own baked QR doesn't have this problem — it's part of the pre-rendered
+> background video, a completely different, aspect-preserving mpv video-scaling pipeline.)
+> Fixed by threading the real `osd-dimensions` through to `renderPlaybackJoinQrHtml()`
+> (`playbackOrchestrator.js` now fetches it before building the html, instead of leaving it
+> to `idleOverlay.js`'s own later re-fetch) and counter-scaling just the two QR cards
+> (`transform:scaleX()`, anchored to each card's own corner) so they land square on screen
+> regardless of the window's real aspect ratio — narrower in scope than fixing the overlay's
+> general non-uniform stretch, since nothing else on it was reported as visibly distorted.
+
 ### 2.4.1 Bigger QR code on the intermission screen specifically
 
 > **Item for later, from the project owner:** once the intermission screen (see 2.4 above)
@@ -515,6 +580,17 @@ This can make the system easier to use without requiring users to know exactly w
 > new plays came in. `public/app.js` now calls `refreshRecommendationsIfVisible()` off
 > the WS `nowPlaying` handler whenever the now-playing song changes, so the panel
 > reflects live play counts without a manual reload.
+
+> **Second bug fixed (2026-09-20), still not updating after a real 2h party:** the
+> previous fix was correct but incomplete — `hot` ranked by a flat 7-day play count with
+> no recency weighting, so a whole party where every song was sung once could never
+> outrank songs repeated earlier in the week; verified against the actual
+> `data/stats-log.jsonl` from the reported session (37 plays logged correctly, all with
+> count 1, while the top of the unweighted ranking was dominated by count-2/3/4 songs from
+> days earlier). `StatsLog#getTopSongs()` gained a `weighted` option (recency-decayed
+> score, 24h half-life, only used for `hot` — `bestOfAllTime` stays a pure count on
+> purpose) so a single song from tonight can outrank several repeats from three nights ago,
+> while same-session repeats still barely decay relative to each other.
 
 ### 4.4 Consider a random/surprise mode
 
@@ -662,6 +738,55 @@ The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metada
 > to the rest of the library (CLAUDE.md's "no song-library editing UI, index is read-only" —
 > scoped to only files this app itself downloaded, sign-off from the project owner). Artwork
 > editing still not implemented.
+
+> **Bug fixed (2026-09-20), from the project owner:** correcting a wrong artist/title guess
+> only rewrote the filename and the floor tags — it never re-ran the MusicBrainz/Yandex
+> lookup, so a song fixed from a bad guess to the right one kept whatever (or no) album/
+> date/cover-art enrichment the *original wrong guess* had happened to find. `POST
+> /api/library/downloaded-songs/:id/metadata` now re-runs the exact same MusicBrainz ->
+> Yandex -> cover-art enrichment as a fresh download, and the response's `metadataFound`
+> flag drives a distinct toast on both the download and edit flows ("no metadata match
+> found, tap ✎ to fix") instead of a plain success hiding a silent enrichment miss.
+
+### 5.6 Browse/find downloaded songs, and reduce filter clutter from one-off downloads
+
+> **Asked by the project owner (2026-09-20):** no way to search for a YouTube-downloaded
+> song specifically without introducing a dedicated filter; asked for a "recently added"
+> sort or similar, plus other sort recommendations. Separately, the main-search filter panel
+> (1.4/CLAUDE.md's "Next up" #2) was listing every one-off YouTube download's own per-video
+> channel subfolder as its own toggle, flooding the channel list.
+
+> **Implemented (2026-09-20):** two changes, run by the project owner as design decisions
+> before building:
+> - `GET /api/songs/channels` now splits into `libraryChannels` (individually toggleable,
+>   as before) and a `hasDownloadedSongs` flag; the frontend collapses every YouTube
+>   download into one umbrella "Hide YouTube downloads" toggle instead of one per video's
+>   channel (`filterSongsForDisplay()`, `public/app.js`).
+> - A new "Browse library" section (`settings.showLibraryBrowse`, admin opt-in, off by
+>   default) sits below Recommendations in the empty-search-box screen: a sort dropdown
+>   (Recently added / Most played) lists the whole library that way, reusing `GET
+>   /api/songs?sort=recent|mostPlayed` (`src/server.js`) — `recent` sorts by file `mtimeMs`,
+>   `mostPlayed` by all-time play count from `StatsLog`. Doubles as the "find a downloaded
+>   song" answer with no dedicated downloaded-only filter needed.
+
+> **Bug found and fixed (2026-09-20):** turning on a sort crashed the app — `loadLibraryBrowse()`
+> rendered the entire matching library in one unbatched write, firing every row's thumbnail
+> request at once (same failure mode as CLAUDE.md's thumbnail-extraction item). Fixed by
+> reusing the search results list's own `SEARCH_RESULTS_BATCH_SIZE` batching + scroll-
+> triggered pagination, generalized into a shared `attachInfiniteScroll()` helper
+> (`public/app.js`). Also moved `#search-browse` out of the `.empty-state` card so it reads
+> as its own section below Recommendations instead of nested inside it.
+
+> **Follow-up (2026-09-20):** the sort dropdown no longer requires a pick first — added a
+> third `alphabetical` sort (by title, `src/server.js`'s `sortSongs()`) as the default, and
+> `loadLibraryBrowse()` now fires automatically the first time the section becomes visible.
+> Separately, on desktop the Recommendations/Browse section used to be forced into a
+> fixed-height, independently-scrolling flex box (the same "fill the column" treatment as
+> the results/queue lists) — collapsing instantly the moment a search hid it instead of
+> scrolling out of view like mobile. Fixed by excluding `#search-empty`/`#search-browse`
+> from that treatment and letting `.tab-panel` itself scroll instead (`public/styles.css`),
+> matching mobile's plain page flow. `#queue-empty`/`#youtube-empty` keep the original
+> fill-the-column behavior — that's a real, separately screenshot-verified fix, unrelated.
 
 ### 5.5 No spacing between the YouTube results list and the local-search panel above it
 
@@ -1056,6 +1181,47 @@ mid-request) — this fix is about the response, not data loss that was never ha
 > `docs/superpowers/specs/2026-09-15-boot-scan-splash-design.md`) now shows live phase text
 > and a progress bar for boot, rescan, and optimize, with a working Cancel button for all
 > three.
+
+### 9.5 Log warnings/errors instead of silently swallowing them, app-wide
+
+> **Reported by the project owner (2026-09-20):** YouTube downloads were giving error
+> messages, but the logs were "a bit bare" — not enough to actually diagnose what went
+> wrong. Asked for warnings/errors to be logged everywhere something can go wrong, YouTube
+> first, then the rest of the app, plus clearer error states surfaced to the user (not just
+> the log file).
+
+> **Implemented (2026-09-20).** YouTube/downloads first, per the request's priority:
+> - `src/musicbrainz.js`/`src/yandexMusic.js` had **zero logging at all** — every real
+>   failure (network error, non-2xx, exception) was silently swallowed by design. Now
+>   `log.warn` on genuine failures only (not on an expected "no match," which would just be
+>   noise — e.g. Yandex's 451 on a network where its host is blocked is expected, not an
+>   error).
+> - `downloadYoutubeVideo()` (`src/youtube.js`) used to resolve a bare `true`/`false`,
+>   discarding yt-dlp's actual stderr reason — every failed download showed the identical
+>   generic "download failed" with no way to tell a bot-check from a missing format from a
+>   disk error. Now resolves `{ ok, reason }`, and `POST /api/youtube/download` returns that
+>   real reason in the error response instead of the generic message.
+> - `applyMetadataTags()` (tagging/cover-art via ffmpeg) now logs ffmpeg's real failure
+>   reason instead of a silent `false`; a `metadataFound` flag on the download/edit
+>   responses (see 5.4 above) drives a distinct toast when no metadata match was found at
+>   all, instead of a plain success hiding it.
+>
+> App-wide pass after that: every "load a persisted JSON file" function (`src/config.js`,
+> `src/modePresets.js`, `src/settingsPersistence.js`, `src/scanCache.js`,
+> `src/statsLog.js`'s `loadStatsLog`, `src/downloadedVideoIds.js`) now distinguishes a
+> missing file (expected on first boot, stays silent) from one that exists but couldn't
+> actually be read (corrupt JSON, permissions — now `log.warn`s, since that used to mean an
+> admin's saved settings/presets/config silently reverted to defaults with zero
+> explanation). Also: a stats-log write failure during a play (`PlaybackOrchestrator`), a
+> scan-cache save failure, a corrupt stats-log line skipped on boot, and a YouTube download
+> silently landing in the app's own folder instead of the real library when `MEDIA_DIR`
+> isn't reachable, all now log a warning. High-frequency best-effort mpv calls (per-property
+> volume/pause sets, dozens per song) were deliberately left alone — logging those would be
+> noise, not signal, and `src/mpv.js`'s own connection-level `error` event is already logged
+> by `src/server.js`.
+>
+> Also bumped `logs/`'s session-file retention from 3 to 10 (`src/log.js`'s
+> `MAX_SESSION_LOGS`), per explicit request, so more history survives across restarts.
 
 ---
 

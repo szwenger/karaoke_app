@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { log } = require('./log');
 
 // Deliberately NOT in .cache/ (see .gitignore) — that directory is documented
 // as disposable/regenerated, and a party's play history isn't. Append-only
@@ -11,14 +12,34 @@ const DEFAULT_LOG_PATH = path.join(__dirname, '..', 'data', 'stats-log.jsonl');
 // biggestNight (personal). Rough proxy for "one night out", not exact.
 const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
 
+// Recency half-life for getTopSongs's `weighted` option (only used for the
+// "Hot" recommendation, see src/server.js) — a play this many hours old
+// counts half as much as a play right now, decaying continuously from
+// there. Real bug this fixes: a flat play-count total meant a single live
+// party where every song was sung once could never outrank songs repeated
+// on earlier days that week, so "Hot" looked permanently frozen even though
+// it was genuinely recomputing every time (docs/feedback.md live-party
+// feedback, 2026-09-20). Tuned so repeats within one session (minutes to a
+// couple hours apart) barely decay relative to each other, while a repeat
+// from a previous day fades hard — one song from tonight can outrank a
+// handful of repeats from three nights ago.
+const HOT_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
+
 async function loadStatsLog(logPath = DEFAULT_LOG_PATH) {
   let raw;
   try {
     raw = await fs.readFile(logPath, 'utf8');
-  } catch {
+  } catch (err) {
+    if (err.code !== 'ENOENT') log.warn(`Failed to read ${logPath} — starting with an empty stats log:`, err.message);
     return []; // missing file, first run — start empty, never fatal
   }
-  return parseJsonl(raw);
+  const parsed = parseJsonl(raw);
+  const lineCount = raw.split(/\r?\n/).filter((l) => l.trim()).length;
+  // A crash mid-write is the realistic cause (see parseJsonl) — worth a
+  // heads-up since it means real play history silently went missing, not
+  // just "starting empty" the way a missing file does.
+  if (parsed.length < lineCount) log.warn(`Stats log: skipped ${lineCount - parsed.length} corrupt/unparseable line(s) in ${logPath}`);
+  return parsed;
 }
 
 function parseJsonl(raw) {
@@ -176,17 +197,30 @@ class StatsLog {
     return { imported: fresh.length, duplicates: valid.length - fresh.length, invalid: lineCount - valid.length };
   }
 
-  // `windowDays: null` means all-time (used for "best of all time").
-  getTopSongs({ windowDays = null, limit = 5 } = {}) {
+  // `windowDays: null` means all-time (used for "best of all time" — always
+  // unweighted, a pure cumulative count is exactly what "all time" means).
+  // `weighted` (used only for "Hot", see HOT_HALF_LIFE_MS above) ranks by
+  // recency-decayed score instead of raw count; `count` is still the real
+  // play count either way, just no longer what ordering is based on.
+  getTopSongs({ windowDays = null, limit = 5, weighted = false } = {}) {
     const cutoff = windowDays ? Date.now() - windowDays * 24 * 60 * 60 * 1000 : null;
+    const now = Date.now();
     const counts = new Map();
     for (const entry of this.#entries) {
       if (cutoff !== null && entry.startedAt < cutoff) continue;
+      const weight = weighted ? 2 ** (-(now - entry.startedAt) / HOT_HALF_LIFE_MS) : 1;
       const existing = counts.get(entry.songId);
-      if (existing) existing.count += 1;
-      else counts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1 });
+      if (existing) {
+        existing.count += 1;
+        existing.score += weight;
+      } else {
+        counts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1, score: weight });
+      }
     }
-    return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit);
+    return [...counts.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map(({ score, ...rest }) => rest);
   }
 
   // Party-wide aggregates, viewable by everyone (settings.showPartyStats).
