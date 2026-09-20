@@ -903,12 +903,35 @@ button.settings-row {
   z-index: 20;
 }
 
-/* #lyrics-panel is opened from the lyrics button inside .np-fs (the
-   fullscreen now-playing view, z-index: 30) - without its own override it
-   inherited .modal-overlay's z-index: 10 and rendered behind that opaque
-   fullscreen view instead of on top of it. */
+/* #lyrics-panel is also .np-fs (same fullscreen background/layer as the
+   cover-preview view, #now-playing-fullscreen, z-index: 30) — this override
+   stacks it on top of that view rather than at the same layer, since both
+   can be open at once (the back arrow only hides this one). */
 #lyrics-panel {
   z-index: 40;
+}
+
+/* Single back-arrow button, left-aligned — .np-fs-topbar's own
+   justify-content: space-between is right for two icon buttons (the cover
+   preview's flip/close) but would otherwise strand a single button at the
+   row's far edges depending on writing direction; flex-start keeps it
+   pinned top-left regardless. */
+.lyrics-panel-topbar {
+  justify-content: flex-start;
+}
+
+.lyrics-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 1.5rem;
+}
+
+.lyrics-panel-title {
+  font-family: Unbounded, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+  margin: 0 0 1rem;
 }
 
 .modal-overlay[hidden] {
@@ -947,8 +970,6 @@ button.settings-row {
 
 .lyrics-panel-text {
   white-space: pre-wrap;
-  max-height: 60vh;
-  overflow-y: auto;
   font-family: "Manrope", sans-serif;
   line-height: 1.6;
 }
@@ -1506,14 +1527,11 @@ main {
 }
 
 /* Same [hidden]-vs-own-display gotcha as #search-filter-toggle above —
-   .icon-button sets its own display. Also desktop-only (see
-   .song-action.favorite's own comment) via the plain, non-[hidden] rule
-   below, outside this override. */
+   .icon-button sets its own display. Visible on mobile too (unlike the
+   per-row .song-action.favorite toggle, which stays desktop-only since
+   mobile uses long-press there instead) — gated only by favoritesEnabled
+   via updateFavoritesVisibility(). */
 #now-playing-favorite-button[hidden] {
-  display: none;
-}
-
-#now-playing-favorite-button {
   display: none;
 }
 
@@ -2173,6 +2191,30 @@ body.downloads-visible .downloads-only {
   border-radius: var(--radius-row);
   padding: 0.65rem 0.75rem;
   box-shadow: var(--shadow-row);
+  /* A long hold (attachLongPressFavorite, app.js) is also iOS Safari's native
+     text-selection/callout gesture — without this, holding a row either
+     selects its text or shows the system copy/lookup menu instead of (or on
+     top of) the favorite confirm modal. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: outline-color 0.15s ease;
+}
+
+/* Feedback while attachLongPressFavorite's timer is running, so a mobile
+   user can tell the hold is registering before the confirm modal appears
+   (and can tell a moved-too-far/cancelled hold apart from one still live). */
+.song-item.long-press-active {
+  outline-color: var(--accent);
+}
+
+/* Second stage, once the hold has actually crossed LONG_PRESS_MS — tells
+   the user letting go now will open the favorite confirm, distinct from
+   "still holding, not long enough yet" (outline-only, above). */
+.song-item.long-press-ready {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 }
 
 .song-item .drag-handle {
@@ -2210,6 +2252,20 @@ body.downloads-visible .downloads-only {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Always-on favorited highlight (settings.favoriteStarBadge), separate from
+   the desktop-only clickable .song-action.favorite toggle above — this one
+   shows on mobile too, which has no per-row star button at all. */
+.song-favorite-badge {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 0.3rem;
+  color: var(--accent);
+}
+
+.song-favorite-badge svg {
+  fill: currentColor;
 }
 
 .song-artist {
@@ -2513,7 +2569,13 @@ body.now-playing-bar-visible {
 }
 
 body.now-playing-bar-visible .toast {
-  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  /* Must clear the bar's own reserved height (body.now-playing-bar-visible's
+     padding-bottom, 5rem) with real breathing room — 4.5rem, then 5.2rem,
+     both still sat too close to the bar's actual rendered height on real
+     devices (font-size/line-height rendering isn't exactly what the rem
+     math on paper predicts), so this now clears by a full rem instead of
+     a sliver. */
+  bottom: calc(6rem + env(safe-area-inset-bottom));
 }
 
 /* "Jump back to top" buttons (#queue-back-to-top and #search-back-to-top,
@@ -2548,7 +2610,8 @@ body.now-playing-bar-visible .toast {
 }
 
 body.now-playing-bar-visible .back-to-top {
-  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  /* Same fix as .toast above — must clear the bar's own reserved height. */
+  bottom: calc(6rem + env(safe-area-inset-bottom));
 }
 
 .back-to-top .btn-label {
@@ -2586,7 +2649,20 @@ body.now-playing-bar-visible .back-to-top {
   display: none;
 }
 
+/* Flex row so #now-playing-favorite-button (last child) lands right after
+   the text column's own right edge with a small gap, instead of floating
+   as a separate top-level item in .now-playing-bar's row (where it either
+   got squeezed to invisibility on mobile or sat in an arbitrary spot
+   between the info block and the transport controls on desktop). */
 .now-playing-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.now-playing-bar-text {
   min-width: 0;
   flex: 1;
 }
@@ -2921,10 +2997,6 @@ body.now-playing-bar-visible .back-to-top {
   }
 
   .song-action.favorite {
-    display: inline-flex;
-  }
-
-  #now-playing-favorite-button:not([hidden]) {
     display: inline-flex;
   }
 
@@ -3922,6 +3994,16 @@ body.np-fs-open {
   gap: 1.25rem;
 }
 
+/* .playback-controls-only's own display:none/flex toggle (styles.css's
+   body-class rules) still governs whether this shows at all — this just
+   adds the gap between play/skip once it does, same value as the outer
+   .np-fs-controls row so lyrics/play/skip read as one evenly-spaced row
+   regardless of this inner nesting (see index.html's own comment). */
+.np-fs-playback-group {
+  align-items: center;
+  gap: 1.25rem;
+}
+
 .np-fs-play-button {
   width: 4rem;
   height: 4rem;
@@ -3960,7 +4042,6 @@ body.np-fs-open {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  margin: 0.75rem auto 0;
 }
 
 /* .np-fs-lyrics-button sets its own `display: flex` — same

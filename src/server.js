@@ -1043,6 +1043,10 @@ function createApp(
         return;
       }
 
+      // Real remaining work (record build, full reindex, queue insert) with
+      // no step of its own otherwise — see the frontend's own comment on
+      // DOWNLOAD_PROGRESS_STEPS/EDIT_PROGRESS_STEPS (public/app.js).
+      reportProgress('queuing', 'active');
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
       songIndex.setSongs([...songIndex.getAll(), record]);
@@ -1051,6 +1055,7 @@ function createApp(
       // failure to record it just means this exact video could show up in a
       // future search again, not a failed download.
       await downloadedVideos.add(videoId).catch((err) => log.warn('Failed to record downloaded YouTube video id:', err.message));
+      reportProgress('queuing', 'done');
       // Surfaced to the frontend so a guest/admin sees *why* an artist/title
       // guess wasn't enriched further, instead of a silently plain-looking
       // result indistinguishable from a real MusicBrainz/Yandex miss vs this
@@ -1155,11 +1160,16 @@ function createApp(
     if (newPath !== song.filePath) await fs.rename(song.filePath, newPath);
     reportProgress('renaming', 'done');
 
+    // Real remaining work (record build, full reindex) with no step of its
+    // own otherwise — see the frontend's own comment on
+    // DOWNLOAD_PROGRESS_STEPS/EDIT_PROGRESS_STEPS (public/app.js).
+    reportProgress('finishing', 'active');
     const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
     if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
     songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
     queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
+    reportProgress('finishing', 'done');
     res.json({ song: record, metadataFound: Boolean(enrichment) });
   }));
 
