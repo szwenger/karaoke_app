@@ -20,7 +20,7 @@ const { CustomModePresets } = require('../src/modePresets');
 const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
 const { LyricsStore } = require('../src/lyricsStore');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, lyrics, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, lyrics, jobProgress, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -35,9 +35,10 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
   const sharedLyrics = lyrics ?? new LyricsStore();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedLyrics);
+  const sharedJobProgress = jobProgress ?? new EventEmitter();
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedLyrics, sharedJobProgress);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
+  const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, sharedJobProgress, wsOptions);
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
@@ -441,6 +442,28 @@ test('WebSocket clients receive live settings broadcasts', async () => {
 
     ws.close();
     await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('a jobProgress event broadcasts a matching jobProgress WS message to every connected client', async () => {
+  const { EventEmitter } = require('node:events');
+  const jobProgress = new EventEmitter();
+  const { server, wsUrl } = await startServer({ jobProgress });
+  try {
+    const ws = new WebSocket(wsUrl);
+    await once(ws, 'open');
+    const messages = [];
+    ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
+    await sleep(20); // let the initial queue/playback/settings/nowPlaying snapshot messages land first
+
+    jobProgress.emit('progress', { progressId: 'job-1', step: 'downloading', status: 'active' });
+    await sleep(20);
+
+    const jobMessages = messages.filter((m) => m.type === 'jobProgress');
+    assert.deepEqual(jobMessages, [{ type: 'jobProgress', progressId: 'job-1', step: 'downloading', status: 'active' }]);
+    ws.close();
   } finally {
     closeServer(server);
   }
