@@ -43,6 +43,7 @@ const DEFAULT_STATE = {
   queueOrderMode: 'fifo',
   restrictPlaybackSlidersToAdmin: true,
   showJoinQrDuringPlayback: false,
+  favoritesEnabled: false,
 };
 
 test('defaults: everything open/on except queue/playback control restriction, which starts open', () => {

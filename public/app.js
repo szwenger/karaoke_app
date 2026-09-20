@@ -36,6 +36,16 @@
     return song.artist ? `${song.artist} — ${song.title}` : song.title;
   }
 
+  // Search results, browse, recommendations, and the catalogue each fetch
+  // their own song array and render it via the shared songItemHtml() below —
+  // this merges every array that comes through any of those four into one
+  // id->song map, so a row's edit-metadata action can look its song up
+  // regardless of which surface rendered it (see attachAddToQueueHandler).
+  function rememberSongsById(map, songs) {
+    for (const song of songs) map.set(song.id, song);
+    return map;
+  }
+
   // ---- Library-duplicate matching (docs/feedback.md 5.3) ----
   //
   // Deliberately an exact match after normalizing case/diacritics/punctuation
@@ -223,6 +233,10 @@
     remove:
       '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>',
     edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    // fill deliberately omitted — styles.css's .favorite/.is-favorited rules
+    // control it, so a single icon serves both the empty and filled state.
+    favorite:
+      '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3.4l2.62 5.52 6.02.7-4.4 4.18 1.14 6-5.38-2.9-5.38 2.9 1.14-6-4.4-4.18 6.02-.7z"/></svg>',
   };
 
   // ---- Browser-only code below; skipped entirely under node:test ----
@@ -245,6 +259,7 @@
       artistLabel,
       filterArtists,
       filterSongsForDisplay,
+      rememberSongsById,
     };
     return;
   }
@@ -284,11 +299,23 @@
     },
     nowPlaying: null,
     paused: false,
+    // Whether the currently-playing song is favorited — nowPlaying's own WS
+    // payload doesn't carry this (built at song-start time by
+    // PlaybackOrchestrator, which has no favorites store access), so it's
+    // fetched separately via loadNowPlayingFavoriteState() whenever the
+    // playing song changes. Not known until that fetch resolves; false is
+    // the safe default (an unfavorited-looking star, not a wrongly-filled one).
+    nowPlayingFavorite: false,
     // Total song count, learned via one refreshLibrarySize() call at init and
     // kept in sync after a successful YouTube download — null until that
     // first fetch resolves (see renderSearchResults()'s libraryEmpty check).
     librarySize: null,
     lastSongs: [],
+    // id->song map covering every song rendered anywhere (search results,
+    // browse, recommendations, catalogue) — see rememberSongsById(), used by
+    // the edit-metadata action so it can look up a song regardless of which
+    // of those four surfaces rendered its row.
+    songsById: new Map(),
     // Collapsed search results not yet appended to #search-results — see
     // appendSearchResultsBatch()/SEARCH_RESULTS_BATCH_SIZE.
     searchResultsPending: [],
@@ -554,6 +581,12 @@
     const editButton = song.isDownloaded
       ? `<button type="button" class="song-action edit admin-only" data-edit-metadata="${escapeHtml(song.id)}" aria-label="${escapeHtml(t('action.editMetadata'))}">${ICONS.edit}</button>`
       : '';
+    // Desktop-only (styles.css hides it below 900px — see attachLongPressFavorite
+    // for the mobile equivalent); not rendered at all unless the admin has
+    // turned the feature on, same JS-conditional convention as duplicateBadge.
+    const favoriteButton = state.settings.favoritesEnabled
+      ? `<button type="button" class="song-action favorite${song.isFavorite ? ' is-favorited' : ''}" data-favorite="${escapeHtml(song.id)}" aria-label="${escapeHtml(t(song.isFavorite ? 'action.removeFavorite' : 'action.addFavorite'))}">${ICONS.favorite}</button>`
+      : '';
     return `
       <li class="song-item" data-id="${escapeHtml(song.id)}"${duplicateAttr}>
         ${songThumbHtml(song)}
@@ -564,9 +597,44 @@
           ${duplicateBadge}
         </div>
         ${editButton}
+        ${favoriteButton}
         <button type="button" class="song-action add" data-add="${escapeHtml(song.id)}" aria-label="${escapeHtml(duplicateGroupId ? t('duplicatePicker.title') : t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`;
   }
+
+  // Favorites (settings.favoritesEnabled, src/favorites.js) — optimistic
+  // toggle + revert-on-failure, same pattern as flashAdded's add-to-queue
+  // flow. `button` is the specific row's star (desktop tap) or, for a
+  // mobile long-press confirm, the same row's otherwise-hidden star element
+  // (still in the DOM even though CSS hides it below 900px) — reused here so
+  // both paths keep the DOM and state.songsById in sync the same way.
+  async function toggleFavorite(songId, button) {
+    const wasFavorited = button.classList.contains('is-favorited');
+    const nextFavorited = !wasFavorited;
+    const applyState = (favorited) => {
+      button.classList.toggle('is-favorited', favorited);
+      button.setAttribute('aria-label', t(favorited ? 'action.removeFavorite' : 'action.addFavorite'));
+      const song = state.songsById.get(songId);
+      if (song) song.isFavorite = favorited;
+      // renderNowPlaying() derives the bar star's class from this on every
+      // render (not from the button's own class), so it must be kept in
+      // sync here too or the next unrelated render would stomp the toggle.
+      if (state.nowPlaying?.songId === songId) state.nowPlayingFavorite = favorited;
+    };
+    applyState(nextFavorited);
+    try {
+      await api(nextFavorited ? 'POST' : 'DELETE', `/api/favorites/${encodeURIComponent(songId)}`);
+    } catch (err) {
+      applyState(wasFavorited);
+      showToast(err.message);
+    }
+  }
+
+  // Set by attachLongPressFavorite() right before it opens the mobile
+  // confirm modal, so the click that the browser still fires once the held
+  // finger lifts doesn't also queue the song — see that function's own
+  // comment for why a long press doesn't simply preventDefault() instead.
+  let suppressNextClickForSongId = null;
 
   // Tapping anywhere on a row adds it, not just the small "+" button — the
   // button stays as a visual affordance but is no longer the only tappable
@@ -578,12 +646,23 @@
       const li = e.target?.closest?.('.song-item');
       const songId = li?.dataset?.id;
       if (!songId) return;
+      if (suppressNextClickForSongId === songId) {
+        suppressNextClickForSongId = null;
+        return;
+      }
       // Edit-metadata action (downloaded songs only, admin-only — see
       // songItemHtml) takes over the tap instead of the whole-row
       // add-to-queue behavior below.
       if (e.target.closest('[data-edit-metadata]')) {
-        const song = state.lastSongs.find((s) => s.id === songId);
+        const song = state.songsById.get(songId);
         if (song) openEditSongModal(song);
+        return;
+      }
+      // Favorite star (desktop only — see songItemHtml) toggles instantly,
+      // same "takes over the tap" precedence as edit-metadata above.
+      const favoriteButton = e.target.closest('[data-favorite]');
+      if (favoriteButton) {
+        toggleFavorite(songId, favoriteButton);
         return;
       }
       // A collapsed duplicate-group representative opens the version picker
@@ -604,6 +683,97 @@
       } catch (err) {
         showToast(err.message);
       }
+    });
+  }
+
+  const LONG_PRESS_MS = 500;
+  const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+
+  // Mobile-only favorites entry point (settings.favoritesEnabled) — no star
+  // icon on a mobile row (see songItemHtml/styles.css), so a long hold on
+  // the row itself opens a confirm modal instead. Shares each container with
+  // attachAddToQueueHandler above. Deliberately doesn't preventDefault() on
+  // pointerdown to stop the browser's own compatibility click: doing that
+  // unconditionally would also break the normal one-finger-drag-to-scroll
+  // gesture every row participates in, and there's no way to know yet, at
+  // pointerdown time, whether this touch will turn into a long press or a
+  // scroll. Opening the confirm modal is deferred one tick (setTimeout 0)
+  // past pointerup instead, so the browser's own compatibility click (fired
+  // right after pointerup on a real touch device) has already run — and been
+  // caught by attachAddToQueueHandler's suppressNextClickForSongId check —
+  // before the modal exists to accidentally eat that same tap as a
+  // backdrop-dismiss.
+  function attachLongPressFavorite(containerId) {
+    const container = document.getElementById(containerId);
+    let timer = null;
+    let startX = 0;
+    let startY = 0;
+    let longPressLi = null;
+    let fired = false;
+
+    function cancel() {
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    container.addEventListener('pointerdown', (e) => {
+      if (!state.settings.favoritesEnabled || isDesktopLayout()) return;
+      const li = e.target?.closest?.('.song-item');
+      if (!li || e.target.closest('[data-edit-metadata]')) return;
+      if (!li.dataset.id) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      longPressLi = li;
+      fired = false;
+      cancel();
+      timer = setTimeout(() => {
+        fired = true;
+      }, LONG_PRESS_MS);
+    });
+
+    container.addEventListener('pointermove', (e) => {
+      if (!timer) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > LONG_PRESS_MOVE_TOLERANCE_PX) cancel();
+    });
+
+    async function endPress() {
+      cancel();
+      if (!fired || !longPressLi) {
+        fired = false;
+        longPressLi = null;
+        return;
+      }
+      const li = longPressLi;
+      fired = false;
+      longPressLi = null;
+      const songId = li.dataset.id;
+      suppressNextClickForSongId = songId;
+      // Self-expiring: if the browser never actually fires the compatibility
+      // click this was meant to catch (observed to vary across touch
+      // browsers), the flag must not linger and swallow some later,
+      // unrelated tap on the same song.
+      setTimeout(() => {
+        if (suppressNextClickForSongId === songId) suppressNextClickForSongId = null;
+      }, 700);
+      setTimeout(async () => {
+        const button = li.querySelector('[data-favorite]');
+        if (!button) return;
+        const wasFavorited = button.classList.contains('is-favorited');
+        const ok = await confirmDialog(t(wasFavorited ? 'favorites.confirmRemove' : 'favorites.confirmAdd'));
+        if (ok) toggleFavorite(li.dataset.id, button);
+      }, 0);
+    }
+
+    container.addEventListener('pointerup', endPress);
+    container.addEventListener('pointercancel', () => {
+      cancel();
+      fired = false;
+      longPressLi = null;
+    });
+    // Suppresses the native long-press context menu/text-selection UI a
+    // touch browser would otherwise show over a row mid-hold.
+    container.addEventListener('contextmenu', (e) => {
+      if (e.target?.closest?.('.song-item')) e.preventDefault();
     });
   }
 
@@ -654,6 +824,7 @@
 
   function renderSearchResults(rawSongs) {
     state.lastSongs = rawSongs;
+    rememberSongsById(state.songsById, rawSongs);
     // searchFilterState (channels/compilations, see the "Main-search filters"
     // section below) is applied here, not at fetch time, so a guest changing
     // a filter can just re-call renderSearchResults(state.lastSongs) to
@@ -787,6 +958,7 @@
     const section = document.getElementById(`reco-${key}`);
     const list = document.getElementById(`reco-${key}-list`);
     section.hidden = songs.length === 0;
+    rememberSongsById(state.songsById, songs);
     list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
   }
 
@@ -821,12 +993,14 @@
     // Same batch-render as #search-results (SEARCH_RESULTS_BATCH_SIZE) —
     // rendering the whole library (every row's thumbnail firing at once) is
     // exactly what made this crash/hang the app when tried unbatched.
+    rememberSongsById(state.songsById, songs);
     state.browseResultsPending = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker);
     appendBrowseResultsBatch();
   }
 
   function initLibraryBrowse() {
     attachAddToQueueHandler('search-browse-list');
+    attachLongPressFavorite('search-browse-list');
     document.getElementById('search-browse-sort').addEventListener('change', (e) => {
       loadLibraryBrowse(e.target.value);
     });
@@ -884,6 +1058,8 @@
 
     attachAddToQueueHandler('search-results');
     attachAddToQueueHandler('search-recommendations');
+    attachLongPressFavorite('search-results');
+    attachLongPressFavorite('search-recommendations');
 
     attachInfiniteScroll('search-results', 'search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
   }
@@ -1609,11 +1785,13 @@
     const artistEl = document.getElementById('now-playing-bar-artist');
     const skipButton = document.getElementById('skip-button');
     const playPauseButton = document.getElementById('playpause-button');
+    const favoriteButton = document.getElementById('now-playing-favorite-button');
     const song = state.nowPlaying;
 
     document.body.classList.toggle('now-playing-bar-visible', Boolean(song) && state.settings.showNowPlayingBar);
     bar.hidden = !song || !state.settings.showNowPlayingBar;
     skipButton.innerHTML = ICONS.skip;
+    favoriteButton.innerHTML = ICONS.favorite;
     coverButton.disabled = !song || !state.settings.nowPlayingFullscreenEnabled;
 
     updateNowPlayingSeek();
@@ -1623,6 +1801,7 @@
     if (!song) {
       skipButton.disabled = true;
       playPauseButton.disabled = true;
+      favoriteButton.disabled = true;
       document.getElementById('now-playing-bar-identity').innerHTML = '';
       renderNowPlayingFullscreen();
       return;
@@ -1642,12 +1821,42 @@
     playPauseButton.innerHTML = state.paused ? ICONS.play : ICONS.pause;
     playPauseButton.setAttribute('aria-label', t(state.paused ? 'nowPlaying.play' : 'nowPlaying.pause'));
 
+    favoriteButton.disabled = false;
+    favoriteButton.classList.toggle('is-favorited', state.nowPlayingFavorite);
+    favoriteButton.setAttribute('aria-label', t(state.nowPlayingFavorite ? 'action.removeFavorite' : 'action.addFavorite'));
+
     renderNowPlayingFullscreen();
+  }
+
+  // See state.nowPlayingFavorite's own comment — the nowPlaying WS payload
+  // doesn't carry this, so it's fetched separately whenever the playing song
+  // changes. requestToken guards against an older song's fetch resolving
+  // after a newer song has already started (same monotonic-token pattern as
+  // initSearch()'s searchRequestId).
+  let nowPlayingFavoriteRequestToken = 0;
+  async function loadNowPlayingFavoriteState(songId) {
+    const token = ++nowPlayingFavoriteRequestToken;
+    try {
+      const song = await api('GET', `/api/songs/${encodeURIComponent(songId)}`);
+      if (token !== nowPlayingFavoriteRequestToken) return; // superseded by a newer song change
+      state.nowPlayingFavorite = Boolean(song?.isFavorite);
+    } catch {
+      if (token !== nowPlayingFavoriteRequestToken) return;
+      state.nowPlayingFavorite = false; // best-effort — a guest can still favorite it fresh
+    }
+    renderNowPlaying();
+  }
+
+  function updateFavoritesVisibility() {
+    document.getElementById('now-playing-favorite-button').hidden = !state.settings.favoritesEnabled;
   }
 
   function initNowPlaying() {
     document.getElementById('skip-button').addEventListener('click', skipSong);
     document.getElementById('playpause-button').addEventListener('click', togglePause);
+    document.getElementById('now-playing-favorite-button').addEventListener('click', (e) => {
+      if (state.nowPlaying) toggleFavorite(state.nowPlaying.songId, e.currentTarget);
+    });
     document.getElementById('now-playing-cover-button').addEventListener('click', (e) => openNowPlayingFullscreen(e.currentTarget));
   }
 
@@ -2204,6 +2413,7 @@
     try {
       const songs = await api('GET', `/api/artists/${encodeURIComponent(key)}/songs`);
       if (requestId !== catalogueState.requestId) return;
+      rememberSongsById(state.songsById, songs);
       list.innerHTML = collapseDuplicatesForDisplay(songs, state.settings.duplicateVersionPicker).map(songItemHtml).join('');
     } catch (err) {
       if (requestId !== catalogueState.requestId) return;
@@ -2259,6 +2469,7 @@
     strip.addEventListener('pointercancel', stopDragging);
 
     attachAddToQueueHandler('catalogue-song-list');
+    attachLongPressFavorite('catalogue-song-list');
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !catalogueState.open) return;
@@ -2486,6 +2697,7 @@
         updateStatsRowVisibility();
         updateCatalogueVisibility();
         updateSearchFilterVisibility();
+        updateFavoritesVisibility();
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
@@ -2506,6 +2718,15 @@
         // into the same state.playback object renderPlayback() reads from,
         // same reasoning as that handler's own merge.
         state.playback = { ...state.playback, volume: msg.volume, muted: msg.muted };
+        if (songChanged) {
+          nowPlayingFavoriteRequestToken++; // invalidate any in-flight fetch for the previous song
+          if (msg.nowPlaying) {
+            state.nowPlayingFavorite = false; // unknown until the fetch below resolves
+            loadNowPlayingFavoriteState(msg.nowPlaying.songId);
+          } else {
+            state.nowPlayingFavorite = false;
+          }
+        }
         renderPlayback();
         renderNowPlaying();
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
@@ -2715,6 +2936,7 @@
     'allow-remove-own-song-checkbox': 'allowRemoveOwnSong',
     'catalogue-enabled-checkbox': 'catalogueEnabled',
     'search-filters-enabled-checkbox': 'searchFiltersEnabled',
+    'favorites-enabled-checkbox': 'favoritesEnabled',
   };
 
   function updateAdminSettingsPanel() {

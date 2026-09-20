@@ -474,6 +474,11 @@ This is especially valuable if the system later supports multiple singers, duets
 > (`transform:scaleX()`, anchored to each card's own corner) so they land square on screen
 > regardless of the window's real aspect ratio — narrower in scope than fixing the overlay's
 > general non-uniform stretch, since nothing else on it was reported as visibly distorted.
+>
+> **Implemented (2026-09-20, third round):** border still reported as "quite large" — shrank
+> `CORNER_QR_PADDING` further (9px → 4px), leaving the SVG's own spec-required quiet zone
+> (`marginModules`) untouched since that one is load-bearing for real-world scannability, not
+> just cosmetic. Re-verified against the same real Playwright+jsQR decode round-trip test.
 
 ### 2.4.1 Bigger QR code on the intermission screen specifically
 
@@ -546,6 +551,19 @@ Even without lyrics, this provides a useful personal state.
 ### 4.1 Add favorites
 
 Guests should be able to favorite songs for quick access.
+
+> **Implemented (2026-09-20), gated by `settings.favoritesEnabled` (default off, admin
+> opt-in):** global, no-accounts favorites (`src/favorites.js`, `data/favorites.json`),
+> open to every guest like the rest of the search/queue surface. Desktop shows a star on
+> every song row (search results, browse, recommendations, catalogue — one shared change in
+> `songItemHtml`) that toggles instantly; mobile has no per-row star (no room), instead a
+> ~500ms long-press on a row opens an "Add/Remove favorites?" confirm modal (new
+> `attachLongPressFavorite()`, first long-press gesture in this codebase). The now-playing
+> bar gets a 3rd star button to the left of play/pause, kept independent of
+> `restrictPlaybackControlsToAdmin` since favoriting isn't a playback control. No dedicated
+> favorites page — per project-owner follow-up, reuses the existing Browse-tab sort dropdown
+> instead: a 4th "Favorites only" option filters to favorited songs, most-recently-favorited
+> first (`sortSongs()` in `src/server.js`).
 
 ### 4.2 Add recently played
 
@@ -747,6 +765,15 @@ The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metada
 > Yandex -> cover-art enrichment as a fresh download, and the response's `metadataFound`
 > flag drives a distinct toast on both the download and edit flows ("no metadata match
 > found, tap ✎ to fix") instead of a plain success hiding a silent enrichment miss.
+
+> **Bug fixed (2026-09-20):** the ✎ edit button did nothing when tapped from Browse,
+> Recommendations, or the artist catalogue — only the main search-results list actually
+> opened the edit modal. Root cause: the click handler looked the tapped song up in
+> `state.lastSongs`, an array only the main search renderer ever populated; the other three
+> surfaces render the identical row markup (`songItemHtml`) but never touched that array, so
+> the lookup silently failed and the modal never opened. Fixed once for all four surfaces by
+> having every renderer that receives a song array (`public/app.js`) merge it into one shared
+> `id -> song` map (`rememberSongsById`), and pointing the edit lookup at that map instead.
 
 ### 5.6 Browse/find downloaded songs, and reduce filter clutter from one-off downloads
 

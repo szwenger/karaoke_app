@@ -1489,6 +1489,18 @@ main {
   display: none;
 }
 
+/* Same [hidden]-vs-own-display gotcha as #search-filter-toggle above —
+   .icon-button sets its own display. Also desktop-only (see
+   .song-action.favorite's own comment) via the plain, non-[hidden] rule
+   below, outside this override. */
+#now-playing-favorite-button[hidden] {
+  display: none;
+}
+
+#now-playing-favorite-button {
+  display: none;
+}
+
 .search-filter-badge {
   position: absolute;
   top: -0.2rem;
@@ -2258,6 +2270,32 @@ body.is-admin .song-action.edit.admin-only {
   display: inline-flex;
 }
 
+/* Star toggle — shared by the row action button (.song-action.favorite) and
+   the now-playing bar's own button (.icon-button.favorite). Outline by
+   default (fill:none overrides the icon's own stroke-only SVG, no inline
+   fill attribute to fight), filled+accent-colored once favorited. */
+.favorite svg {
+  fill: none;
+  transition: fill 0.15s, color 0.15s;
+}
+
+.favorite.is-favorited svg {
+  fill: currentColor;
+}
+
+.favorite.is-favorited {
+  color: var(--accent);
+}
+
+/* Row star is desktop-only (see CLAUDE.md's 900px breakpoint) — mobile
+   favorites go through the long-press confirm modal instead (see
+   attachLongPressFavorite() in app.js). Not rendered at all when
+   settings.favoritesEnabled is off (songItemHtml), so this only ever hides
+   it on mobile once the feature is on. */
+.song-action.favorite {
+  display: none;
+}
+
 .now-playing-item {
   position: relative;
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
@@ -2830,6 +2868,14 @@ body.now-playing-bar-visible .back-to-top {
      at once (see the handoff's "Behaviour changes" list). ---- */
   .tab-bar {
     display: none;
+  }
+
+  .song-action.favorite {
+    display: inline-flex;
+  }
+
+  #now-playing-favorite-button:not([hidden]) {
+    display: inline-flex;
   }
 
   /* Lets main flex to fill the real remaining viewport height below the

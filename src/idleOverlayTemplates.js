@@ -249,11 +249,13 @@ const QR_MODULE_COLOR = '#20222b';
 const QR_CARD_COLOR = '#f4f2fa';
 const CORNER_QR_SIZE = 152;
 const CORNER_QR_MARGIN = 48;
-// Trimmed from an earlier 14 (2026-09-20 live feedback: "white borders are
-// quite large") — the SVG's own marginModules quiet zone (below) still
-// provides the spec-required blank border on top of this, so this is purely
-// the card's cosmetic outer padding.
-const CORNER_QR_PADDING = 9;
+// Trimmed from an earlier 14, then 9 (2026-09-20 live feedback, twice: "white
+// borders are quite large") — the SVG's own marginModules quiet zone (below)
+// still provides the spec-required blank border on top of this, so this is
+// purely the card's cosmetic outer padding, safe to cut further than the
+// quiet zone itself. Re-verify with the real decode test
+// (test/idleOverlayTemplates.test.js) before ever cutting this again.
+const CORNER_QR_PADDING = 4;
 // Shrunk from an earlier 0.34, then 0.26 (2026-09-20 live feedback, twice:
 // the badge kept scanning unreliably even after the quiet-zone fix below).
 // The 0.26 value was never actually verified against a real decoder — it
