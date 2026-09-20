@@ -1046,6 +1046,16 @@ function createApp(
     // enrichment the ORIGINAL wrong guess had happened to find.
     let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
     if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
+
+    // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+    // best-effort, never-fail contract as the enrichment above. The song's
+    // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+    // only stored once `record` is built, below.
+    let lyricsResult = null;
+    if (settings.getState().lyricsEnabled) {
+      lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+    }
+
     const { recordingId, releaseGroupId, releaseId, ...enrichmentFields } = enrichment || {};
     const tags = { artist, title, album: null, date: null, comment: null, ...enrichmentFields };
 
@@ -1067,6 +1077,7 @@ function createApp(
 
     const effectiveMediaDir = resolveMediaRootForDownloadedPath(newPath, mediaDir);
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
+    if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
     songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
     queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
     res.json({ song: record, metadataFound: Boolean(enrichment) });
