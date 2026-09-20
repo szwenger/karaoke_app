@@ -19,8 +19,9 @@ const { StatsLog, loadStatsLog } = require('../src/statsLog');
 const { CustomModePresets } = require('../src/modePresets');
 const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
 const { Favorites } = require('../src/favorites');
+const { LyricsStore } = require('../src/lyricsStore');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, favorites, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -35,9 +36,11 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
   const sharedFavorites = favorites ?? new Favorites();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedFavorites);
+  const sharedLyrics = lyrics ?? new LyricsStore();
+  const sharedJobProgress = jobProgress ?? new EventEmitter();
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedFavorites, sharedLyrics, sharedJobProgress);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
+  const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, sharedJobProgress, wsOptions);
   server.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
@@ -102,6 +105,41 @@ test('GET /api/songs searches, GET /api/songs/:id looks up a single song', async
 
     const missingRes = await request(baseUrl, 'GET', '/api/songs/nope');
     assert.equal(missingRes.status, 404);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs and GET /api/songs/:id include hasLyrics', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'A', artist: 'X' },
+    { id: 'b', title: 'B', artist: 'Y' },
+  ]);
+  const lyricsPath = path.join(os.tmpdir(), `karaoke-lyrics-route-${Date.now()}.json`);
+  const lyrics = new LyricsStore({ a: { lyrics: 'la la', source: 'lrclib', fetchedAt: 1 } }, lyricsPath);
+  const { server, baseUrl } = await startServer({ songIndex, lyrics });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/songs');
+    assert.deepEqual(res.json().map((s) => [s.id, s.hasLyrics]), [['a', true], ['b', false]]);
+
+    const one = await request(baseUrl, 'GET', '/api/songs/a');
+    assert.equal(one.json().hasLyrics, true);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs/:id/lyrics returns the stored lyrics text, 404 when none stored or the song is unknown', async () => {
+  const songIndex = new SongIndex([{ id: 'a', title: 'A', artist: 'X' }]);
+  const lyrics = new LyricsStore({ a: { lyrics: 'la la la', source: 'lrclib', fetchedAt: 1 } });
+  const { server, baseUrl } = await startServer({ songIndex, lyrics });
+  try {
+    const found = await request(baseUrl, 'GET', '/api/songs/a/lyrics');
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.json(), { lyrics: 'la la la' });
+
+    const noLyrics = await request(baseUrl, 'GET', '/api/songs/b/lyrics');
+    assert.equal(noLyrics.status, 404);
   } finally {
     closeServer(server);
   }
@@ -390,6 +428,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      lyricsEnabled: true,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false, volume: 100, muted: false });
 
@@ -462,10 +501,33 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      lyricsEnabled: true,
     });
 
     ws.close();
     await once(ws, 'close');
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('a jobProgress event broadcasts a matching jobProgress WS message to every connected client', async () => {
+  const { EventEmitter } = require('node:events');
+  const jobProgress = new EventEmitter();
+  const { server, wsUrl } = await startServer({ jobProgress });
+  try {
+    const ws = new WebSocket(wsUrl);
+    await once(ws, 'open');
+    const messages = [];
+    ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
+    await sleep(20); // let the initial queue/playback/settings/nowPlaying snapshot messages land first
+
+    jobProgress.emit('progress', { progressId: 'job-1', step: 'downloading', status: 'active' });
+    await sleep(20);
+
+    const jobMessages = messages.filter((m) => m.type === 'jobProgress');
+    assert.deepEqual(jobMessages, [{ type: 'jobProgress', progressId: 'job-1', step: 'downloading', status: 'active' }]);
+    ws.close();
   } finally {
     closeServer(server);
   }
@@ -1010,6 +1072,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
       favoritesEnabled: false,
+      lyricsEnabled: true,
     };
 
     // GET /api/settings is public.
@@ -1815,6 +1878,83 @@ test('POST /api/library/downloaded-songs/:id/metadata 409s when the target filen
   }
 });
 
+test('POST /api/library/downloaded-songs/:id/metadata: re-fetches lyrics under the renamed song\'s new id', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-edit-meta-'));
+  try {
+    const filePath = path.join(dir, 'karaoke_app-downloads', 'YouTube', 'Old Artist - Old Title.mp4');
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, 'fake video bytes');
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const songIndex = new SongIndex([{ id: 'old-id', title: 'Old Title', artist: 'Old Artist', filePath }]);
+    const lyrics = new LyricsStore();
+    let capturedArtistTitle;
+    const youtubeDeps = {
+      mediaDir: dir,
+      lookupRecording: async () => null,
+      fetchLyrics: async (artist, title) => {
+        capturedArtistTitle = [artist, title];
+        return { lyrics: 'new lyrics', source: 'lrclib' };
+      },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ adminAuth, songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/library/downloaded-songs/old-id/metadata', { artist: 'New Artist', title: 'New Title' }, { token });
+      assert.equal(res.status, 200);
+      assert.deepEqual(capturedArtistTitle, ['New Artist', 'New Title']);
+      const newId = res.json().song.id;
+      assert.equal(lyrics.has(newId), true);
+      assert.equal(lyrics.get(newId).lyrics, 'new lyrics');
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for each real step, in order (renaming last)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-edit-meta-'));
+  try {
+    const filePath = path.join(dir, 'karaoke_app-downloads', 'YouTube', 'Old Artist - Old Title.mp4');
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, 'fake video bytes');
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const songIndex = new SongIndex([{ id: 'old-id', title: 'Old Title', artist: 'Old Artist', filePath }]);
+    const jobProgress = new EventEmitter();
+    const youtubeDeps = {
+      mediaDir: dir,
+      lookupRecording: async (artist, title) => ({ artist, title, album: 'A', date: '2020' }),
+      fetchCoverArt: async () => null,
+      fetchLyrics: async () => ({ lyrics: 'x', source: 'lrclib' }),
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ adminAuth, songIndex, youtubeDeps, jobProgress });
+    try {
+      const seen = [];
+      jobProgress.on('progress', (payload) => seen.push(payload));
+      const res = await request(baseUrl, 'POST', '/api/library/downloaded-songs/old-id/metadata', { artist: 'New Artist', title: 'New Title', progressId: 'job-2' }, { token });
+      assert.equal(res.status, 200);
+      assert.deepEqual(seen.map((p) => `${p.step}:${p.status}`), [
+        'metadata:active', 'metadata:done',
+        'cover:active', 'cover:done',
+        'lyrics:active', 'lyrics:done',
+        'tagging:active', 'tagging:done',
+        'renaming:active', 'renaming:done',
+      ]);
+      assert.ok(seen.every((p) => p.progressId === 'job-2'));
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET /api/songs marks a downloaded song as isDownloaded and a scanned one as not', async () => {
   const songIndex = new SongIndex([
     { id: 'dl-1', title: 'Downloaded Song', artist: 'X', filePath: 'D:\\Karaoke\\karaoke_app-downloads\\YouTube\\X - Downloaded Song.mp4' },
@@ -2176,6 +2316,148 @@ test('POST /api/youtube/download: skips the cover art fetch when enrichment has 
       const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'MILKOVSKYI', title: 'Да или' });
       assert.equal(res.status, 201);
       assert.equal(coverArtCalled, false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: fetches lyrics via the injected fetchLyrics and stores them under the new song id', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const lyrics = new LyricsStore();
+    let capturedArtistTitle;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      lookupYandexTrack: async () => null,
+      fetchLyrics: async (artist, title) => {
+        capturedArtistTitle = [artist, title];
+        return { lyrics: 'la la la', source: 'lrclib' };
+      },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(capturedArtistTitle, ['a-ha', 'Take on Me']);
+      assert.equal(lyrics.has(res.json().song.id), true);
+      assert.equal(lyrics.get(res.json().song.id).lyrics, 'la la la');
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: a lyrics-fetch failure is best-effort, the request still succeeds with no lyrics stored', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const lyrics = new LyricsStore();
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      fetchLyrics: async () => { throw new Error('lyrics provider down'); },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(res.status, 201);
+      assert.equal(lyrics.has(res.json().song.id), false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download: does not fetch lyrics when lyricsEnabled is false', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const settings = new Settings({ lyricsEnabled: false });
+    let called = false;
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async () => null,
+      fetchLyrics: async () => { called = true; return { lyrics: 'x', source: 'lrclib' }; },
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, settings });
+    try {
+      await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.equal(called, false);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download broadcasts jobProgress active/done for each real step, in order, only when a progressId is sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const jobProgress = new EventEmitter();
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async (artist, title) => ({ artist, title, album: 'A', date: '2020' }),
+      fetchCoverArt: async () => null,
+      fetchLyrics: async () => ({ lyrics: 'x', source: 'lrclib' }),
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, jobProgress });
+    try {
+      const seen = [];
+      jobProgress.on('progress', (payload) => seen.push(payload));
+
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me', progressId: 'job-1' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(seen.map((p) => `${p.step}:${p.status}`), [
+        'downloading:active', 'downloading:done',
+        'metadata:active', 'metadata:done',
+        'cover:active', 'cover:done',
+        'lyrics:active', 'lyrics:done',
+        'tagging:active', 'tagging:done',
+      ]);
+      assert.ok(seen.every((p) => p.progressId === 'job-1'));
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download emits no jobProgress events when no progressId is sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const jobProgress = new EventEmitter();
+    const youtubeDeps = { mediaDir: dir, downloadYoutubeVideo: async () => ({ ok: true }), applyMetadataTags: async () => true, probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }) };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, jobProgress });
+    try {
+      const seen = [];
+      jobProgress.on('progress', (payload) => seen.push(payload));
+      await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.deepEqual(seen, []);
     } finally {
       closeServer(server);
     }

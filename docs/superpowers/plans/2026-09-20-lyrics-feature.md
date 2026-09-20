@@ -591,36 +591,51 @@ git commit -m "feat: add lyricsEnabled setting"
 
 ### Task 5: `src/server.js` — wiring, `withHasLyrics`, lazy lyrics route
 
+> **Amended 2026-09-20 (SDD execution, Ruling in progress ledger):** the original text of
+> this task assumed a `Favorites`/`withIsFavorite` feature already existed in `src/server.js`
+> to wrap. That feature (a separate, unrelated task) was never committed to `main` and this
+> worktree branched clean without it, so `require('./favorites')` etc. would fail outright.
+> Rewritten below against this worktree's actual current `src/server.js` — `hasLyrics` is
+> added as its own independent enrichment step, not layered on `withIsFavorite`. No
+> `/api/favorites` route exists here either, so that call site is dropped.
+
 **Files:**
-- Modify: `src/server.js:24` (requires), `:233-247` (`createApp` signature + `youtubeDeps` destructure), `:467-469` (near `withIsFavorite`), `:471-617` (apply `withHasLyrics` at every `withIsFavorite` call site + new route), `:1465-1520`/`:1582` (`main()`)
-- Modify: `test/server.test.js:10-45` (`startServer()` helper)
+- Modify: `src/server.js` — requires (~line 23, after the `DownloadedVideoIds` require),
+  `createApp` signature (~line 244, after the `downloadedVideos` param) + `youtubeDeps`
+  destructure (~line 255, after `lookupYandexTrack`), 4 route handlers (`GET /api/songs`
+  ~454-461, `GET /api/songs/recommendations` ~500-505, `GET /api/songs/:id` ~507-511,
+  `GET /api/artists/:key/songs` ~571-575), new route after `GET /api/songs/:id/thumbnail`
+  (~549), `main()` (~line 1472, after `downloadedVideos` is loaded; ~line 1539, the
+  `createApp(...)` call).
+- Modify: `test/server.test.js` — requires (~line 20, after `DownloadedVideoIds`),
+  `startServer()` helper (~line 22-43), new tests after the test at line 82
+  (`'GET /api/songs searches, GET /api/songs/:id looks up a single song'`).
 
 **Interfaces:**
 - Consumes: `LyricsStore` (Task 3), `fetchLyrics` (Tasks 1–2).
-- Produces: `createApp(...)`'s new trailing `lyrics = new LyricsStore()` param; `withHasLyrics(songs)`; `GET /api/songs/:id/lyrics`; `hasLyrics` on every song record `withIsFavorite` already touches.
+- Produces: `createApp(...)`'s new trailing `lyrics = new LyricsStore()` param; `withHasLyrics(songs)`; `GET /api/songs/:id/lyrics`; `hasLyrics` on every song record returned by the 4 routes listed above.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `test/server.test.js`, add the `LyricsStore` require after the existing `Favorites` require (line 21):
+In `test/server.test.js`, add the `LyricsStore` require after the existing `DownloadedVideoIds` require:
 
 ```js
-const { Favorites } = require('../src/favorites');
+const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
 const { LyricsStore } = require('../src/lyricsStore');
 ```
 
-Update `startServer()` (lines 23–44) to accept and share a `lyrics` option, passed as `createApp`'s new trailing argument:
+Update `startServer()` to accept and share a `lyrics` option, passed as `createApp`'s new trailing argument:
 
 ```js
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, favorites, lyrics, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, lyrics, wsOptions } = {}) {
   queue = queue ?? new Queue();
   const sharedSongIndex = songIndex ?? new SongIndex();
   const sharedPlayback = playback ?? new PlaybackController(null);
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
-  const sharedFavorites = favorites ?? new Favorites();
   const sharedLyrics = lyrics ?? new LyricsStore();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedFavorites, sharedLyrics);
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedLyrics);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -630,10 +645,10 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
 }
 ```
 
-Add new tests (near the existing favorites tests, after line 218's `GET /api/favorites` test):
+Add new tests right after the test ending at line 106 (`'GET /api/songs searches, GET /api/songs/:id looks up a single song'`):
 
 ```js
-test('GET /api/songs includes hasLyrics wherever isFavorite already appears', async () => {
+test('GET /api/songs and GET /api/songs/:id include hasLyrics', async () => {
   const songIndex = new SongIndex([
     { id: 'a', title: 'A', artist: 'X' },
     { id: 'b', title: 'B', artist: 'Y' },
@@ -676,15 +691,15 @@ Expected: FAIL — `createApp is not a function` style error (too many/unexpecte
 
 - [ ] **Step 3: Implement**
 
-In `src/server.js`, add the require after line 24's `Favorites` require:
+In `src/server.js`, add the requires after the `DownloadedVideoIds` require:
 
 ```js
-const { Favorites } = require('./favorites');
+const { DownloadedVideoIds } = require('./downloadedVideoIds');
 const { LyricsStore } = require('./lyricsStore');
 const { fetchLyrics } = require('./lyrics');
 ```
 
-Update `createApp`'s signature (line 233-247), adding a trailing `lyrics` param:
+Update `createApp`'s signature, adding a trailing `lyrics` param after `downloadedVideos`:
 
 ```js
 function createApp(
@@ -700,7 +715,6 @@ function createApp(
   statsLog = new StatsLog(),
   modePresets = new CustomModePresets(),
   downloadedVideos = new DownloadedVideoIds(),
-  favorites = new Favorites(),
   lyrics = new LyricsStore(),
 ) {
 ```
@@ -712,10 +726,10 @@ Add `fetchLyrics` to the `youtubeDeps` destructure (after `lookupYandexTrack: lo
     fetchLyrics: fetchLyricsImpl = fetchLyrics,
 ```
 
-Add `withHasLyrics` right after `withIsFavorite` (~line 469):
+Add `withHasLyrics` as a standalone helper, defined anywhere near the other route helpers (e.g. right before the `GET /api/songs` route):
 
 ```js
-  // hasLyrics rides alongside isFavorite/isDownloaded on every song record —
+  // hasLyrics rides alongside isDownloaded/hasThumbnail on every song record —
   // same "just send it, the flag gates the frontend" convention (settings.lyricsEnabled
   // gates whether the fullscreen button renders, not this field).
   function withHasLyrics(songs) {
@@ -723,26 +737,23 @@ Add `withHasLyrics` right after `withIsFavorite` (~line 469):
   }
 ```
 
-Wrap every existing `withIsFavorite(...)` call with `withHasLyrics(...)`:
+Apply it at these 4 existing route handlers — each keeps its current logic, just wrapped:
 
 ```js
-  // GET /api/songs (~line 477)
-  res.json(withHasLyrics(withIsFavorite(results)).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+  // GET /api/songs — current body: res.json(results.map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+  res.json(withHasLyrics(results).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
 
-  // GET /api/favorites (~line 486)
-  res.json(withHasLyrics(withIsFavorite(songs)).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+  // GET /api/songs/recommendations — current body: res.json({ hot, bestOfAllTime, random });
+  res.json({ hot: withHasLyrics(hot), bestOfAllTime: withHasLyrics(bestOfAllTime), random: withHasLyrics(random) });
 
-  // GET /api/songs/recommendations (~line 542)
-  res.json({ hot: withHasLyrics(withIsFavorite(hot)), bestOfAllTime: withHasLyrics(withIsFavorite(bestOfAllTime)), random: withHasLyrics(withIsFavorite(random)) });
+  // GET /api/songs/:id — current body: res.json(song);
+  res.json(withHasLyrics([song])[0]);
 
-  // GET /api/songs/:id (~line 552)
-  res.json({ ...withHasLyrics(withIsFavorite([song]))[0], isDownloaded: isDownloadedSongPath(song.filePath) });
-
-  // GET /api/artists/:key/songs (~line 616)
-  res.json(withHasLyrics(withIsFavorite(songs)));
+  // GET /api/artists/:key/songs — current body: res.json(songs);
+  res.json(withHasLyrics(songs));
 ```
 
-Add the new lazy route right after `GET /api/songs/:id/thumbnail` (~line 591, before the `GET /api/songs/:id/duplicates` route):
+Add the new lazy route right after `GET /api/songs/:id/thumbnail`, before the `GET /api/songs/:id/duplicates` route:
 
 ```js
   // Lazy, same convention as the thumbnail route above — lyrics text is
@@ -755,17 +766,17 @@ Add the new lazy route right after `GET /api/songs/:id/thumbnail` (~line 591, be
   });
 ```
 
-In `main()`, after `const favorites = await Favorites.load();` (line 1515):
+In `main()`, after `const downloadedVideos = await DownloadedVideoIds.load();`:
 
 ```js
-  const favorites = await Favorites.load();
+  const downloadedVideos = await DownloadedVideoIds.load();
   const lyrics = await LyricsStore.load();
 ```
 
-And add `lyrics` as the trailing argument to the `createApp(...)` call (line 1582):
+And add `lyrics` as the trailing argument to the `createApp(...)` call in `main()`:
 
 ```js
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, favorites, lyrics);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, lyrics);
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**

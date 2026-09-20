@@ -903,6 +903,14 @@ button.settings-row {
   z-index: 20;
 }
 
+/* #lyrics-panel is opened from the lyrics button inside .np-fs (the
+   fullscreen now-playing view, z-index: 30) - without its own override it
+   inherited .modal-overlay's z-index: 10 and rendered behind that opaque
+   fullscreen view instead of on top of it. */
+#lyrics-panel {
+  z-index: 40;
+}
+
 .modal-overlay[hidden] {
   display: none;
 }
@@ -935,6 +943,14 @@ button.settings-row {
   margin: 0 0 1.1rem;
   font-size: 0.8rem;
   color: var(--text-dim);
+}
+
+.lyrics-panel-text {
+  white-space: pre-wrap;
+  max-height: 60vh;
+  overflow-y: auto;
+  font-family: "Manrope", sans-serif;
+  line-height: 1.6;
 }
 
 /* Scoped to .pin-real-input specifically (not a bare "input" tag selector) -
@@ -1671,6 +1687,40 @@ main {
    only after Download is pressed. */
 .modal-progress-note[hidden] {
   display: none;
+}
+
+.progress-steps {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.progress-steps[hidden] {
+  display: none;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-dim, #8d8373);
+}
+
+.progress-step-done {
+  color: var(--text, inherit);
+}
+
+.progress-step-pending {
+  opacity: 0.5;
+}
+
+.progress-step .spinner {
+  width: 0.9rem;
+  height: 0.9rem;
 }
 
 .youtube-search-prompt:active {
@@ -3897,6 +3947,27 @@ body.np-fs-open {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.np-fs-lyrics-button {
+  width: 3.1rem;
+  height: 3.1rem;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3efe6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin: 0.75rem auto 0;
+}
+
+/* .np-fs-lyrics-button sets its own `display: flex` — same
+   [hidden]-vs-own-display gotcha noted in CLAUDE.md (author CSS beats the
+   UA [hidden] rule unless we override it back here). */
+#np-fs-lyrics-button[hidden] {
+  display: none;
 }
 
 @keyframes np-fs-fade-in {
