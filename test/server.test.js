@@ -18,8 +18,9 @@ const { Settings } = require('../src/settings');
 const { StatsLog, loadStatsLog } = require('../src/statsLog');
 const { CustomModePresets } = require('../src/modePresets');
 const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
+const { Favorites } = require('../src/favorites');
 
-async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, wsOptions } = {}) {
+async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, favorites, wsOptions } = {}) {
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
@@ -33,7 +34,8 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
   const sharedStatsLog = statsLog ?? new StatsLog();
-  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos);
+  const sharedFavorites = favorites ?? new Favorites();
+  const app = createApp(queue, sharedSongIndex, sharedPlayback, adminAuth, hostInfo, sharedSettings, sharedOrchestrator, ensureThumbnail, youtubeDeps, sharedStatsLog, modePresets, downloadedVideos, sharedFavorites);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, sharedSongIndex, sharedPlayback, sharedSettings, sharedOrchestrator, wsOptions);
   server.listen(0);
@@ -150,6 +152,66 @@ test('GET /api/songs with an unrecognized or missing sort leaves the existing or
   try {
     const res = await request(baseUrl, 'GET', '/api/songs?sort=bogus');
     assert.deepEqual(res.json().map((s) => s.id), ['a', 'b']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/songs includes isFavorite, and GET /api/songs?sort=favorites filters to favorited songs, most-recently-favorited first', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'A', artist: 'X' },
+    { id: 'b', title: 'B', artist: 'Y' },
+    { id: 'c', title: 'C', artist: 'Z' },
+  ]);
+  const favorites = new Favorites({ a: 100, c: 300 });
+  const { server, baseUrl } = await startServer({ songIndex, favorites });
+  try {
+    const all = await request(baseUrl, 'GET', '/api/songs');
+    assert.deepEqual(
+      all.json().map((s) => [s.id, s.isFavorite]),
+      [['a', true], ['b', false], ['c', true]],
+    );
+
+    const favOnly = await request(baseUrl, 'GET', '/api/songs?sort=favorites');
+    assert.deepEqual(favOnly.json().map((s) => s.id), ['c', 'a']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('POST/DELETE /api/favorites/:songId add/remove a favorite, both 404 for an unknown song id', async () => {
+  const songIndex = new SongIndex([{ id: 'a', title: 'A', artist: 'X' }]);
+  const favorites = new Favorites({}, path.join(os.tmpdir(), `karaoke-favorites-route-${Date.now()}.json`));
+  const { server, baseUrl } = await startServer({ songIndex, favorites });
+  try {
+    const missing = await request(baseUrl, 'POST', '/api/favorites/nope');
+    assert.equal(missing.status, 404);
+
+    const added = await request(baseUrl, 'POST', '/api/favorites/a');
+    assert.equal(added.status, 200);
+    assert.equal((await request(baseUrl, 'GET', '/api/songs')).json()[0].isFavorite, true);
+
+    const removedMissing = await request(baseUrl, 'DELETE', '/api/favorites/nope');
+    assert.equal(removedMissing.status, 404);
+
+    const removed = await request(baseUrl, 'DELETE', '/api/favorites/a');
+    assert.equal(removed.status, 200);
+    assert.equal((await request(baseUrl, 'GET', '/api/songs')).json()[0].isFavorite, false);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('GET /api/favorites returns resolved favorited song records, most-recently-favorited first', async () => {
+  const songIndex = new SongIndex([
+    { id: 'a', title: 'A', artist: 'X' },
+    { id: 'b', title: 'B', artist: 'Y' },
+  ]);
+  const favorites = new Favorites({ a: 100, b: 200 });
+  const { server, baseUrl } = await startServer({ songIndex, favorites });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/favorites');
+    assert.deepEqual(res.json().map((s) => s.id), ['b', 'a']);
   } finally {
     closeServer(server);
   }
@@ -327,6 +389,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      favoritesEnabled: false,
     });
     assert.deepEqual(inbox.messages[3], { type: 'nowPlaying', nowPlaying: null, paused: false, volume: 100, muted: false });
 
@@ -398,6 +461,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      favoritesEnabled: false,
     });
 
     ws.close();
@@ -945,6 +1009,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       queueOrderMode: 'fifo',
       restrictPlaybackSlidersToAdmin: true,
       showJoinQrDuringPlayback: false,
+      favoritesEnabled: false,
     };
 
     // GET /api/settings is public.

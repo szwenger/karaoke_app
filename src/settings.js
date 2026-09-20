@@ -247,6 +247,11 @@ const DEFAULTS = {
   // performances, so it defaults off like every other opt-in reveal flag in
   // this file, e.g. showRecommendations/catalogueEnabled above.
   showJoinQrDuringPlayback: false,
+  // Global (no accounts) favorites — a star on every song row plus a
+  // "Favorites only" Browse sort (src/favorites.js). New UI surface added to
+  // every row for every guest, so it defaults off/admin opt-in, same shape
+  // as catalogueEnabled/searchFiltersEnabled above.
+  favoritesEnabled: false,
 };
 
 const VALIDATORS = {
@@ -290,6 +295,7 @@ const VALIDATORS = {
   queueOrderMode: (v) => v === 'fifo' || v === 'round-robin',
   restrictPlaybackSlidersToAdmin: (v) => typeof v === 'boolean',
   showJoinQrDuringPlayback: (v) => typeof v === 'boolean',
+  favoritesEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {

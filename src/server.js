@@ -21,6 +21,7 @@ const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
 const { DownloadedVideoIds } = require('./downloadedVideoIds');
+const { Favorites } = require('./favorites');
 const { buildIdleScreen } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
@@ -242,6 +243,7 @@ function createApp(
   statsLog = new StatsLog(),
   modePresets = new CustomModePresets(),
   downloadedVideos = new DownloadedVideoIds(),
+  favorites = new Favorites(),
 ) {
   // All overridable for tests (same injectable-trailing-param convention as
   // `ensureThumbnail` above) — `mediaDir` defaults to the same env var
@@ -441,6 +443,9 @@ function createApp(
   // alone. alphabetical is the frontend's default (2026-09-20 follow-up —
   // browsing no longer requires picking a sort first), by title rather than
   // artist since that's the song list's own primary/left-most label.
+  // 'favorites' FILTERS down to only favorited songs (unlike the other three,
+  // which just reorder) — most-recently-favorited first, per
+  // favorites.ids()'s own ordering (see src/favorites.js).
   function sortSongs(songs, sort) {
     if (sort === 'alphabetical') return [...songs].sort((a, b) => a.title.localeCompare(b.title));
     if (sort === 'recent') return [...songs].sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
@@ -448,7 +453,19 @@ function createApp(
       const counts = new Map(statsLog.getTopSongs({ windowDays: null, limit: Infinity }).map((s) => [s.songId, s.count]));
       return [...songs].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
     }
+    if (sort === 'favorites') {
+      const order = new Map(favorites.ids().map((id, i) => [id, i]));
+      return songs.filter((s) => order.has(s.id)).sort((a, b) => order.get(a.id) - order.get(b.id));
+    }
     return songs;
+  }
+
+  // isFavorite lets the frontend show every row's star as filled without a
+  // separate round trip (settings.favoritesEnabled gates the star UI itself,
+  // not this field — same "just send it, the flag gates the frontend"
+  // convention as isDownloaded below).
+  function withIsFavorite(songs) {
+    return songs.map((song) => ({ ...song, isFavorite: favorites.has(song.id) }));
   }
 
   app.get('/api/songs', (req, res) => {
@@ -457,8 +474,29 @@ function createApp(
     // songs this app itself downloaded (see POST
     // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
     // sent to every client the same as hasThumbnail/isCompilation already are.
-    res.json(results.map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+    res.json(withIsFavorite(results).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
   });
+
+  // Favorites (settings.favoritesEnabled) — global, no accounts (see
+  // CLAUDE.md's "Explicitly out of scope"), open to every guest like the
+  // rest of the queue/search surface; the setting only gates whether the
+  // frontend shows the star UI at all, same convention as searchFiltersEnabled.
+  app.get('/api/favorites', (req, res) => {
+    const songs = favorites.ids().map((id) => songIndex.getById(id)).filter(Boolean);
+    res.json(withIsFavorite(songs).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+  });
+
+  app.post('/api/favorites/:songId', asyncRoute(async (req, res) => {
+    if (!songIndex.getById(req.params.songId)) return res.status(404).json({ error: 'not found' });
+    await favorites.add(req.params.songId);
+    res.json({ ok: true });
+  }));
+
+  app.delete('/api/favorites/:songId', asyncRoute(async (req, res) => {
+    const removed = await favorites.remove(req.params.songId);
+    if (!removed) return res.status(404).json({ error: 'not found' });
+    res.json({ ok: true });
+  }));
 
   // Main-search filters (settings.searchFiltersEnabled — see CLAUDE.md's
   // "Next up" #2 and public/app.js's filterSongsForDisplay). Public and
@@ -501,13 +539,17 @@ function createApp(
     const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true }), songIndex, RECOMMENDATION_LIMIT);
     const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
-    res.json({ hot, bestOfAllTime, random });
+    res.json({ hot: withIsFavorite(hot), bestOfAllTime: withIsFavorite(bestOfAllTime), random: withIsFavorite(random) });
   });
 
+  // isFavorite lets the now-playing bar star bootstrap its correct state for
+  // a song that arrived via the 'nowPlaying' WS broadcast rather than a
+  // rendered list (see loadNowPlayingFavoriteState() in public/app.js) —
+  // same withIsFavorite()/isDownloadedSongPath() pair as GET /api/songs.
   app.get('/api/songs/:id', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
-    res.json(song);
+    res.json({ ...withIsFavorite([song])[0], isDownloaded: isDownloadedSongPath(song.filePath) });
   });
 
   // Caps concurrent lazy thumbnail extractions across simultaneous requests
@@ -571,7 +613,7 @@ function createApp(
   app.get('/api/artists/:key/songs', (req, res) => {
     const songs = songIndex.getArtistSongs(req.params.key);
     if (!songs) return res.status(404).json({ error: 'not found' });
-    res.json(songs);
+    res.json(withIsFavorite(songs));
   });
 
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
@@ -1470,6 +1512,7 @@ async function main() {
   });
   const modePresets = await CustomModePresets.load();
   const downloadedVideos = await DownloadedVideoIds.load();
+  const favorites = await Favorites.load();
   const hostInfo = await buildHostInfo(platform, PORT, adminAuth, {
     ssid: config.wifiSsid,
     password: config.wifiPassword,
@@ -1536,7 +1579,7 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, favorites);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
 

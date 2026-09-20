@@ -19,6 +19,7 @@ const {
   deriveFileDisplayName,
   artistLabel,
   filterArtists,
+  rememberSongsById,
 } = require('../public/app.js');
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
@@ -120,6 +121,16 @@ test('collapseDuplicatesForDisplay keeps one representative per duplicate group,
   ];
   assert.deepEqual(collapseDuplicatesForDisplay(songs, true).map((s) => s.id), ['a', 'b', 'd']);
   assert.deepEqual(collapseDuplicatesForDisplay(songs, false).map((s) => s.id), ['a', 'b', 'c', 'd']);
+});
+
+test('rememberSongsById merges each call\'s songs into the same id->song map, across repeated calls from different sources', () => {
+  const map = new Map();
+  rememberSongsById(map, [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]);
+  rememberSongsById(map, [{ id: 'c', title: 'C' }]);
+  assert.equal(map.size, 3);
+  assert.equal(map.get('a').title, 'A');
+  assert.equal(map.get('b').title, 'B');
+  assert.equal(map.get('c').title, 'C');
 });
 
 test('filterSongsForDisplay drops hidden channels and/or compilations, and is a no-op when neither filter is active', () => {

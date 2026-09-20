@@ -403,6 +403,13 @@
         </label>
         <label class="switch-row">
           <div class="option-copy">
+            <span data-i18n="settings.favoritesEnabled">Favorites</span>
+            <span class="option-hint" data-i18n="settings.favoritesEnabledHint">Star icon on every song (desktop) or long-press to favorite (mobile), plus a "Favorites only" option in Browse</span>
+          </div>
+          <input type="checkbox" id="favorites-enabled-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
             <span data-i18n="settings.russianTransliterationSearch">Cyrillic-aware search</span>
             <span class="option-hint" data-i18n="settings.russianTransliterationSearchHint">e.g. "Lazarev" also finds "Лазарев"</span>
           </div>
@@ -878,6 +885,7 @@
             <option value="alphabetical" data-i18n="browse.sortAlphabetical">Alphabetical</option>
             <option value="recent" data-i18n="browse.sortRecent">Recently added</option>
             <option value="mostPlayed" data-i18n="browse.sortMostPlayed">Most played</option>
+            <option value="favorites" data-i18n="browse.sortFavorites">Favorites only</option>
           </select>
         </div>
         <ul id="search-browse-list" class="song-list"></ul>
@@ -975,6 +983,11 @@
       <div id="now-playing-bar-artist" class="now-playing-bar-artist"></div>
       <div id="now-playing-bar-identity"></div>
     </div>
+    <!-- Not inside .now-playing-bar-controls/playback-controls-only on
+         purpose: favoriting isn't a playback control, so it must stay
+         visible even when an admin restricts play/pause/skip to admin-only
+         (settings.restrictPlaybackControlsToAdmin) — see updateFavoritesVisibility(). -->
+    <button type="button" id="now-playing-favorite-button" class="icon-button favorite" data-i18n-aria-label="action.addFavorite" aria-label="Add to favorites" hidden></button>
     <div class="now-playing-bar-controls playback-controls-only">
       <button type="button" id="playpause-button" class="icon-button" data-i18n-aria-label="nowPlaying.pause" aria-label="Pause"></button>
       <button type="button" id="skip-button" class="icon-button" data-i18n-aria-label="nowPlaying.skip" aria-label="Skip" disabled></button>
