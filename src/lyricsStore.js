@@ -4,7 +4,7 @@ const { log } = require('./log');
 
 // { [songId]: { lyrics: string, source: 'lrclib' | 'genius', fetchedAt: number } }
 // Same load-at-boot/save-on-every-change, /data (not disposable) convention
-// as src/favorites.js/src/downloadedVideoIds.js/src/modePresets.js.
+// as src/downloadedVideoIds.js/src/modePresets.js.
 const DEFAULT_LYRICS_PATH = path.join(__dirname, '..', 'data', 'lyrics.json');
 
 async function loadLyrics(lyricsPath = DEFAULT_LYRICS_PATH) {
