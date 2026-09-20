@@ -236,6 +236,21 @@
     }));
   }
 
+  // Code-accurate step order (see docs/superpowers/specs/2026-09-20-lyrics-design.md's
+  // Global Constraints — the routes have no separate merge phase, and the
+  // edit-metadata route renames the file after tagging, not before).
+  const DOWNLOAD_PROGRESS_STEPS = ['downloading', 'metadata', 'cover', 'lyrics', 'tagging'];
+  const EDIT_PROGRESS_STEPS = ['metadata', 'cover', 'lyrics', 'tagging', 'renaming'];
+
+  const PROGRESS_STEP_LABEL_KEYS = {
+    downloading: 'youtube.progressDownloading',
+    metadata: 'youtube.progressMetadata',
+    cover: 'youtube.progressCover',
+    lyrics: 'youtube.progressLyrics',
+    tagging: 'youtube.progressTagging',
+    renaming: 'youtube.progressRenaming',
+  };
+
   // ---- Browser-only code below; skipped entirely under node:test ----
 
   if (typeof document === 'undefined') {
@@ -551,6 +566,28 @@
     if (s.showSearchResultChannel && song.channel) parts.push(`<span class="song-details-channel">${escapeHtml(song.channel)}</span>`);
     if (showDurationDetail(song)) parts.push(`<span class="song-details-duration">${formatDuration(song.duration)}</span>`);
     return parts.length ? `<div class="song-details">${parts.join('<span aria-hidden="true"> · </span>')}</div>` : '';
+  }
+
+  function renderProgressStepsHtml(steps) {
+    return steps.map(({ key, state }) => `
+      <li class="progress-step progress-step-${state}">
+        ${state === 'active' ? '<span class="spinner"></span>' : state === 'done' ? ICONS.added : ''}
+        <span>${escapeHtml(t(PROGRESS_STEP_LABEL_KEYS[key]))}</span>
+      </li>`).join('');
+  }
+
+  // Renders `stepKeys` into `listEl` from the jobProgress events seen so far
+  // for one in-flight request. Returns a handler to pass to a jobProgress WS
+  // listener; `doneSteps` accumulates as 'done' events arrive.
+  function createProgressRenderer(listEl, stepKeys) {
+    const doneSteps = [];
+    listEl.innerHTML = renderProgressStepsHtml(buildProgressSteps(stepKeys, null, doneSteps));
+    listEl.hidden = false;
+    return (msg) => {
+      if (msg.status === 'done') doneSteps.push(msg.step);
+      const activeStep = msg.status === 'active' ? msg.step : null;
+      listEl.innerHTML = renderProgressStepsHtml(buildProgressSteps(stepKeys, activeStep, doneSteps));
+    };
   }
 
   // Shared markup for a song row with an "add" action — used by both real
@@ -1138,6 +1175,12 @@
     });
   }
 
+  // Only one of the download/edit-metadata modals can be submitting at a
+  // time (they're mutually exclusive modals) — a single active handler is
+  // enough, no need for a Map keyed by progressId.
+  let activeProgressId = null;
+  let activeProgressHandler = null;
+
   function openYoutubeConfirmModal(result) {
     const modal = document.getElementById('youtube-confirm-modal');
     const thumb = document.getElementById('youtube-confirm-thumb');
@@ -1240,7 +1283,9 @@
       error.hidden = true;
       freezeWidth(downloadButton);
       downloadLabel.textContent = t('youtube.downloading');
-      progressNote.hidden = false;
+      const progressId = crypto.randomUUID();
+      activeProgressId = progressId;
+      activeProgressHandler = createProgressRenderer(progressNote, DOWNLOAD_PROGRESS_STEPS);
       activeDownloadController = new AbortController();
       try {
         const profile = loadAccountProfile();
@@ -1255,6 +1300,7 @@
             addedBy: profile.name || null,
             avatar: profile.avatar,
             deviceId: getDeviceId(),
+            progressId,
           },
           { signal: activeDownloadController.signal },
         );
@@ -1277,6 +1323,10 @@
         releaseWidth(downloadButton);
       } finally {
         activeDownloadController = null;
+        if (activeProgressId === progressId) {
+          activeProgressId = null;
+          activeProgressHandler = null;
+        }
       }
     }
 
@@ -1306,6 +1356,7 @@
     error.hidden = true;
     saveButton.disabled = false;
     modal.hidden = false;
+    document.getElementById('edit-song-progress').hidden = true;
 
     async function save() {
       const artist = artistInput.value.trim();
@@ -1317,8 +1368,12 @@
       }
       saveButton.disabled = true;
       error.hidden = true;
+      const progressId = crypto.randomUUID();
+      activeProgressId = progressId;
+      const progressEl = document.getElementById('edit-song-progress');
+      activeProgressHandler = createProgressRenderer(progressEl, EDIT_PROGRESS_STEPS);
       try {
-        const editResponse = await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title });
+        const editResponse = await api('POST', `/api/library/downloaded-songs/${encodeURIComponent(song.id)}/metadata`, { artist, title, progressId });
         modal.hidden = true;
         showToast(t(editResponse.metadataFound === false ? 'toast.metadataUpdatedNoMatch' : 'toast.metadataUpdated'));
         // The song's id changed server-side (a renamed file gets a new id,
@@ -1332,6 +1387,11 @@
         error.hidden = false;
       } finally {
         saveButton.disabled = false;
+        progressEl.hidden = true;
+        if (activeProgressId === progressId) {
+          activeProgressId = null;
+          activeProgressHandler = null;
+        }
       }
     }
 
@@ -2583,6 +2643,8 @@
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
         updateQueueEtaUi();
         if (songChanged && msg.nowPlaying) refreshRecommendationsIfVisible();
+      } else if (msg.type === 'jobProgress') {
+        if (activeProgressHandler && msg.progressId === activeProgressId) activeProgressHandler(msg);
       }
     });
 
