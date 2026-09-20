@@ -283,6 +283,11 @@
       queueOrderMode: 'fifo',
     },
     nowPlaying: null,
+    // Fetched via GET /api/songs/:id on every real song change — see
+    // loadNowPlayingSongMeta(). false until that fetch resolves, and reset
+    // to false immediately on any song change so a stale true doesn't
+    // flash the lyrics button before the new song's fetch resolves.
+    nowPlayingHasLyrics: false,
     paused: false,
     // Total song count, learned via one refreshLibrarySize() call at init and
     // kept in sync after a successful YouTube download — null until that
@@ -1803,12 +1808,37 @@
     return rowsHtml + singerIdentityHtml(song);
   }
 
+  // GET /api/songs/:id carries hasLyrics (Task 5), which the 'nowPlaying' WS
+  // payload itself doesn't (it's built by PlaybackOrchestrator, which has no
+  // LyricsStore access) — so fetch it separately on every real song change.
+  // requestToken guards against an older song's fetch resolving after a
+  // newer song has already started (same monotonic-token pattern as
+  // initSearch()'s searchRequestId).
+  let nowPlayingSongMetaRequestToken = 0;
+  async function loadNowPlayingSongMeta(songId) {
+    const token = ++nowPlayingSongMetaRequestToken;
+    try {
+      const song = await api('GET', `/api/songs/${encodeURIComponent(songId)}`);
+      if (token !== nowPlayingSongMetaRequestToken) return; // superseded by a newer song change
+      state.nowPlayingHasLyrics = Boolean(song?.hasLyrics);
+    } catch {
+      if (token !== nowPlayingSongMetaRequestToken) return;
+      state.nowPlayingHasLyrics = false; // best-effort — worst case the button stays hidden
+    }
+    updateLyricsVisibility();
+  }
+
+  function updateLyricsVisibility() {
+    document.getElementById('np-fs-lyrics-button').hidden = !state.settings.lyricsEnabled || !state.nowPlayingHasLyrics;
+  }
+
   function renderNowPlayingFullscreenContent() {
     const song = state.nowPlaying;
     if (!song) return;
     document.getElementById('np-fs-title').textContent = song.title;
     document.getElementById('np-fs-artist').textContent = song.artist || '';
     document.getElementById('np-fs-meta').innerHTML = renderNowPlayingFullscreenMeta(song);
+    updateLyricsVisibility();
 
     const showThumb = song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally();
     document.getElementById('np-fs-cover-front').classList.toggle('no-thumb', !showThumb);
@@ -1903,6 +1933,29 @@
     setTimeout(finish, 300);
   }
 
+  async function openLyricsPanel() {
+    if (!state.nowPlaying) return;
+    const panel = document.getElementById('lyrics-panel');
+    const textEl = document.getElementById('lyrics-panel-text');
+    textEl.textContent = '';
+    panel.hidden = false;
+    try {
+      const { lyrics } = await api('GET', `/api/songs/${encodeURIComponent(state.nowPlaying.songId)}/lyrics`);
+      textEl.textContent = lyrics;
+    } catch (err) {
+      panel.hidden = true;
+      showToast(err.message);
+    }
+  }
+
+  function closeLyricsPanel() {
+    document.getElementById('lyrics-panel').hidden = true;
+  }
+
+  function initLyricsPanel() {
+    document.getElementById('lyrics-panel-close').addEventListener('click', closeLyricsPanel);
+  }
+
   function toggleNowPlayingFlip() {
     npFsFlipped = !npFsFlipped;
     document.getElementById('np-fs-cover').classList.toggle('np-fs-cover-flipped', npFsFlipped);
@@ -1913,6 +1966,7 @@
     document.getElementById('np-fs-flip-button').addEventListener('click', toggleNowPlayingFlip);
     document.getElementById('np-fs-playpause-button').addEventListener('click', togglePause);
     document.getElementById('np-fs-skip-button').addEventListener('click', skipSong);
+    document.getElementById('np-fs-lyrics-button').addEventListener('click', openLyricsPanel);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && npFsOpen) closeNowPlayingFullscreen();
     });
@@ -2486,6 +2540,7 @@
         updateStatsRowVisibility();
         updateCatalogueVisibility();
         updateSearchFilterVisibility();
+        updateLyricsVisibility();
         maybeOpenModesAtStartup();
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
@@ -2500,6 +2555,11 @@
           pauseStartedAt = null;
         }
         state.nowPlaying = msg.nowPlaying;
+        if (songChanged) {
+          nowPlayingSongMetaRequestToken++; // invalidate any in-flight fetch for the previous song
+          state.nowPlayingHasLyrics = false; // unknown until the fetch below resolves
+          if (msg.nowPlaying) loadNowPlayingSongMeta(msg.nowPlaying.songId);
+        }
         state.paused = msg.paused;
         // volume/muted live on PlaybackOrchestrator (this message's source),
         // not PlaybackController (the 'playback' message above) — merged
@@ -2689,6 +2749,7 @@
     'show-now-playing-bar-checkbox': 'showNowPlayingBar',
     'show-thumbnail-checkbox': 'showThumbnailInNowPlayingBar',
     'now-playing-fullscreen-checkbox': 'nowPlayingFullscreenEnabled',
+    'lyrics-enabled-checkbox': 'lyricsEnabled',
     'youtube-downloads-enabled-checkbox': 'youtubeDownloadsEnabled',
     'restrict-downloads-checkbox': 'restrictDownloadsToAdmin',
     'install-banner-enabled-checkbox': 'installBannerEnabled',
@@ -4198,6 +4259,7 @@
     initPlayback();
     initNowPlaying();
     initNowPlayingFullscreen();
+    initLyricsPanel();
     initCatalogue();
     initSearchFilters();
     initLibraryBrowse();
