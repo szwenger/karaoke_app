@@ -2304,6 +2304,63 @@ test('POST /api/youtube/download: does not fetch lyrics when lyricsEnabled is fa
   }
 });
 
+test('POST /api/youtube/download broadcasts jobProgress active/done for each real step, in order, only when a progressId is sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const jobProgress = new EventEmitter();
+    const youtubeDeps = {
+      mediaDir: dir,
+      downloadYoutubeVideo: async () => ({ ok: true }),
+      lookupRecording: async (artist, title) => ({ artist, title, album: 'A', date: '2020' }),
+      fetchCoverArt: async () => null,
+      fetchLyrics: async () => ({ lyrics: 'x', source: 'lrclib' }),
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, jobProgress });
+    try {
+      const seen = [];
+      jobProgress.on('progress', (payload) => seen.push(payload));
+
+      const res = await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me', progressId: 'job-1' });
+      assert.equal(res.status, 201);
+      assert.deepEqual(seen.map((p) => `${p.step}:${p.status}`), [
+        'downloading:active', 'downloading:done',
+        'metadata:active', 'metadata:done',
+        'cover:active', 'cover:done',
+        'lyrics:active', 'lyrics:done',
+        'tagging:active', 'tagging:done',
+      ]);
+      assert.ok(seen.every((p) => p.progressId === 'job-1'));
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/youtube/download emits no jobProgress events when no progressId is sent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-download-'));
+  try {
+    const songIndex = new SongIndex();
+    const jobProgress = new EventEmitter();
+    const youtubeDeps = { mediaDir: dir, downloadYoutubeVideo: async () => ({ ok: true }), applyMetadataTags: async () => true, probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }) };
+    const { server, baseUrl } = await startServer({ songIndex, youtubeDeps, jobProgress });
+    try {
+      const seen = [];
+      jobProgress.on('progress', (payload) => seen.push(payload));
+      await request(baseUrl, 'POST', '/api/youtube/download', { videoId: 'abc', artist: 'a-ha', title: 'Take on Me' });
+      assert.deepEqual(seen, []);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET /api/youtube/resolve-title corrects a swapped "Artist - Title" guess when MusicBrainz confirms the swap', async () => {
   const calls = [];
   const youtubeDeps = {

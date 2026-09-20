@@ -855,10 +855,13 @@ function createApp(
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
-    const { videoId, artist, title, channel, addedBy, avatar, deviceId } = req.body || {};
+    const { videoId, artist, title, channel, addedBy, avatar, deviceId, progressId } = req.body || {};
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
+    const reportProgress = (step, status) => {
+      if (progressId) jobProgress.emit('progress', { progressId, step, status });
+    };
     // Cancel support (real report: the confirm modal's Cancel button was
     // disabled — and so entirely unusable — for the whole download): the
     // frontend aborts its own fetch, which Node surfaces here as the
@@ -894,7 +897,9 @@ function createApp(
       const filenameStem = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}`;
       const outPath = path.join(downloadDir, `${filenameStem}.mp4`);
 
+      reportProgress('downloading', 'active');
       const { ok: downloaded, reason: downloadFailureReason } = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
+      reportProgress('downloading', 'done');
       // Canceled mid-download: yt-dlp was killed (downloaded resolves false
       // either way), and whatever it had written so far — the finished file,
       // or in-progress fragments — must not linger. The client is already
@@ -935,17 +940,10 @@ function createApp(
       // best-effort/never-throwing; either failing or finding nothing just
       // means less enrichment on top of the confirmed-artist/title floor
       // above, never a failed download.
+      reportProgress('metadata', 'active');
       let enrichment = await lookupRecordingImpl(artist, title).catch(() => null);
       if (!enrichment) enrichment = await lookupYandexTrackImpl(artist, title).catch(() => null);
-
-      // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
-      // best-effort, never-fail contract as the enrichment above. The song's
-      // id doesn't exist yet (buildSongRecord hasn't run) so the result is
-      // only stored once `record` is built, below.
-      let lyricsResult = null;
-      if (settings.getState().lyricsEnabled) {
-        lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
-      }
+      reportProgress('metadata', 'done');
 
       // artist/title/album/date/comment are the only fields that actually
       // survive as mp4 container tags (see src/musicbrainz.js) —
@@ -959,6 +957,7 @@ function createApp(
       // art up by) found a match. A cover-fetch/write/attach failure must
       // never fail an otherwise-successful download; the temp cover file is
       // always cleaned up regardless of outcome.
+      reportProgress('cover', 'active');
       let coverImagePath = null;
       if (releaseGroupId || releaseId) {
         const cover = await fetchCoverArtImpl(releaseGroupId, releaseId).catch(() => null);
@@ -967,9 +966,24 @@ function createApp(
           await fs.writeFile(coverImagePath, cover.buffer).catch(() => { coverImagePath = null; });
         }
       }
+      reportProgress('cover', 'done');
+
+      // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+      // best-effort, never-fail contract as the enrichment above. The song's
+      // id doesn't exist yet (buildSongRecord hasn't run) so the result is
+      // only stored once `record` is built, below.
+      reportProgress('lyrics', 'active');
+      let lyricsResult = null;
+      if (settings.getState().lyricsEnabled) {
+        lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+      }
+      reportProgress('lyrics', 'done');
+
+      reportProgress('tagging', 'active');
       const tagged = await applyMetadataTagsImpl(outPath, tags, coverImagePath ? { coverImagePath } : {}).catch(() => false);
       if (!tagged) log.warn(`No metadata tags written for ${outPath} — see the ffmpeg failure above, if any.`);
       if (coverImagePath) await fs.rm(coverImagePath, { force: true }).catch(() => {});
+      reportProgress('tagging', 'done');
 
       // Canceled while the file was already fully downloaded, during the
       // MusicBrainz/Yandex/tagging enrichment above (the exact case reported:
