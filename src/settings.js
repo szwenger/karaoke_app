@@ -247,6 +247,11 @@ const DEFAULTS = {
   // performances, so it defaults off like every other opt-in reveal flag in
   // this file, e.g. showRecommendations/catalogueEnabled above.
   showJoinQrDuringPlayback: false,
+  // Lyrics for YouTube-downloaded songs (docs/superpowers/specs/2026-09-20-lyrics-design.md,
+  // src/lyrics.js/src/lyricsStore.js) — unlike favoritesEnabled/catalogueEnabled,
+  // defaults ON: it adds no visible UI surface until a song actually has
+  // lyrics and a guest opens the fullscreen view, unlike a star on every row.
+  lyricsEnabled: true,
 };
 
 const VALIDATORS = {
@@ -290,6 +295,7 @@ const VALIDATORS = {
   queueOrderMode: (v) => v === 'fifo' || v === 'round-robin',
   restrictPlaybackSlidersToAdmin: (v) => typeof v === 'boolean',
   showJoinQrDuringPlayback: (v) => typeof v === 'boolean',
+  lyricsEnabled: (v) => typeof v === 'boolean',
 };
 
 class Settings extends EventEmitter {
