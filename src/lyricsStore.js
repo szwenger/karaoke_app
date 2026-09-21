@@ -26,6 +26,8 @@ class LyricsStore {
   #lyrics;
   #path;
 
+  #writeChain = Promise.resolve();
+
   constructor(lyrics = {}, lyricsPath = DEFAULT_LYRICS_PATH) {
     this.#lyrics = lyrics;
     this.#path = lyricsPath;
@@ -45,7 +47,16 @@ class LyricsStore {
 
   async set(songId, { lyrics, source }) {
     this.#lyrics = { ...this.#lyrics, [songId]: { lyrics, source, fetchedAt: Date.now() } };
-    await saveLyrics(this.#lyrics, this.#path);
+    // Chained, not fire-and-forget (same convention as StatsLog/settings
+    // persistence) — two concurrent set()s (e.g. two overlapping downloads)
+    // each write a full-snapshot JSON.stringify of #lyrics, and unchained
+    // writes can resolve out of order: a slower write started from an
+    // earlier snapshot can finish last and silently overwrite a newer one
+    // on disk, permanently losing an entry that's still fine in memory
+    // until the next restart reloads from disk.
+    const snapshot = this.#lyrics;
+    this.#writeChain = this.#writeChain.then(() => saveLyrics(snapshot, this.#path));
+    await this.#writeChain;
   }
 }
 

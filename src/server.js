@@ -1144,6 +1144,12 @@ function createApp(
     let lyricsResult = null;
     if (settings.getState().lyricsEnabled) {
       lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+      // Rename gives the song a new id (id = hash of path relative to
+      // mediaDir), so a fresh lookup miss (rate limit, no Genius token,
+      // title/artist not matched verbatim) would otherwise silently orphan
+      // lyrics that were already known-good under the old id — carry them
+      // forward instead of losing them.
+      if (!lyricsResult && lyrics.has(song.id)) lyricsResult = lyrics.get(song.id);
     }
     reportProgress('lyrics', 'done');
 

@@ -21,6 +21,17 @@ to `plan.md` if anything here goes stale.
    extraction to a subprocess/background worker so search, the duplicate-version picker,
    and general navigation stay responsive while thumbnails extract in the background —
    look at `src/thumbnails.js` and wherever search calls into it synchronously.
+2. **Manual "fetch lyrics" button for the now-playing song**: a `?`-badged lyrics button
+   next to the normal one (works for any song, not just YouTube-downloaded — no rename
+   involved, so no metadata-editor dependency), shown when a song has no stored lyrics yet.
+   Tapping it calls a new endpoint that runs `fetchLyricsImpl` for that song and stores the
+   result under its current id (reuse the same lrclib→Genius flow `src/lyrics.js` already
+   has). A real "not found" result (lookup ran, found nothing) should mark the song as
+   "lyrics not findable" (needs a persisted flag, likely in `LyricsStore`) and swap the
+   button to an `x`-badged variant that shows a toast ("No lyrics could be found for this
+   song") instead of retrying. A transient failure (network/connection error, not a genuine
+   miss) should NOT set that flag — leave the `?` button in place so the guest/admin can
+   just try again.
 
 ## Rules
 
