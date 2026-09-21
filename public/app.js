@@ -1588,11 +1588,13 @@
     const error = document.getElementById('edit-song-error');
     const saveButton = document.getElementById('edit-song-save');
     const cancelButton = document.getElementById('edit-song-cancel');
+    const forceRefetchCheckbox = document.getElementById('edit-song-force-refetch');
 
     artistInput.value = song.artist || '';
     titleInput.value = song.title || '';
     error.hidden = true;
     saveButton.disabled = false;
+    forceRefetchCheckbox.checked = false;
     modal.hidden = false;
     document.getElementById('edit-song-progress').hidden = true;
 
@@ -1601,6 +1603,15 @@
       const title = titleInput.value.trim();
       if (!artist || !title) {
         error.textContent = t('youtube.fieldsRequired');
+        error.hidden = false;
+        return;
+      }
+      // The endpoint always re-runs metadata+lyrics lookup regardless of
+      // whether artist/title actually changed — but submitting with
+      // unchanged fields by accident is easy, so require the explicit
+      // checkbox to do that on purpose.
+      if (artist === (song.artist || '') && title === (song.title || '') && !forceRefetchCheckbox.checked) {
+        error.textContent = t('editSong.forceRefetchRequired');
         error.hidden = false;
         return;
       }

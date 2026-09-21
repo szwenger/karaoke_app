@@ -63,6 +63,40 @@ test('LyricsStore.set() overwrites an existing entry for the same songId', async
   assert.equal(store.get('abc').source, 'genius');
 });
 
+test('LyricsStore.set() serializes concurrent writes so a slow write cannot clobber a fast one', async () => {
+  // Reproduces the real bug: two overlapping set()s (e.g. two songs
+  // downloaded around the same time) each snapshot #lyrics and write it
+  // whole. Without chaining, a slower write started from an earlier
+  // snapshot can finish last and silently drop the other entry from disk.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-lyrics-race-'));
+  try {
+    const lyricsPath = path.join(dir, 'lyrics.json');
+    const store = new LyricsStore({}, lyricsPath);
+    const realWriteFile = fs.writeFile;
+    let delayedFirstWrite = false;
+    fs.writeFile = async (...args) => {
+      if (!delayedFirstWrite) {
+        delayedFirstWrite = true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return realWriteFile(...args);
+    };
+    try {
+      await Promise.all([
+        store.set('a', { lyrics: 'lyrics a', source: 'lrclib' }),
+        store.set('b', { lyrics: 'lyrics b', source: 'lrclib' }),
+      ]);
+    } finally {
+      fs.writeFile = realWriteFile;
+    }
+    const persisted = await loadLyrics(lyricsPath);
+    assert.equal(persisted.a?.lyrics, 'lyrics a');
+    assert.equal(persisted.b?.lyrics, 'lyrics b');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('LyricsStore.load() seeds from an existing file', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-lyrics-load-'));
   try {

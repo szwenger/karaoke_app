@@ -1918,6 +1918,39 @@ test('POST /api/library/downloaded-songs/:id/metadata: re-fetches lyrics under t
   }
 });
 
+test('POST /api/library/downloaded-songs/:id/metadata: carries forward existing lyrics to the new id when the re-fetch misses', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-edit-meta-'));
+  try {
+    const filePath = path.join(dir, 'karaoke_app-downloads', 'YouTube', 'Old Artist - Old Title.mp4');
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, 'fake video bytes');
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    const songIndex = new SongIndex([{ id: 'old-id', title: 'Old Title', artist: 'Old Artist', filePath }]);
+    const lyrics = new LyricsStore();
+    await lyrics.set('old-id', { lyrics: 'existing lyrics', source: 'lrclib' });
+    const youtubeDeps = {
+      mediaDir: dir,
+      lookupRecording: async () => null,
+      fetchLyrics: async () => null, // simulates a rate-limited/missed re-fetch
+      applyMetadataTags: async () => true,
+      probe: async () => ({ title: null, artist: null, duration: 200, thumbnailStreamIndex: null }),
+    };
+    const { server, baseUrl } = await startServer({ adminAuth, songIndex, youtubeDeps, lyrics });
+    try {
+      const res = await request(baseUrl, 'POST', '/api/library/downloaded-songs/old-id/metadata', { artist: 'New Artist', title: 'New Title' }, { token });
+      assert.equal(res.status, 200);
+      const newId = res.json().song.id;
+      assert.equal(lyrics.has(newId), true);
+      assert.equal(lyrics.get(newId).lyrics, 'existing lyrics');
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for each real step, in order (finishing last)', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-edit-meta-'));
   try {
