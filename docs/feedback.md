@@ -1341,6 +1341,10 @@ This gives useful social permissions without requiring accounts.
 21. Song requests/moderation.
 22. Multiple rooms.
 23. Linux support.
+
+    > **Implemented (2026-12)**: `platform/linux.js`, `launch.sh` and a tray host in
+    > `scripts/linux/`. Real TV/phone/hotspot verification on Linux still pending.
+
 24. macOS support.
 25. More sophisticated admin roles.
 
