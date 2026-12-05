@@ -39,6 +39,9 @@ bin/mpv*
 .idea/
 *.swp
 
+# Python bytecode (scripts/linux/)
+__pycache__/
+
 # OS files
 .DS_Store
 Thumbs.db
