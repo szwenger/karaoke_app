@@ -16,7 +16,7 @@ cat >"$apps_dir/karaoke-app.desktop" <<EOF
 Type=Application
 Name=Karaoke
 Comment=Start the karaoke server and its tray icon
-Exec="$exec_path"
+Exec="$exec_path" --desktop
 Icon=$repo/public/icons/icon-512.png
 Terminal=false
 Categories=AudioVideo;

@@ -135,4 +135,8 @@ resolved folder and exits; `test/launchSh.test.js` runs it from a temp copy with
   the boot scan, before the signal handlers exist.
 - **No tray support:** stock GNOME needs `gnome-shell-extension-appindicator`. If nothing owns
   `org.kde.StatusNotifierWatcher` on D-Bus, a small window with the same actions is shown.
+- **App grid:** the desktop entry passes `--desktop`, so launcher failures show as a dialog;
+  with no GTK it refuses to start rather than run an invisible server. First run also does
+  `npx playwright install chromium`. Without `libappindicator-gtk3` the window is used.
+- **Dialogs:** `dialog.run()` has its own main loop, so `quit()` ends open dialogs itself.
 - No splash window or cancel button (unlike Windows); notifications are used instead.

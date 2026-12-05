@@ -66,8 +66,9 @@ to `plan.md` if anything here goes stale.
 
 ## Commands
 
-- `npm install` — installs deps; `playwright` downloads a real Chromium (~150-300MB, used at
-  runtime by `src/idleOverlay.js`, never throws if missing/failed). Runs `postinstall`
+- `npm install` — installs deps. The Chromium used at runtime by `src/idleOverlay.js`
+  (never throws if missing) is a separate `npx playwright install chromium` (`launch.sh`
+  does it on first run). Runs `postinstall`
   (`scripts/copy-vendor.js`) copying vendor JS into `public/vendor/` (gitignored,
   regenerate with `node scripts/copy-vendor.js` if missing).
 - `npm start` — runs `src/server.js`, serves frontend + WS on `$PORT`/3000. Set `$MEDIA_DIR`

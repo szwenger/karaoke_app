@@ -72,7 +72,9 @@ sudo dnf install nodejs mpv ffmpeg-free yt-dlp zenity python3-gobject gtk3 libap
 gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com   # after logging out and back in
 ```
 
-Then run `./launch.sh`. The first time it asks for your song folder and saves it in
+Then run `./launch.sh`. The first run installs the npm packages and the headless Chromium
+that draws the TV screen's text (after a manual `npm install`, add it with
+`npx playwright install chromium`). The first time it asks for your song folder and saves it in
 `~/.config/karaoke-app/media-dir` (edit or delete that file to change it; the `MEDIA_DIR`
 environment variable overrides it). `scripts/linux/install-desktop-entry.sh` adds a
 "Karaoke" icon to the app grid.
@@ -84,8 +86,9 @@ window with the same buttons appears instead. The server log is
 
 - **Hotspot:** the app only detects it. Turn it on yourself (Settings > Wi-Fi > Turn On
   Wi-Fi Hotspot) or put the host and phones on the same network.
-- **Phones can't connect?** Open the port in the firewall:
-  `sudo firewall-cmd --add-port=3000/tcp` (add `--permanent` and run it again to keep it).
+- **Phones can't connect?** Open the port in the firewall. On your own hotspot, Fedora
+  blocks it by default: `sudo firewall-cmd --zone=nm-shared --add-port=3000/tcp`. On an
+  ordinary network, leave out `--zone=nm-shared`. Add `--permanent` and run it again to keep it.
 
 ## Running it directly (for development)
 
