@@ -117,3 +117,22 @@ re-verified this round** (already confirmed live earlier): `AttachConsole`/`Show
 `launch.bat` against the real server/mpv/library — confirm before fully trusting this
 feature; `%TEMP%\karaoke-tray.log` plus the two `karaoke-server-std{out,err}.log` files make
 it diagnosable without another guessing round if something's still wrong.
+
+## Linux: launch.sh and scripts/linux/
+
+`launch.sh` mirrors `launch.bat`: song folder from `MEDIA_DIR`, else
+`~/.config/karaoke-app/media-dir`, else a zenity picker (or a terminal prompt). A saved folder
+that is missing (unplugged drive) is kept and only warned about. `KARAOKE_DRY_RUN=1` prints the
+resolved folder and exits; `test/launchSh.test.js` runs it from a temp copy with stubbed tools.
+
+`scripts/linux/tray.py` is GTK/AppIndicator only; everything testable is in `tray_core.py`.
+
+- **One instance:** `tray.py` and the launcher's no-tray fallback take the same `flock` on
+  `$XDG_RUNTIME_DIR/karaoke-app.lock`. A port probe alone is not enough, because the server
+  only listens after the library scan, and a second server would take over mpv's socket.
+- **Process group:** the server runs in its own session. Quit sends SIGTERM (server.js closes
+  mpv itself), then kills whatever is left in the group, e.g. mpv orphaned by a quit during
+  the boot scan, before the signal handlers exist.
+- **No tray support:** stock GNOME needs `gnome-shell-extension-appindicator`. If nothing owns
+  `org.kde.StatusNotifierWatcher` on D-Bus, a small window with the same actions is shown.
+- No splash window or cancel button (unlike Windows); notifications are used instead.
