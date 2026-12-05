@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { buildIdleScreen, buildComposeArgs, computeQrLayout, BACKGROUND_VIDEO_PATH, QR_COLUMN_X, QR_COLUMN_WIDTH, WIDTH, HEIGHT } = require('../src/idleScreen');
 
 // `runner` is injected everywhere below (same pattern as thumbnails.js's injectable
@@ -136,6 +137,41 @@ test('buildIdleScreen resolves null when there is nothing to show at all (no URL
     const runner = fakeRunnerAlwaysOk();
     const result = await buildIdleScreen({ url: null }, outPath, { runner });
     assert.equal(result, null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildIdleScreen retries the video with libopenh264 when ffmpeg has no libx264 (Fedora ffmpeg-free)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-idle-'));
+  try {
+    const outPath = path.join(dir, 'idle.mp4');
+    const encoders = [];
+    const runner = async (args) => {
+      if (!args.includes('-c:v')) return true;
+      encoders.push(args[args.indexOf('-c:v') + 1]);
+      return !args.includes('libx264');
+    };
+    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000', ssid: 'Net', password: 'pw' }, outPath, { runner });
+    assert.equal(result, outPath);
+    assert.deepEqual(encoders, ['libx264', 'libopenh264']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildIdleScreen builds the looping video with the ffmpeg installed on this machine', async (t) => {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+  } catch {
+    t.skip('ffmpeg not installed');
+    return;
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-idle-'));
+  try {
+    const outPath = path.join(dir, 'idle.mp4');
+    const result = await buildIdleScreen({ url: 'http://192.168.1.5:3000', ssid: 'Net', password: 'pw' }, outPath);
+    assert.equal(result, outPath);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

@@ -27,7 +27,7 @@ function isLinkLocal(address) {
 // every non-internal, non-link-local IPv4 candidate, prefer ones whose
 // interface name doesn't look virtual, and only fall back to a
 // virtual-looking one if that's genuinely all there is.
-const VIRTUAL_ADAPTER_NAME_PATTERN = /virtual|vEthernet|Hyper-V|WSL|Loopback|Tailscale|VPN|Docker|VMware|VirtualBox/i;
+const VIRTUAL_ADAPTER_NAME_PATTERN = /virtual|vEthernet|Hyper-V|WSL|Loopback|Tailscale|VPN|Docker|VMware|VirtualBox|^virbr\d|^br-[0-9a-f]|^veth|^tun\d/i;
 
 function collectCandidateAddresses(networkInterfaces) {
   const candidates = [];

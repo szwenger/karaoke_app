@@ -121,3 +121,16 @@ test('buildHostInfo omits the WiFi QR when ssid or password is missing', async (
   const withNeither = await buildHostInfo(platform, 3000, adminAuth, {});
   assert.equal(withNeither.wifiQrDataUrl, null);
 });
+
+test('resolveDisplayUrl skips libvirt, container and tunnel interfaces when a real one exists', async () => {
+  const platform = { startHotspotOrGetNetworkInfo: async () => ({ ip: null }) };
+  const entry = (address) => [{ family: 'IPv4', address, internal: false }];
+  const networkInterfaces = () => ({
+    virbr0: entry('192.168.122.1'),
+    'br-1a2b3c': entry('172.18.0.1'),
+    veth9f3: entry('172.17.0.9'),
+    tun0: entry('10.8.0.2'),
+    wlp2s0: entry('192.168.0.20'),
+  });
+  assert.equal(await resolveDisplayUrl(platform, 3000, { networkInterfaces }), 'http://192.168.0.20:3000');
+});

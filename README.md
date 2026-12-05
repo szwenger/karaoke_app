@@ -1,13 +1,13 @@
 # karaoke_app
 
-A self-hosted karaoke system for a house party. One host machine (Windows for now) plays
+A self-hosted karaoke system for a house party. One host machine (Windows or Linux) plays
 video/audio through mpv to a TV; phones on the same WiFi network open a small webapp — no
 install — to search a local song library, add to a shared queue, and (if allowed) control
 playback.
 
 ## What you need
 
-- **Windows** (Linux/macOS support is planned but not implemented yet).
+- **Windows**, or **Linux** (see [Linux](#linux) below). macOS is not supported yet.
 - **[Node.js](https://nodejs.org/)** 18 or later.
 - **[mpv](https://mpv.io/)** with `librubberband` support — the
   [shinchiro Windows builds](https://sourceforge.net/projects/mpv-player-windows/) work; on
@@ -63,6 +63,33 @@ entry is parsed exactly as before, and no rescan is needed (parsing re-runs on e
 | `normalizeFullwidth` | turn Windows-safe full-width characters (`＂`, `＊`) back into `"`, `*` |
 | `ignoreProbedArtist` | never fall back to the file's ARTIST tag (for providers that put their brand there) |
 
+## Linux
+
+Developed on Fedora with GNOME. Besides Node.js 18+, install:
+
+```sh
+sudo dnf install nodejs mpv ffmpeg-free yt-dlp zenity python3-gobject gtk3 libappindicator-gtk3 gnome-shell-extension-appindicator
+gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com   # after logging out and back in
+```
+
+Then run `./launch.sh`. The first run installs the npm packages and the headless Chromium
+that draws the TV screen's text (after a manual `npm install`, add it with
+`npx playwright install chromium`). The first time it asks for your song folder and saves it in
+`~/.config/karaoke-app/media-dir` (edit or delete that file to change it; the `MEDIA_DIR`
+environment variable overrides it). `scripts/linux/install-desktop-entry.sh` adds a
+"Karaoke" icon to the app grid.
+
+A tray icon offers: open control center, show admin PIN, rescan library, optimize library,
+open config file, and quit (stops the server and mpv). Without the GNOME extension a small
+window with the same buttons appears instead. The server log is
+`~/.local/state/karaoke-app/server.log`.
+
+- **Hotspot:** the app only detects it. Turn it on yourself (Settings > Wi-Fi > Turn On
+  Wi-Fi Hotspot) or put the host and phones on the same network.
+- **Phones can't connect?** Open the port in the firewall. On your own hotspot, Fedora
+  blocks it by default: `sudo firewall-cmd --zone=nm-shared --add-port=3000/tcp`. On an
+  ordinary network, leave out `--zone=nm-shared`. Add `--permanent` and run it again to keep it.
+
 ## Running it directly (for development)
 
 ```sh
@@ -86,6 +113,7 @@ room, not real access control.
 
 ```sh
 npm test
+python3 -m unittest discover -s scripts/linux   # Linux tray host
 ```
 
 ## More detail

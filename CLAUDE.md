@@ -66,8 +66,9 @@ to `plan.md` if anything here goes stale.
 
 ## Commands
 
-- `npm install` — installs deps; `playwright` downloads a real Chromium (~150-300MB, used at
-  runtime by `src/idleOverlay.js`, never throws if missing/failed). Runs `postinstall`
+- `npm install` — installs deps. The Chromium used at runtime by `src/idleOverlay.js`
+  (never throws if missing) is a separate `npx playwright install chromium` (`launch.sh`
+  does it on first run). Runs `postinstall`
   (`scripts/copy-vendor.js`) copying vendor JS into `public/vendor/` (gitignored,
   regenerate with `node scripts/copy-vendor.js` if missing).
 - `npm start` — runs `src/server.js`, serves frontend + WS on `$PORT`/3000. Set `$MEDIA_DIR`
@@ -75,7 +76,11 @@ to `plan.md` if anything here goes stale.
   `Song index: scanning...` progress logs rather than assuming a hang).
 - `launch.bat` — Windows double-click launcher (folder picker, hands off to a hidden tray
   process). Full detail, known bugs/fixes, and cmd.exe quirks: `docs/launcher-and-tray.md`.
-- `npm test` — `node --test`, auto-discovers `test/*.test.js`. No linter configured.
+- `launch.sh` — Linux launcher; hands off to the tray host `scripts/linux/tray.py`
+  (logic in `tray_core.py`, tests: `python3 -m unittest discover -s scripts/linux`). The
+  "never run" rule above covers both. Detail: `docs/launcher-and-tray.md`.
+- `npm test` — `node --test`, auto-discovers `test/*.test.js`. No linter configured. CI
+  (`.github/workflows/test.yml`) runs it on Windows and Linux.
 - Playwright is a runtime dependency now (idle overlay), not wired into any test file —
   still used ad hoc from its cache for manual frontend verification.
 
@@ -87,8 +92,8 @@ before writing or debugging any test.
 
 Self-hosted karaoke system. One host machine = server + video engine + HDMI display driver.
 Phones join over LAN/hotspot, use a mobile webapp (no install) to search, queue (FIFO), and
-— if admin — reorder the queue and adjust key/speed live. Windows-first; Linux/macOS
-adapters planned later.
+— if admin — reorder the queue and adjust key/speed live. Windows-first; Linux is also
+supported, macOS planned later.
 
 ## Core architectural rule: shared core vs. platform adapters
 
@@ -107,8 +112,8 @@ module.exports = {
 };
 ```
 
-Windows implemented in `platform/windows.js`; Linux/mac (`platform/linux.js`/`mac.js`) are
-stubs until Phases 6/7. The one sanctioned `process.platform` branch lives in
+Implemented in `platform/windows.js` and `platform/linux.js`; `platform/mac.js` is a stub
+until Phase 7. The one sanctioned `process.platform` branch lives in
 `platform/index.js`. The two problems that actually need this layer: WiFi hotspot creation
 (no unified cross-OS API; macOS has no supported programmatic path at all) and media
 playback with pitch-shifting (mpv needs direct host display/audio access, can't be
