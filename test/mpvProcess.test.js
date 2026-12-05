@@ -22,16 +22,19 @@ test('spawnMpv rejects when the binary does not exist', async () => {
 });
 
 test('spawnMpv resolves with a real child process for a real mpv binary', async () => {
-  // Uses the actual mpv installed on this dev machine (confirmed present in
-  // Phase 0 — see plan.md). --vo=null and a 1s synthetic clip keep this
-  // headless and near-instant: no visible window, no lingering process.
+  // Uses the actual mpv installed on this machine. --vo=null and a 1s synthetic
+  // clip keep this headless and near-instant: no visible window, no lingering
+  // process. The IPC path carries a test suffix so it can never collide with a
+  // running app's own socket/pipe.
+  let platform;
   let mpvPath;
   try {
-    mpvPath = require('../platform/windows').getMpvBinaryPath();
+    platform = require('../platform');
+    mpvPath = platform.getMpvBinaryPath();
   } catch {
     return; // mpv genuinely unavailable on this machine — nothing to test
   }
-  const child = await spawnMpv(mpvPath, `\\\\.\\pipe\\karaoke-mpvprocess-test-${process.pid}`, {
+  const child = await spawnMpv(mpvPath, `${platform.getMpvIpcPath()}-test-${process.pid}`, {
     extraArgs: ['--vo=null', '--ao=null', '--no-fullscreen', '--idle=no', 'av://lavfi:sine=frequency=440:duration=1'],
   });
   assert.equal(typeof child.pid, 'number');
