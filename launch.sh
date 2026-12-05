@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Linux counterpart of launch.bat: find the song folder, seed config.local.json,
+# then hand off to the tray host (scripts/linux/tray.py).
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+export PORT="${PORT:-3000}"
+saved_dir_file="${XDG_CONFIG_HOME:-$HOME/.config}/karaoke-app/media-dir"
+media_dir="${MEDIA_DIR:-}"
+
+pick_folder() {
+  local picked=""
+  if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && command -v zenity >/dev/null; then
+    picked="$(zenity --file-selection --directory --title='Select your karaoke song folder' 2>/dev/null)" || picked=""
+  fi
+  if [ -z "$picked" ] && [ -t 0 ]; then
+    read -r -p 'Enter the path to your karaoke song folder: ' picked || picked=""
+  fi
+  printf '%s' "$picked"
+}
+
+if [ -z "$media_dir" ]; then
+  if [ -s "$saved_dir_file" ]; then
+    media_dir="$(<"$saved_dir_file")"
+  else
+    media_dir="$(pick_folder)"
+    if [ -n "$media_dir" ]; then
+      mkdir -p "$(dirname "$saved_dir_file")"
+      printf '%s\n' "$media_dir" >"$saved_dir_file"
+      echo "Saved as your song folder in $saved_dir_file (edit or delete that file to change it)."
+    fi
+  fi
+fi
+
+# An unplugged drive keeps its saved path: the server starts with what it has,
+# and the next launch finds the drive again.
+if [ -n "$media_dir" ] && [ ! -d "$media_dir" ]; then
+  echo "Warning: the song folder '$media_dir' is not available right now." >&2
+fi
+export MEDIA_DIR="$media_dir"
+
+if [ ! -f config.local.json ]; then
+  cp config.example.json config.local.json
+  echo 'Created config.local.json - edit it to add your hotspot WiFi name/password for a WiFi-join QR code (optional).'
+fi
+
+if [ "${KARAOKE_DRY_RUN:-}" = 1 ]; then
+  printf 'MEDIA_DIR=%s\n' "$MEDIA_DIR"
+  exit 0
+fi
+
+if [ ! -d node_modules ]; then
+  npm install
+fi
+
+if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("AppIndicator3", "0.1"); from gi.repository import Gtk, AppIndicator3' >/dev/null 2>&1; then
+  exec python3 scripts/linux/tray.py
+fi
+
+echo 'Tray libraries not found (python3-gobject, gtk3, libappindicator-gtk3); running in this terminal instead.' >&2
+
+# A second server would take over the running one's mpv socket.
+if node -e 'require("node:http").get({ host: "localhost", port: process.argv[1], path: "/api/queue", timeout: 2000 }, () => process.exit(0)).on("error", () => process.exit(1)).on("timeout", () => process.exit(0))' "$PORT"; then
+  echo "The karaoke app is already running on port $PORT."
+  xdg-open "http://localhost:$PORT/" || true
+  exit 0
+fi
+
+exec node src/server.js
