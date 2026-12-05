@@ -280,7 +280,7 @@ test('GET /api/songs/channels excludes YouTube-download channels from libraryCha
       title: 'Two',
       artist: 'Y',
       channel: 'Some One-Off Channel',
-      filePath: 'D:\\Karaoke\\karaoke_app-downloads\\Some One-Off Channel\\Two.mp4',
+      filePath: path.join('Karaoke', 'karaoke_app-downloads', 'Some One-Off Channel', 'Two.mp4'),
     },
   ]);
   const { server, baseUrl } = await startServer({ songIndex });
@@ -1994,7 +1994,7 @@ test('POST /api/library/downloaded-songs/:id/metadata broadcasts jobProgress for
 
 test('GET /api/songs marks a downloaded song as isDownloaded and a scanned one as not', async () => {
   const songIndex = new SongIndex([
-    { id: 'dl-1', title: 'Downloaded Song', artist: 'X', filePath: 'D:\\Karaoke\\karaoke_app-downloads\\YouTube\\X - Downloaded Song.mp4' },
+    { id: 'dl-1', title: 'Downloaded Song', artist: 'X', filePath: path.join('Karaoke', 'karaoke_app-downloads', 'YouTube', 'X - Downloaded Song.mp4') },
     { id: 'scan-1', title: 'Scanned Song', artist: 'Y', filePath: 'D:\\Karaoke\\Y - Scanned Song.mp4' },
   ]);
   const { server, baseUrl } = await startServer({ songIndex });
