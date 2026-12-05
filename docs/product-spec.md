@@ -118,7 +118,7 @@ the spot (downloaded, tagged, and queued automatically).
 | Platform | Status |
 |---|---|
 | Windows | Fully working — hotspot, mpv playback, pitch-shift, full feature set. Real-hardware verification (TV, multiple phones, latency under load) still pending. |
-| Linux | Not started. Networking (`nmcli`) is expected to be straightforward; needs its own mpv/rubberband and CPU-load validation. |
+| Linux | Implemented (Fedora/GNOME): launcher, tray icon, mpv playback and pitch-shift, hotspot detection (not creation). Real-hardware verification (TV, phones over hotspot, CPU load) still pending. |
 | macOS | Not started. No OS API exists for programmatic hotspot creation — will need either "join an existing network" mode or a documented manual setup step. This is the main source of schedule/design risk for macOS. |
 
 ## 9. Where things stand
@@ -135,7 +135,7 @@ release:
   background-service or tray-icon experience exists yet.
 - **Media folder selection** is a first-run folder picker today; still an open
   question whether that's the final UX.
-- **Linux and macOS adapters** haven't been started.
+- **The macOS adapter** hasn't been started.
 
 ## 10. Open questions worth brainstorming
 

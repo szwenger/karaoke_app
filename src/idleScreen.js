@@ -235,6 +235,10 @@ async function buildIdleScreen({ url, ssid, password }, outPath = IDLE_SCREEN_PA
 
   const attempt = buildComposeArgs({ appQrPath, appCardPath, wifiQrPath, wifiCardPath, outPath });
   if (await runner(attempt)) return outPath;
+  // Fedora's ffmpeg-free ships without libx264; libopenh264 is its H.264
+  // encoder, and needs an explicit bitrate to look right at 1080p.
+  const openH264Attempt = attempt.flatMap((arg) => (arg === 'libx264' ? ['libopenh264', '-b:v', '6M'] : [arg]));
+  if (await runner(openH264Attempt)) return outPath;
 
   // Last resort: a single static frame, no audio, no blobs — just the QR
   // code(s) on the dark background, so scanning still works even if the
