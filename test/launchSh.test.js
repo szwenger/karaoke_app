@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const os = require('node:os');
@@ -40,6 +40,7 @@ async function makeCheckout(t, { stubs = {} } = {}) {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`,
       XDG_CONFIG_HOME: config,
       XDG_DATA_HOME: data,
+      XDG_RUNTIME_DIR: root,
       DISPLAY: ':999',
       KARAOKE_DRY_RUN: '1',
       ...env,
@@ -150,6 +151,20 @@ test('launch.sh: with the tray libraries it hands off to the tray host', options
   const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '' });
   assert.equal(result.code, 0, result.stderr);
   assert.ok(result.stdout.includes(`TRAY scripts/linux/tray.py 3000 ${checkout.root}`), result.stdout);
+});
+
+test('launch.sh: without the tray libraries a second start during boot does not start another server', options, async (t) => {
+  // The first instance holds the lock but is not listening yet (library scan).
+  const checkout = await makeCheckout(t, { stubs: { python3: 'exit 1' } });
+  const holder = spawn('flock', [path.join(checkout.root, 'karaoke-app.lock'), 'sh', '-c', 'echo held; exec sleep 30'], {
+    detached: true,
+  });
+  t.after(() => process.kill(-holder.pid));
+  await once(holder.stdout, 'data');
+  const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '', PORT: '1' });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /already starting or running/);
+  assert.ok(!result.stdout.includes('FAKE SERVER'), result.stdout);
 });
 
 test('install-desktop-entry.sh writes an entry pointing at this checkout, quoting spaces', options, async (t) => {

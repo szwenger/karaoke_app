@@ -60,9 +60,16 @@ fi
 
 echo 'Tray libraries not found (python3-gobject, gtk3, libappindicator-gtk3); running in this terminal instead.' >&2
 
-# A second server would take over the running one's mpv socket.
-if node -e 'require("node:http").get({ host: "localhost", port: process.argv[1], path: "/api/queue", timeout: 2000 }, () => process.exit(0)).on("error", () => process.exit(1)).on("timeout", () => process.exit(0))' "$PORT"; then
-  echo "The karaoke app is already running on port $PORT."
+# A second server would take over the running one's mpv socket. The lock is the
+# one tray.py takes, and covers the boot scan, when the port isn't open yet.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  lock_file="$XDG_RUNTIME_DIR/karaoke-app.lock"
+else
+  lock_file="${TMPDIR:-/tmp}/karaoke-app-$(id -u).lock"
+fi
+exec 9>>"$lock_file"
+if ! flock -n 9 || node -e 'require("node:http").get({ host: "localhost", port: process.argv[1], path: "/api/queue", timeout: 2000 }, () => process.exit(0)).on("error", () => process.exit(1)).on("timeout", () => process.exit(0))' "$PORT"; then
+  echo "The karaoke app is already starting or running (port $PORT)."
   xdg-open "http://localhost:$PORT/" || true
   exit 0
 fi
