@@ -28,13 +28,13 @@ async function makeCheckout(t, { stubs = {} } = {}) {
   await fs.chmod(path.join(app, 'launch.sh'), 0o755);
   await fs.copyFile(path.join(REPO, 'config.example.json'), path.join(app, 'config.example.json'));
   await fs.writeFile(path.join(app, 'src', 'server.js'), "console.log('FAKE SERVER ' + process.env.PORT);\n");
-  const allStubs = { zenity: 'exit 1', 'xdg-open': 'echo "OPENED $1"', npm: 'echo FAKE NPM', ...stubs };
+  const allStubs = { zenity: 'exit 1', 'notify-send': 'exit 0', npx: 'exit 0', 'xdg-open': 'echo "OPENED $1"', npm: 'echo FAKE NPM', ...stubs };
   for (const [name, body] of Object.entries(allStubs)) {
     await fs.writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   }
   const saved = path.join(config, 'karaoke-app', 'media-dir');
 
-  function run(env = {}) {
+  function run(env = {}, args = []) {
     const childEnv = {
       ...process.env,
       PATH: `${bin}${path.delimiter}${process.env.PATH}`,
@@ -48,7 +48,7 @@ async function makeCheckout(t, { stubs = {} } = {}) {
     if (!('MEDIA_DIR' in env)) delete childEnv.MEDIA_DIR;
     if (!('PORT' in env)) delete childEnv.PORT;
     return new Promise((resolve) => {
-      const child = execFile(path.join(app, 'launch.sh'), { env: childEnv, timeout: 20000 }, (err, stdout, stderr) =>
+      const child = execFile(path.join(app, 'launch.sh'), args, { env: childEnv, timeout: 20000 }, (err, stdout, stderr) =>
         resolve({ code: err ? err.code : 0, stdout, stderr }),
       );
       child.stdin.end();
@@ -167,6 +167,39 @@ test('launch.sh: without the tray libraries a second start during boot does not 
   assert.ok(!result.stdout.includes('FAKE SERVER'), result.stdout);
 });
 
+test('launch.sh: the tray needs only GTK; a missing AppIndicator library still gets the tray host', options, async (t) => {
+  const python3 = '[ "$1" = "-c" ] && { case "$2" in *AppIndicator*) exit 1;; *) exit 0;; esac; }; echo "TRAY $1"';
+  const checkout = await makeCheckout(t, { stubs: { python3 } });
+  const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '' });
+  assert.ok(result.stdout.includes('TRAY scripts/linux/tray.py'), result.stdout + result.stderr);
+});
+
+test('launch.sh --desktop: with no tray possible it shows an error instead of starting an invisible server', options, async (t) => {
+  const checkout = await makeCheckout(t, { stubs: { python3: 'exit 1', zenity: 'echo "ZENITY $*"' } });
+  const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '' }, ['--desktop']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout, /ZENITY --error .*python3-gobject/);
+  assert.ok(!result.stdout.includes('FAKE SERVER'), result.stdout);
+});
+
+test('launch.sh --desktop: a failed first-run install is shown, not swallowed', options, async (t) => {
+  const checkout = await makeCheckout(t, { stubs: { npm: 'exit 1', zenity: 'echo "ZENITY $*"' } });
+  await fs.rmdir(path.join(checkout.app, 'node_modules'));
+  const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '' }, ['--desktop']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout, /ZENITY --error .*npm install/);
+});
+
+test('launch.sh: first-run install also downloads the Chromium the TV overlay needs, and survives that failing', options, async (t) => {
+  const python3 = '[ "$1" = "-c" ] && exit 0; echo TRAY';
+  const stubs = { python3, npm: 'echo "NPM $*"', npx: 'echo "NPX $*"; exit 1' };
+  const checkout = await makeCheckout(t, { stubs });
+  await fs.rmdir(path.join(checkout.app, 'node_modules'));
+  const result = await checkout.run({ MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '' });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /NPM install\nNPX playwright install chromium\nTRAY/);
+});
+
 test('install-desktop-entry.sh writes an entry pointing at this checkout, quoting spaces', options, async (t) => {
   const checkout = await makeCheckout(t);
   const script = path.join(checkout.app, 'scripts', 'linux', 'install-desktop-entry.sh');
@@ -176,7 +209,7 @@ test('install-desktop-entry.sh writes an entry pointing at this checkout, quotin
   });
   const entry = await fs.readFile(path.join(checkout.data, 'applications', 'karaoke-app.desktop'), 'utf8');
   const app = await fs.realpath(checkout.app);
-  assert.ok(entry.includes(`\nExec="${app}/launch.sh"\n`), entry);
+  assert.ok(entry.includes(`\nExec="${app}/launch.sh" --desktop\n`), entry);
   assert.ok(entry.includes(`\nIcon=${app}/public/icons/icon-512.png\n`), entry);
   assert.ok(entry.includes('\nTerminal=false\n'), entry);
 });

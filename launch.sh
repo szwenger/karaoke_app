@@ -5,6 +5,19 @@ set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
 
+# --desktop (passed by the app-grid entry): there is no terminal, so anything
+# the user has to know must appear as a dialog.
+desktop=""
+if [ "${1:-}" = --desktop ]; then desktop=1; fi
+
+fail() {
+  echo "$1" >&2
+  if [ -n "$desktop" ]; then
+    zenity --error --no-markup --title=Karaoke --text="$1" 2>/dev/null || notify-send Karaoke "$1" || true
+  fi
+  exit 1
+}
+
 export PORT="${PORT:-3000}"
 saved_dir_file="${XDG_CONFIG_HOME:-$HOME/.config}/karaoke-app/media-dir"
 media_dir="${MEDIA_DIR:-}"
@@ -50,15 +63,24 @@ if [ "${KARAOKE_DRY_RUN:-}" = 1 ]; then
   exit 0
 fi
 
+command -v node >/dev/null || fail 'Node.js was not found. Install it with: sudo dnf install nodejs'
+
 if [ ! -d node_modules ]; then
-  npm install
+  if [ -n "$desktop" ]; then notify-send Karaoke 'First start: installing, this takes a few minutes.' || true; fi
+  npm install || fail "npm install failed. Run ./launch.sh in a terminal in $PWD to see why."
+  # The headless browser that draws the TV screen's text; the app runs without it.
+  npx playwright install chromium || echo 'Warning: could not download Chromium; the TV screen will have no text overlay.' >&2
 fi
 
-if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("AppIndicator3", "0.1"); from gi.repository import Gtk, AppIndicator3' >/dev/null 2>&1; then
+# A missing AppIndicator library is fine: tray.py then shows a window instead.
+if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
   exec python3 scripts/linux/tray.py
 fi
 
-echo 'Tray libraries not found (python3-gobject, gtk3, libappindicator-gtk3); running in this terminal instead.' >&2
+if [ -n "$desktop" ]; then
+  fail 'The tray needs python3-gobject and gtk3. Install them with: sudo dnf install python3-gobject gtk3'
+fi
+echo 'GTK for Python not found (python3-gobject, gtk3); running in this terminal instead.' >&2
 
 # A second server would take over the running one's mpv socket. The lock is the
 # one tray.py takes, and covers the boot scan, when the port isn't open yet.

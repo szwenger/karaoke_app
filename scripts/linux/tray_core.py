@@ -65,6 +65,16 @@ def run_library_action(port, action):
     return f'Library optimized: {extracted}/{count} thumbnail(s) extracted.'
 
 
+def media_dir_warning(env=os.environ):
+    """What to tell the user about the song folder, or None if it is fine."""
+    folder = env.get('MEDIA_DIR')
+    if not folder:
+        return 'No song folder is set, so the song list is empty. Start the app again to pick one.'
+    if not os.path.isdir(folder):
+        return f'The song folder is not available: {folder}'
+    return None
+
+
 def lock_path(env=os.environ):
     runtime = env.get('XDG_RUNTIME_DIR')
     if runtime:

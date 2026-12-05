@@ -163,6 +163,13 @@ class ProcessTests(unittest.TestCase):
                 tray_core.stop_server(proc, timeout=2)
 
 
+class FolderWarningTests(unittest.TestCase):
+    def test_warns_about_a_missing_or_unset_song_folder_only(self):
+        self.assertIsNone(tray_core.media_dir_warning({'MEDIA_DIR': tempfile.gettempdir()}))
+        self.assertIn('/run/media/nobody/USB', tray_core.media_dir_warning({'MEDIA_DIR': '/run/media/nobody/USB'}))
+        self.assertIn('No song folder', tray_core.media_dir_warning({'MEDIA_DIR': ''}))
+
+
 class InstanceLockTests(unittest.TestCase):
     def test_only_one_instance_can_hold_the_lock(self):
         with tempfile.TemporaryDirectory() as runtime:

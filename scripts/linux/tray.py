@@ -13,8 +13,13 @@ from pathlib import Path
 import gi
 
 gi.require_version('Gtk', '3.0')
-gi.require_version('AppIndicator3', '0.1')
-from gi.repository import AppIndicator3, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+try:
+    gi.require_version('AppIndicator3', '0.1')
+    from gi.repository import AppIndicator3  # noqa: E402
+except (ImportError, ValueError):
+    AppIndicator3 = None
 
 try:  # newer PyGObject moved the Unix-only calls into their own namespace
     gi.require_version('GLibUnix', '2.0')
@@ -46,11 +51,17 @@ def notify(message):
         print(message, flush=True)
 
 
+# dialog.run() has its own main loop that Gtk.main_quit() can't end.
+open_dialogs = set()
+
+
 def show_dialog(message, kind=Gtk.MessageType.INFO):
     dialog = Gtk.MessageDialog(message_type=kind, buttons=Gtk.ButtonsType.OK, text=TITLE)
     dialog.format_secondary_text(message)
     dialog.set_keep_above(True)
+    open_dialogs.add(dialog)
     dialog.run()
+    open_dialogs.discard(dialog)
     dialog.destroy()
     while Gtk.events_pending():
         Gtk.main_iteration()
@@ -58,6 +69,8 @@ def show_dialog(message, kind=Gtk.MessageType.INFO):
 
 def has_tray_support():
     """Stock GNOME shows no tray icons unless the AppIndicator extension runs."""
+    if AppIndicator3 is None:
+        return False
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         reply = bus.call_sync(
@@ -120,8 +133,8 @@ class TrayHost:
             button.connect('clicked', lambda _button, run=handler: run())
             box.add(button)
         note = Gtk.Label(
-            label='For a tray icon instead of this window, install and enable '
-            'gnome-shell-extension-appindicator, then log in again.\n'
+            label='For a tray icon instead of this window, install libappindicator-gtk3 and '
+            'enable gnome-shell-extension-appindicator, then log in again.\n'
             'Closing this window stops the server.',
             wrap=True,
             max_width_chars=40,
@@ -178,6 +191,8 @@ class TrayHost:
             self.indicator.set_status(AppIndicator3.IndicatorStatus.PASSIVE)
         if self.window:
             self.window.hide()
+        for dialog in list(open_dialogs):
+            dialog.response(Gtk.ResponseType.DELETE_EVENT)
         Gtk.main_quit()
 
     def tick(self):
@@ -220,6 +235,9 @@ def main():
         else:
             host.build_window()
         notify('Starting the karaoke server. A large song folder can take a few minutes.')
+        warning = tray_core.media_dir_warning()
+        if warning:
+            notify(warning)
         GLib.timeout_add_seconds(2, host.tick)
         Gtk.main()
     finally:
