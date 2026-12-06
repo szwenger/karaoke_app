@@ -224,5 +224,11 @@ hotspot API — permanent limitation to design around, not defer indefinitely.
 ## Explicitly out of scope
 
 No persistent accounts beyond the PIN scheme, no song-library editing UI (index is
-read-only), no internet-facing exposure (LAN/hotspot only, plain HTTP — no TLS), no
-installer/packaging polish until the functional cross-platform core works.
+read-only), no internet-facing exposure (LAN/hotspot only, plain HTTP — no TLS).
+
+## Packaging
+
+Release packaging is staged: Linux `.rpm`/`.deb` first, then Windows, then macOS. Spec:
+`docs/superpowers/specs/2026-12-06-release-packaging-design.md`. An installed copy's folder is
+read-only, so every new writable path must go through `src/paths.js`, and every new runtime
+file must be in the allowlist in `scripts/packaging/build-linux.sh`.
