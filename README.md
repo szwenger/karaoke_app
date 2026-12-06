@@ -69,7 +69,7 @@ Several of these features are off by default. An admin can enable them in **Sett
 
 | Software | Purpose | Required |
 |---|---|---|
-| [Node.js](https://nodejs.org/) 18 or later | Runs the server | Yes |
+| [Node.js](https://nodejs.org/) 20 or later | Runs the server | Yes |
 | [mpv](https://mpv.io/) with `librubberband` | Video playback and key changes | Yes |
 | [ffmpeg and ffprobe](https://ffmpeg.org/) | Song metadata, thumbnails and the idle screen | Yes |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube search and download | No |
@@ -79,6 +79,35 @@ You also need a folder of karaoke files (`.mkv`, `.mp4` or `.m4a`), ideally name
 
 ## Installation
 
+### From a release (Linux, x86_64)
+
+Download the package for your distribution from the
+[Releases page](https://github.com/szwenger/karaoke_app/releases), then install it from the
+folder you saved it in:
+
+```sh
+sudo dnf install ./karaoke-queue-*.rpm   # Fedora
+sudo apt install ./karaoke-queue_*.deb   # Ubuntu and Debian-based systems
+```
+
+Start **Karaoke** from the app grid, or run `karaoke-queue`. Node.js is included, and the
+package manager installs mpv and ffmpeg. The first start downloads the TV screen's text
+renderer; without an internet connection the app still runs and tries again next time.
+
+For a tray icon on GNOME, log out and back in and enable the AppIndicator extension (see
+[Linux](#linux) below). Without it, a small window offers the same actions.
+
+An installed copy keeps its files in your home folder:
+
+| Content | Folder |
+|---|---|
+| `config.local.json` | `~/.config/karaoke-app/` |
+| Settings, favorites, statistics, fallback downloads | `~/.local/share/karaoke-app/` |
+| Caches (thumbnails, song scan) | `~/.cache/karaoke-app/` |
+| Logs | `~/.local/state/karaoke-app/` |
+
+### From source
+
 First, get the code:
 
 ```sh
@@ -86,7 +115,7 @@ git clone https://github.com/szwenger/karaoke_app.git
 cd karaoke_app
 ```
 
-### Windows
+#### Windows
 
 1. Install the requirements, for example with `winget`:
    ```powershell
@@ -101,7 +130,7 @@ cd karaoke_app
    Chromium draws the text overlay on the TV screen. The app runs without it.
 3. Double-click **`launch.bat`**.
 
-### Linux
+#### Linux
 
 1. Install the requirements (Fedora):
    ```sh
@@ -147,7 +176,8 @@ On Linux, setting `MEDIA_DIR` for a single run overrides the saved folder.
 ### `config.local.json`
 
 The launcher creates this file from [`config.example.json`](config.example.json) on first
-start. It is ignored by Git.
+start. In a source checkout it sits in the project folder and is ignored by Git; an installed
+package keeps it in `~/.config/karaoke-app/`.
 
 | Key | Purpose |
 |---|---|

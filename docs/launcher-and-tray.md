@@ -140,3 +140,28 @@ resolved folder and exits; `test/launchSh.test.js` runs it from a temp copy with
   `npx playwright install chromium`. Without `libappindicator-gtk3` the window is used.
 - **Dialogs:** `dialog.run()` has its own main loop, so `quit()` ends open dialogs itself.
 - No splash window or cancel button (unlike Windows); notifications are used instead.
+
+## Linux: installed packages
+
+The packages put the app in `/usr/lib/karaoke-queue` with its own Node in `runtime/`. A file
+named `packaged` there switches `launch.sh` to installed mode:
+
+- Config, data, cache and logs go to XDG folders through `KARAOKE_CONFIG_PATH`,
+  `KARAOKE_DATA_DIR`, `KARAOKE_CACHE_DIR` and `KARAOKE_LOG_DIR` (read by `src/paths.js`).
+  Values already set in the environment win.
+- `npm` and `npx` are never run. Chromium is downloaded on first start, and again if either
+  the `chromium-<playwright version>` file in the data folder (written on success) or the
+  browser itself in Playwright's cache is missing.
+- Ubuntu and Debian ship only the Ayatana indicator library; `tray.py` accepts either.
+
+## Cutting a release
+
+1. Set `version` in `package.json` (and run `npm install --package-lock-only`), then merge.
+2. Tag the commit `v<version>` and push the tag.
+3. `.github/workflows/release.yml` tests, builds, smoke-tests both packages in containers and
+   creates a **draft** release. Check it and publish it by hand.
+
+To build locally: `NFPM="podman run --rm -e VERSION -v $PWD:/w:Z -w /w
+docker.io/goreleaser/nfpm:v2.49.0" scripts/packaging/build-linux.sh`. To build and smoke-test
+without releasing, run the workflow by hand. Never run `smoke-test.sh` outside a throwaway
+container.

@@ -1,13 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // User-created mode presets — saved via the "Save current as new mode"
 // action in the Modes modal (public/app.js), distinct from the hardcoded
 // built-in list in src/modes.js. Lives in /data (not .cache/), same
 // not-disposable convention as src/settingsPersistence.js: an admin's named
 // presets are real configuration, not a regenerable cache.
-const DEFAULT_PRESETS_PATH = path.join(__dirname, '..', 'data', 'mode-presets.json');
+const DEFAULT_PRESETS_PATH = path.join(paths.dataDir, 'mode-presets.json');
 
 async function loadCustomPresets(presetsPath = DEFAULT_PRESETS_PATH) {
   try {

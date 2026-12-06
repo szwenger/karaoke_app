@@ -4,6 +4,7 @@ const { execFile } = require('node:child_process');
 const QRCode = require('qrcode');
 const { buildWifiQrPayload } = require('./hostInfo');
 const { renderQrCardBuffer } = require('./qrCard');
+const { paths } = require('./paths');
 
 // Generated once per boot (see src/server.js) and loaded into mpv itself
 // whenever nothing's playing (see src/playbackOrchestrator.js's
@@ -11,7 +12,7 @@ const { renderQrCardBuffer } = require('./qrCard');
 // public/host.html browser window: one fewer OS window on the TV side,
 // mpv shows the join screen itself and swaps to the real song the moment
 // something's queued, using the exact same loadfile mechanism.
-const IDLE_SCREEN_DIR = path.join(__dirname, '..', '.cache', 'idle');
+const IDLE_SCREEN_DIR = path.join(paths.cacheDir, 'idle');
 const IDLE_SCREEN_PATH = path.join(IDLE_SCREEN_DIR, 'idle.mp4');
 // Must match scripts/bake-idle-background.js's DURATION_SECONDS — the
 // background asset's own animation loop is exactly this long, so the final
