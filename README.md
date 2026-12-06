@@ -5,6 +5,26 @@ video/audio through mpv to a TV; phones on the same WiFi network open a small we
 install — to search a local song library, add to a shared queue, and (if allowed) control
 playback.
 
+## Screenshots
+
+On guests' phones:
+
+<p>
+  <img src="docs/screenshots/search.png" width="260" alt="Song search on a phone, with matching songs and add buttons">
+  <img src="docs/screenshots/queue.png" width="260" alt="Queue with playback controls and the now-playing bar">
+  <img src="docs/screenshots/admin-settings.png" width="260" alt="Admin settings sheet">
+</p>
+
+The control center on the host laptop:
+
+![Desktop control center with search results beside the queue](docs/screenshots/control-center.png)
+
+The TV while nothing is queued:
+
+![Idle screen with a join QR code](docs/screenshots/tv-idle.png)
+
+*Songs and artists shown are made up.*
+
 ## What you need
 
 - **Windows**, or **Linux** (see [Linux](#linux) below). macOS is not supported yet.
