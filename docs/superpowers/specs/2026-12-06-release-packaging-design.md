@@ -27,6 +27,9 @@ Each stage gets its own plan and produces something usable.
 | 2. Windows | Setup `.exe` bundling Node, reusing `scripts/tray.ps1`; mpv, ffmpeg and yt-dlp fetched at install time |
 | 3. macOS | `platform/mac.js`, a launcher and an app bundle built on CI, labelled experimental |
 
+Stage 1 is done (`v0.1.0`). Stages 2 and 3 continue on Windows:
+[`2026-12-06-windows-and-mac-installers-handover.md`](2026-12-06-windows-and-mac-installers-handover.md).
+
 ## Decisions
 
 - Packages bundle the official Node runtime. Playwright needs Node 20 or later, newer than
