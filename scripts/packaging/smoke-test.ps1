@@ -40,8 +40,10 @@ if (-not (Test-Path -LiteralPath $InstallDir)) { Fail "Nothing was installed in 
 
 foreach ($exe in 'mpv.exe', 'ffmpeg.exe', 'ffprobe.exe', 'yt-dlp.exe') {
     $path = Join-Path $InstallDir "runtime\bin\$exe"
+    # ffmpeg and ffprobe only know -version; mpv and yt-dlp take --version.
     & $path --version *> $null
-    if ($LASTEXITCODE) { Fail "$exe --version failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE) { & $path -version *> $null }
+    if ($LASTEXITCODE) { Fail "$exe did not report its version (exit code $LASTEXITCODE)." }
 }
 
 $before = Get-Listing
