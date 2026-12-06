@@ -55,8 +55,7 @@ if defined KARAOKE_DRY_RUN (
   exit /b 0
 )
 
-if exist "%~dp0packaged" "%~dp0runtime
-ode.exe" "%~dp0scripts\ensure-chromium.js"
+if exist "%~dp0packaged" "%~dp0runtime\node.exe" "%~dp0scripts\ensure-chromium.js"
 
 rem Hand off to the hidden tray host (scripts/tray.ps1, launched via
 rem launch-tray-hidden.vbs for a genuinely zero-flash hidden launch - see
