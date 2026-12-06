@@ -18,6 +18,18 @@ fail() {
   exit 1
 }
 
+# An installed package: the app folder is read-only, so everything the app
+# writes goes to per-user folders, and Node comes with the package.
+packaged=""
+if [ -f packaged ]; then
+  packaged=1
+  export KARAOKE_CONFIG_PATH="${KARAOKE_CONFIG_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/karaoke-app/config.local.json}"
+  export KARAOKE_DATA_DIR="${KARAOKE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/karaoke-app}"
+  export KARAOKE_CACHE_DIR="${KARAOKE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/karaoke-app}"
+  export KARAOKE_LOG_DIR="${KARAOKE_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/karaoke-app/logs}"
+  export PATH="$PWD/runtime/bin:$PATH"
+fi
+
 export PORT="${PORT:-3000}"
 saved_dir_file="${XDG_CONFIG_HOME:-$HOME/.config}/karaoke-app/media-dir"
 media_dir="${MEDIA_DIR:-}"
@@ -53,9 +65,11 @@ if [ -n "$media_dir" ] && [ ! -d "$media_dir" ]; then
 fi
 export MEDIA_DIR="$media_dir"
 
-if [ ! -f config.local.json ]; then
-  cp config.example.json config.local.json
-  echo 'Created config.local.json - edit it to add your hotspot WiFi name/password for a WiFi-join QR code (optional).'
+config_file="${KARAOKE_CONFIG_PATH:-config.local.json}"
+if [ ! -f "$config_file" ]; then
+  mkdir -p "$(dirname "$config_file")"
+  cp config.example.json "$config_file"
+  echo "Created $config_file - edit it to add your hotspot WiFi name/password for a WiFi-join QR code (optional)."
 fi
 
 if [ "${KARAOKE_DRY_RUN:-}" = 1 ]; then
@@ -65,7 +79,21 @@ fi
 
 command -v node >/dev/null || fail 'Node.js was not found. Install it with: sudo dnf install nodejs'
 
-if [ ! -d node_modules ]; then
+if [ -n "$packaged" ]; then
+  # Chromium isn't in the package. The stamp is written only after a successful
+  # download, so a start without internet tries again next time.
+  playwright_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' node_modules/playwright/package.json 2>/dev/null | head -n 1)" || playwright_version=""
+  stamp="$KARAOKE_DATA_DIR/chromium-$playwright_version"
+  if [ ! -f "$stamp" ]; then
+    if [ -n "$desktop" ]; then notify-send Karaoke 'First start: downloading the TV screen renderer, this takes a few minutes.' || true; fi
+    if node node_modules/playwright/cli.js install chromium; then
+      mkdir -p "$KARAOKE_DATA_DIR"
+      : >"$stamp"
+    else
+      echo 'Warning: could not download Chromium; the TV screen will have no text overlay.' >&2
+    fi
+  fi
+elif [ ! -d node_modules ]; then
   if [ -n "$desktop" ]; then notify-send Karaoke 'First start: installing, this takes a few minutes.' || true; fi
   npm install || fail "npm install failed. Run ./launch.sh in a terminal in $PWD to see why."
   # The headless browser that draws the TV screen's text; the app runs without it.

@@ -213,3 +213,80 @@ test('install-desktop-entry.sh writes an entry pointing at this checkout, quotin
   assert.ok(entry.includes(`\nIcon=${app}/public/icons/icon-512.png\n`), entry);
   assert.ok(entry.includes('\nTerminal=false\n'), entry);
 });
+
+// The layout of an installed package: a `packaged` marker, a bundled Node and a
+// read-only app folder. The home folder deliberately has a space and Cyrillic.
+async function makeInstalled(t, { download = 'exit 0', stubs = {} } = {}) {
+  const python3 = '[ "$1" = "-c" ] && exit 0; echo "TRAY $KARAOKE_DATA_DIR|$KARAOKE_CACHE_DIR|$KARAOKE_LOG_DIR|$KARAOKE_CONFIG_PATH|$(command -v node)"';
+  const checkout = await makeCheckout(t, { stubs: { python3, npm: 'echo "NPM $*"', npx: 'echo "NPX $*"', ...stubs } });
+  await fs.writeFile(path.join(checkout.app, 'packaged'), '');
+  await fs.mkdir(path.join(checkout.app, 'runtime', 'bin'), { recursive: true });
+  await fs.writeFile(path.join(checkout.app, 'runtime', 'bin', 'node'), `#!/bin/sh\necho "NODE $*"\n${download}\n`, { mode: 0o755 });
+  const home = path.join(checkout.root, 'Дом пользователя');
+  await fs.mkdir(home);
+  const env = {
+    HOME: home, XDG_CONFIG_HOME: '', XDG_DATA_HOME: '', XDG_CACHE_HOME: '', XDG_STATE_HOME: '',
+    KARAOKE_CONFIG_PATH: '', KARAOKE_DATA_DIR: '', KARAOKE_CACHE_DIR: '', KARAOKE_LOG_DIR: '',
+    MEDIA_DIR: checkout.root, KARAOKE_DRY_RUN: '',
+  };
+  const start = (extra = {}) => checkout.run({ ...env, ...extra });
+  return { ...checkout, home, start };
+}
+
+async function addPlaywright(app) {
+  await fs.mkdir(path.join(app, 'node_modules', 'playwright'));
+  await fs.writeFile(path.join(app, 'node_modules', 'playwright', 'package.json'), '{\n  "name": "playwright",\n  "version": "9.8.7"\n}\n');
+}
+
+test('installed: config is seeded in the user config folder and the app folder gains no files', options, async (t) => {
+  const checkout = await makeInstalled(t);
+  await addPlaywright(checkout.app);
+  const before = (await fs.readdir(checkout.app, { recursive: true })).sort();
+  const result = await checkout.start();
+  assert.equal(result.code, 0, result.stderr);
+  const dir = (...parts) => path.join(checkout.home, ...parts, 'karaoke-app');
+  const config = path.join(dir('.config'), 'config.local.json');
+  await fs.access(config);
+  assert.ok(result.stdout.includes(
+    `TRAY ${dir('.local', 'share')}|${dir('.cache')}|${path.join(dir('.local', 'state'), 'logs')}|${config}|${path.join(checkout.app, 'runtime', 'bin', 'node')}`,
+  ), result.stdout);
+  assert.deepEqual((await fs.readdir(checkout.app, { recursive: true })).sort(), before);
+});
+
+test('installed: folders already set in the environment are kept', options, async (t) => {
+  const checkout = await makeInstalled(t);
+  await addPlaywright(checkout.app);
+  const mine = path.join(checkout.root, 'my data');
+  const result = await checkout.start({ KARAOKE_DATA_DIR: mine });
+  assert.ok(result.stdout.includes(`TRAY ${mine}|`), result.stdout + result.stderr);
+});
+
+test('installed: a successful Chromium download runs once', options, async (t) => {
+  const checkout = await makeInstalled(t);
+  await addPlaywright(checkout.app);
+  const first = await checkout.start();
+  assert.match(first.stdout, /NODE node_modules\/playwright\/cli\.js install chromium\n/);
+  await fs.access(path.join(checkout.home, '.local', 'share', 'karaoke-app', 'chromium-9.8.7'));
+  const second = await checkout.start();
+  assert.ok(!second.stdout.includes('NODE '), second.stdout);
+  assert.match(second.stdout, /TRAY /);
+});
+
+test('installed: a failed Chromium download still starts the tray and is retried next start', options, async (t) => {
+  const checkout = await makeInstalled(t, { download: 'exit 1' });
+  await addPlaywright(checkout.app);
+  for (let i = 0; i < 2; i += 1) {
+    const result = await checkout.start();
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /NODE node_modules\/playwright\/cli\.js install chromium\n/);
+    assert.match(result.stdout, /TRAY /);
+    assert.match(result.stderr, /no text overlay/);
+  }
+});
+
+test('installed: npm and npx are never called', options, async (t) => {
+  const checkout = await makeInstalled(t);
+  await fs.rmdir(path.join(checkout.app, 'node_modules'));
+  const result = await checkout.start();
+  assert.ok(!/NPM |NPX /.test(result.stdout), result.stdout);
+});
