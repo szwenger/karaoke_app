@@ -231,4 +231,10 @@ read-only), no internet-facing exposure (LAN/hotspot only, plain HTTP — no TLS
 Release packaging is staged: Linux `.rpm`/`.deb` first, then Windows, then macOS. Spec:
 `docs/superpowers/specs/2026-12-06-release-packaging-design.md`. An installed copy's folder is
 read-only, so every new writable path must go through `src/paths.js`, and every new runtime
-file must be in the allowlist in `scripts/packaging/build-linux.sh`.
+file must be in the allowlist in `scripts/packaging/build-linux.sh` and
+`scripts/packaging/build-windows.ps1`. Windows bundles pinned, checksummed Node, mpv, ffmpeg and
+yt-dlp (`packaging/windows/deps.json`); bump a version there and in `THIRD-PARTY.txt` together
+(a test checks they agree).
+
+## Session handoff
+Chats do not sync between devices. Follow the HANDOFF.md convention from `C:\Users\Simon\Documents\02_Dev\CLAUDE.md`: read `HANDOFF.md` at session start if present; at the end of a meaningful session (or when the user switches device) rewrite it (goal, state, next steps, how to verify, uncommitted work, decisions, open questions; under ~60 lines, no secrets). Commit or push only when asked.
