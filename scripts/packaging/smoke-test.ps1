@@ -79,6 +79,7 @@ try {
     }
 }
 if ((Get-Content "$serverLog.err" -Raw -ErrorAction SilentlyContinue) -match 'mpv not found') { Fail 'The server did not find the bundled mpv on PATH.' }
+if ((Get-Content "$serverLog.err" -Raw -ErrorAction SilentlyContinue) -match 'Failed to start mpv \(spawn .*ENOENT') { Fail 'The server found mpv but could not start it (a path with non-ASCII letters?).' }
 $settings = Join-Path $dataDir 'settings.json'
 if (-not (Test-Path $settings) -or (Get-Item $settings).Length -eq 0) { Fail "$settings was not written." }
 

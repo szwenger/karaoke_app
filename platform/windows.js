@@ -1,5 +1,6 @@
-const { execFileSync, execFile } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
+const path = require('node:path');
 
 // Fallback install location confirmed during the Phase 0 spike
 // (winget install shinchiro.mpv) in case mpv isn't on PATH.
@@ -26,13 +27,18 @@ function getSystemFontPath(existsSync = fs.existsSync) {
   return SYSTEM_FONT_CANDIDATES.find((candidate) => existsSync(candidate)) || null;
 }
 
-function findMpvOnPath() {
-  try {
-    const output = execFileSync('where', ['mpv'], { encoding: 'utf8' });
-    return output.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || null;
-  } catch {
-    return null;
+// Walks PATH itself rather than running `where`: `where` prints in the console's
+// code page, so a profile folder with Cyrillic or other non-ASCII letters came
+// back garbled and mpv then failed to start. Same order as `where` (.com first).
+function findMpvOnPath(env = process.env, existsSync = fs.existsSync) {
+  const dirs = (env.PATH || env.Path || '').split(';').filter(Boolean);
+  for (const dir of dirs) {
+    for (const name of ['mpv.com', 'mpv.exe']) {
+      const candidate = path.join(dir.replace(/^"|"$/g, ''), name);
+      if (existsSync(candidate)) return candidate;
+    }
   }
+  return null;
 }
 
 function getMpvBinaryPath() {
@@ -119,6 +125,7 @@ module.exports = {
   startHotspotOrGetNetworkInfo,
   stopHotspot,
   getMpvBinaryPath,
+  findMpvOnPath,
   getMpvIpcPath,
   checkRubberbandSupport,
   getSystemFontPath,
