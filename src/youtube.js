@@ -3,6 +3,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { log } = require('./log');
 const { stripBracketedSuffixesAnywhere } = require('./titleSplit');
+const { paths } = require('./paths');
 
 // The YouTube-download fallback for songs missing from the local library:
 // search (metadata only, no download) -> admin/user picks one and confirms an
@@ -20,8 +21,8 @@ const DOWNLOADS_DIRNAME = 'karaoke_app-downloads';
 // `ENOENT ... mkdir '\\?'` from trying to create a folder on a nonexistent
 // drive. `getDownloadsDir()` is applied to this the same way as a real
 // MEDIA_DIR, so the download still lands in a `karaoke_app-downloads`
-// subfolder, just inside the app's own directory instead of the library.
-const APP_LOCAL_MEDIA_ROOT = path.join(__dirname, '..');
+// subfolder, just inside paths.downloadsRoot (the app folder in a checkout).
+const APP_LOCAL_MEDIA_ROOT = paths.downloadsRoot;
 
 function getDownloadsDir(mediaDir) {
   return path.join(mediaDir, DOWNLOADS_DIRNAME);
@@ -39,7 +40,7 @@ async function resolveDownloadsRoot(mediaDir) {
       // Worth a warning, not silence: a download landing in the app's own
       // folder instead of the real library (with no explanation) looked
       // exactly like a bug the one time this was actually hit for real.
-      log.warn(`MEDIA_DIR (${mediaDir}) isn't reachable — this download will land in the app's own folder instead of your library.`);
+      log.warn(`MEDIA_DIR (${mediaDir}) isn't reachable — this download will land in the app's fallback folder instead of your library.`);
     }
   }
   return APP_LOCAL_MEDIA_ROOT;

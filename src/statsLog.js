@@ -1,11 +1,12 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // Deliberately NOT in .cache/ (see .gitignore) — that directory is documented
 // as disposable/regenerated, and a party's play history isn't. Append-only
 // JSONL: one JSON object per real play, no read-modify-write per write.
-const DEFAULT_LOG_PATH = path.join(__dirname, '..', 'data', 'stats-log.jsonl');
+const DEFAULT_LOG_PATH = path.join(paths.dataDir, 'stats-log.jsonl');
 
 // A "session" is a run of plays with no gap longer than this between
 // consecutive songs — used for avgSongsPerSession/longestSession (party) and
