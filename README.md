@@ -1,19 +1,35 @@
+<div align="center">
+
 # Karaoke Queue
 
-**A self-hosted karaoke system for house parties.** One computer plays your song library on
-the TV through [mpv](https://mpv.io/). Guests scan a QR code and use their phones to search,
-queue and control the music, with nothing to install.
+**Turn any TV and a folder of songs into a party karaoke night. Guests scan a QR code and queue from their phones.**
 
-<p align="center">
-  <img src="docs/screenshots/search.png" width="250" alt="Song search on a phone, with matching songs and add buttons">
-  <img src="docs/screenshots/queue.png" width="250" alt="Queue with playback controls and the now-playing bar">
-  <img src="docs/screenshots/admin-settings.png" width="250" alt="Admin settings sheet">
-</p>
+[![Release](https://img.shields.io/badge/release-latest-blue)](../../releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-lightgrey)](#platform-support)
+[![Node](https://img.shields.io/badge/node-%E2%89%A5%2020-green)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
+
+<img src="docs/screenshots/control-center.png" width="820" alt="Desktop control center with search results beside the queue">
+
+<img src="docs/screenshots/search.png" width="200" alt="Song search on a phone, with matching songs and add buttons">
+<img src="docs/screenshots/queue.png" width="200" alt="Queue with playback controls and the now-playing bar">
+<img src="docs/screenshots/admin-settings.png" width="200" alt="Admin settings sheet">
+<img src="docs/screenshots/tv-idle.png" width="320" alt="TV idle screen with a join QR code">
+
+<sub>All songs and artists shown are fictional.</sub>
+
+</div>
+
+## Why
+
+Karaoke apps want accounts, subscriptions or a stream of whatever they licensed. This one plays
+**your own song files** through [mpv](https://mpv.io/) on one computer, and every guest controls
+it from their own phone browser with nothing to install. It runs on your network, with no
+cloud and no sign-up.
 
 ## Contents
 
 - [Features](#features)
-- [Screenshots](#screenshots)
 - [Platform support](#platform-support)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -44,18 +60,6 @@ queue and control the music, with nothing to install.
 - A system tray icon to open the control center, show the PIN or quit
 
 Several of these features are off by default. An admin can enable them in **Settings**.
-
-## Screenshots
-
-### Control center
-
-![Desktop control center with search results beside the queue](docs/screenshots/control-center.png)
-
-### TV idle screen
-
-![Idle screen with a join QR code](docs/screenshots/tv-idle.png)
-
-*All songs and artists shown are fictional.*
 
 ## Platform support
 
