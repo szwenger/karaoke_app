@@ -4,7 +4,6 @@ name: release
 # Run by hand (workflow_dispatch) to build and test the packages only.
 on:
   push:
-    branches: [linux-packages] # TEMPORARY: trial run, remove before merging
     tags: ['v*']
   workflow_dispatch:
 
