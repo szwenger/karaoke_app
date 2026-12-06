@@ -11,13 +11,6 @@
 
 <img src="docs/screenshots/control-center.png" width="820" alt="Desktop control center with search results beside the queue">
 
-<img src="docs/screenshots/search.png" width="200" alt="Song search on a phone, with matching songs and add buttons">
-<img src="docs/screenshots/queue.png" width="200" alt="Queue with playback controls and the now-playing bar">
-<img src="docs/screenshots/admin-settings.png" width="200" alt="Admin settings sheet">
-<img src="docs/screenshots/tv-idle.png" width="320" alt="TV idle screen with a join QR code">
-
-<sub>All songs and artists shown are fictional.</sub>
-
 </div>
 
 ## Why
@@ -27,8 +20,23 @@ Karaoke apps want accounts, subscriptions or a stream of whatever they licensed.
 it from their own phone browser with nothing to install. It runs on your network, with no
 cloud and no sign-up.
 
+## See it
+
+| Guests, on their phones | | |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/search.png" width="220" alt="Song search on a phone, with matching songs and add buttons"> | <img src="docs/screenshots/queue.png" width="220" alt="Queue with playback controls and the now-playing bar"> | <img src="docs/screenshots/admin-settings.png" width="220" alt="Admin settings sheet"> |
+| **Search** the library | **Queue** and playback controls | **Admin** settings for the host |
+
+| On the TV, when nothing is playing |
+|:---:|
+| <img src="docs/screenshots/tv-idle.png" width="520" alt="TV idle screen with a join QR code"> |
+| **Idle screen** with a join QR code |
+
+*All songs and artists shown are fictional.*
+
 ## Contents
 
+- [See it](#see-it)
 - [Features](#features)
 - [Platform support](#platform-support)
 - [Requirements](#requirements)
