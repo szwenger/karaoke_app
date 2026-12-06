@@ -50,8 +50,7 @@ $before = Get-Listing
 
 # The installed launcher's settings, but never launch.bat itself: it opens a fullscreen mpv.
 # launch.bat puts the bundled programs first on PATH; the server must find mpv there.
-$env:PATH = (Join-Path $InstallDir 'runtimein') + ';' + $env:PATH
-Write-Host "where mpv: $(where.exe mpv 2>&1)"; Write-Host "PATH starts: $($env:PATH.Substring(0, 200))"
+$env:PATH = (Join-Path $InstallDir 'runtime\bin') + ';' + $env:PATH
 $env:PORT = '3999'
 $env:KARAOKE_CONFIG_PATH = $configPath
 $env:KARAOKE_DATA_DIR = $dataDir
