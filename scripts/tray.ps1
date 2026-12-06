@@ -34,6 +34,19 @@ function Log($msg) {
 }
 Log "=== tray.ps1 starting, PID=$PID ==="
 
+# One tray per user session: a second launch (Start Menu clicked twice) would start
+# a second server that takes over the first one's mpv socket. Open the running
+# app's page instead and leave.
+$script:SingleInstance = New-Object System.Threading.Mutex($false, "Local\KaraokeQueueTray")
+$script:OwnsInstance = $false
+try { $script:OwnsInstance = $script:SingleInstance.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $script:OwnsInstance = $true }
+if (-not $script:OwnsInstance) {
+    Log "already running, opening the page and exiting"
+    $p = if ($env:PORT) { $env:PORT } else { 3000 }
+    Start-Process "http://localhost:$p/"
+    exit 0
+}
+
 # The THIRD real bug in this file, and the actual explanation for the very
 # first "server/mpv running fine but no browser auto-open" report: this
 # process has no console at all (launched via launch-tray-hidden.vbs's

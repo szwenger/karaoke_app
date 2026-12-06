@@ -18,3 +18,11 @@ test('tray.ps1 prefers the bundled node and the configured config path', options
   assert.ok(text.includes('runtime\\node.exe'), 'bundled node.exe is not used');
   assert.ok(text.includes('KARAOKE_CONFIG_PATH'), 'KARAOKE_CONFIG_PATH is ignored');
 });
+
+test('tray.ps1 takes a per-session lock and a second copy exits', options, () => {
+  const text = fs.readFileSync(SCRIPT, 'utf8');
+  assert.ok(text.includes('Local\\KaraokeQueueTray'), 'no named mutex');
+  const snippet = `$m = New-Object System.Threading.Mutex($false, "Local\\KaraokeQueueTestLock"); $a = $m.WaitOne(0); $r = & pwsh -NoProfile -Command '$m = New-Object System.Threading.Mutex($false, "Local\\KaraokeQueueTestLock"); $m.WaitOne(0)'; "$a $r"`;
+  const out = spawnSync('pwsh', ['-NoProfile', '-Command', snippet], { encoding: 'utf8' });
+  assert.equal(out.stdout.trim(), 'True False');
+});
