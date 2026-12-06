@@ -49,6 +49,8 @@ foreach ($exe in 'mpv.exe', 'ffmpeg.exe', 'ffprobe.exe', 'yt-dlp.exe') {
 $before = Get-Listing
 
 # The installed launcher's settings, but never launch.bat itself: it opens a fullscreen mpv.
+# launch.bat puts the bundled programs first on PATH; the server must find mpv there.
+$env:PATH = (Join-Path $InstallDir 'runtimein') + ';' + $env:PATH
 $env:PORT = '3999'
 $env:KARAOKE_CONFIG_PATH = $configPath
 $env:KARAOKE_DATA_DIR = $dataDir
@@ -76,6 +78,7 @@ try {
         if (Test-Path $log) { Write-Host "--- $log"; Get-Content $log }
     }
 }
+if ((Get-Content "$serverLog.err" -Raw -ErrorAction SilentlyContinue) -match 'mpv not found') { Fail 'The server did not find the bundled mpv on PATH.' }
 $settings = Join-Path $dataDir 'settings.json'
 if (-not (Test-Path $settings) -or (Get-Item $settings).Length -eq 0) { Fail "$settings was not written." }
 
