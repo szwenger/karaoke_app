@@ -15,12 +15,6 @@ import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-try:
-    gi.require_version('AppIndicator3', '0.1')
-    from gi.repository import AppIndicator3  # noqa: E402
-except (ImportError, ValueError):
-    AppIndicator3 = None
-
 try:  # newer PyGObject moved the Unix-only calls into their own namespace
     gi.require_version('GLibUnix', '2.0')
     from gi.repository import GLibUnix  # noqa: E402
@@ -30,6 +24,14 @@ except (ImportError, ValueError, AttributeError):
     add_signal = GLib.unix_signal_add
 
 import tray_core  # noqa: E402
+
+AppIndicator3 = None
+indicator_namespace = tray_core.pick_indicator(gi.require_version)
+if indicator_namespace:
+    try:
+        AppIndicator3 = getattr(__import__('gi.repository', fromlist=[indicator_namespace]), indicator_namespace)
+    except (ImportError, AttributeError):
+        pass
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PORT = int(os.environ.get('PORT') or 3000)
@@ -178,8 +180,9 @@ class TrayHost:
         threading.Thread(target=work, daemon=True).start()
 
     def open_config(self):
-        config = REPO_ROOT / 'config.local.json'
+        config = Path(tray_core.config_path(os.environ, REPO_ROOT))
         if not config.exists():
+            config.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO_ROOT / 'config.example.json', config)
         xdg_open(config)
 

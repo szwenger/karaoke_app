@@ -75,6 +75,22 @@ def media_dir_warning(env=os.environ):
     return None
 
 
+def config_path(env, repo_root):
+    """Where the user's config.local.json lives (installed packages move it)."""
+    return env.get('KARAOKE_CONFIG_PATH') or os.path.join(repo_root, 'config.local.json')
+
+
+def pick_indicator(require):
+    """The tray library to load, or None. Ubuntu and Debian ship only Ayatana's."""
+    for namespace in ('AppIndicator3', 'AyatanaAppIndicator3'):
+        try:
+            require(namespace, '0.1')
+        except ValueError:
+            continue
+        return namespace
+    return None
+
+
 def lock_path(env=os.environ):
     runtime = env.get('XDG_RUNTIME_DIR')
     if runtime:
