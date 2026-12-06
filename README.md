@@ -239,4 +239,4 @@ Further reading:
 
 ## License
 
-Released under the [MIT License](LICENSE). Bundled fonts and third-party libraries keep their own licenses.
+Released under the [MIT License](LICENSE). The bundled fonts are licensed under the SIL Open Font License 1.1 ([Manrope](assets/fonts/OFL-Manrope.txt), [Space Mono](assets/fonts/OFL-SpaceMono.txt), [Unbounded](assets/fonts/OFL-Unbounded.txt)). Third-party libraries keep their own licenses.
