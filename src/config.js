@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // User-editable, gitignored (see .gitignore's existing config.local.json
 // entry) local config — currently just the optional WiFi credentials for the
@@ -10,7 +11,7 @@ const { log } = require('./log');
 // file the user can hand-edit is simpler than a two-prompt cmd.exe flow (and
 // ran into real cmd.exe bugs doing it that way — see CLAUDE.md), and this is
 // a hotspot password, not a secret worth more ceremony than that.
-const CONFIG_PATH = path.join(__dirname, '..', 'config.local.json');
+const CONFIG_PATH = paths.configPath;
 
 // Missing or invalid file both resolve to "no config" rather than throwing —
 // same graceful-degradation convention as a missing MEDIA_DIR or mpv

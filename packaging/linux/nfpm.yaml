@@ -1,0 +1,58 @@
+# Run from the repo root by scripts/packaging/build-linux.sh.
+name: karaoke-queue
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: video
+maintainer: Simon Zwenger <szwenger@users.noreply.github.com>
+description: Self-hosted karaoke queue for house parties, playing on the TV through mpv.
+homepage: https://github.com/szwenger/karaoke_app
+license: MIT
+
+contents:
+  - src: build/linux/app/
+    dst: /usr/lib/karaoke-queue
+    type: tree
+  - src: /usr/lib/karaoke-queue/launch.sh
+    dst: /usr/bin/karaoke-queue
+    type: symlink
+  - src: packaging/linux/karaoke-queue.desktop
+    dst: /usr/share/applications/karaoke-queue.desktop
+  - src: public/icons/icon-192.png
+    dst: /usr/share/icons/hicolor/192x192/apps/karaoke-queue.png
+  - src: public/icons/icon-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/karaoke-queue.png
+
+overrides:
+  rpm:
+    depends:
+      - mpv
+      # File dependencies, so both Fedora's ffmpeg-free and RPM Fusion's ffmpeg satisfy them.
+      - /usr/bin/ffmpeg
+      - /usr/bin/ffprobe
+      - python3-gobject
+      - gtk3
+      - zenity
+      - fontconfig
+    recommends:
+      - yt-dlp
+      - libappindicator-gtk3
+      - gnome-shell-extension-appindicator
+      - libnotify
+      - xdg-utils
+      - NetworkManager
+  deb:
+    depends:
+      - mpv
+      - ffmpeg
+      - python3
+      - python3-gi
+      - gir1.2-gtk-3.0
+      - zenity
+      - fontconfig
+    recommends:
+      - yt-dlp
+      - gir1.2-ayatanaappindicator3-0.1
+      - libnotify-bin
+      - xdg-utils
+      - network-manager

@@ -3,11 +3,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // One cache dir, gitignored/regenerated — same treatment as .cache/song-scan-cache.json
 // and public/vendor/. Keyed by song id (already a stable hash of the file's path relative
 // to MEDIA_DIR, see src/songIndex.js), so it survives a rescan of unchanged files.
-const THUMBNAIL_DIR = path.join(__dirname, '..', '.cache', 'thumbnails');
+const THUMBNAIL_DIR = path.join(paths.cacheDir, 'thumbnails');
 
 function getThumbnailCachePath(song, cacheDir = THUMBNAIL_DIR) {
   return path.join(cacheDir, `${song.id}.jpg`);

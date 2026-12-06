@@ -184,5 +184,23 @@ class InstanceLockTests(unittest.TestCase):
             again.close()
 
 
+class InstalledLayoutTest(unittest.TestCase):
+    def test_config_path_follows_the_environment(self):
+        self.assertEqual(tray_core.config_path({'KARAOKE_CONFIG_PATH': '/home/x/c.json'}, '/app'), '/home/x/c.json')
+        self.assertEqual(tray_core.config_path({}, '/app'), os.path.join('/app', 'config.local.json'))
+
+    def pick(self, *available):
+        def require(namespace, version):
+            if namespace not in available:
+                raise ValueError(f'{namespace} not available')
+
+        return tray_core.pick_indicator(require)
+
+    def test_pick_indicator_prefers_appindicator_then_ayatana(self):
+        self.assertEqual(self.pick('AppIndicator3', 'AyatanaAppIndicator3'), 'AppIndicator3')
+        self.assertEqual(self.pick('AyatanaAppIndicator3'), 'AyatanaAppIndicator3')
+        self.assertIsNone(self.pick())
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -3,10 +3,11 @@ const fs = require('node:fs/promises');
 const { PNG } = require('pngjs');
 const { WIDTH, HEIGHT } = require('./idleOverlayTemplates');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // Same directory the baked idle background/QR assets already live in (see
 // src/idleScreen.js) — gitignored, regenerated, not committed.
-const CACHE_DIR = path.join(__dirname, '..', '.cache', 'idle');
+const CACHE_DIR = path.join(paths.cacheDir, 'idle');
 const RENDER_HTML_PATH = path.join(CACHE_DIR, 'overlay-render.html');
 const OVERLAY_BGRA_PATH = path.join(CACHE_DIR, 'overlay.bgra');
 
@@ -196,4 +197,4 @@ function pngBufferToBgra(buffer, factor = 1) {
   return out;
 }
 
-module.exports = { IdleOverlay, pngBufferToBgra, OVERLAY_ID, SUPERSAMPLE };
+module.exports = { CACHE_DIR, IdleOverlay, pngBufferToBgra, OVERLAY_ID, SUPERSAMPLE };
