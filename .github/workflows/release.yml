@@ -5,6 +5,7 @@ name: release
 on:
   push:
     tags: ['v*']
+    branches: [windows-installer] # TEMPORARY: trial run, remove before merging
   workflow_dispatch:
 
 permissions:
