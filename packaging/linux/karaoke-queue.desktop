@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Karaoke
+Comment=Start the karaoke server and its tray icon
+Exec=karaoke-queue --desktop
+Icon=karaoke-queue
+Terminal=false
+Categories=AudioVideo;

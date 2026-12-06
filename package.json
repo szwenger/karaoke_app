@@ -5,6 +5,9 @@
   "license": "MIT",
   "description": "Self-hosted karaoke system: LAN webapp queue + admin controls driving mpv on the host TV.",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test",
