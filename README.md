@@ -1,123 +1,242 @@
-# karaoke_app
+# Karaoke Queue
 
-A self-hosted karaoke system for a house party. One host machine (Windows or Linux) plays
-video/audio through mpv to a TV; phones on the same WiFi network open a small webapp — no
-install — to search a local song library, add to a shared queue, and (if allowed) control
-playback.
+**A self-hosted karaoke system for house parties.** One computer plays your song library on
+the TV through [mpv](https://mpv.io/). Guests scan a QR code and use their phones to search,
+queue and control the music, with nothing to install.
 
-## What you need
+<p align="center">
+  <img src="docs/screenshots/search.png" width="250" alt="Song search on a phone, with matching songs and add buttons">
+  <img src="docs/screenshots/queue.png" width="250" alt="Queue with playback controls and the now-playing bar">
+  <img src="docs/screenshots/admin-settings.png" width="250" alt="Admin settings sheet">
+</p>
 
-- **Windows**, or **Linux** (see [Linux](#linux) below). macOS is not supported yet.
-- **[Node.js](https://nodejs.org/)** 18 or later.
-- **[mpv](https://mpv.io/)** with `librubberband` support — the
-  [shinchiro Windows builds](https://sourceforge.net/projects/mpv-player-windows/) work; on
-  Windows you can also `winget install shinchiro.mpv`. It doesn't need to be on your `PATH`.
-- **ffmpeg/ffprobe** on your `PATH` — used to read song metadata and (optionally) extract
-  embedded cover art. A `winget`/`choco install ffmpeg` is the easiest route.
-- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** on your `PATH` — optional, only needed for the
-  "search YouTube" fallback when a song isn't in your local library
-  (`winget install yt-dlp.yt-dlp` or `pip install -U yt-dlp`). If it's missing, the rest of the
-  app works fine; that one feature just does nothing (a startup warning says so).
-- A folder of karaoke video/audio files (`.mkv`, `.mp4`, `.m4a`), ideally named
-  `Artist - Title.ext`.
+## Contents
 
-## Quick start (no command line needed)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Platform support](#platform-support)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [Admin controls and security](#admin-controls-and-security)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [License](#license)
 
-1. Double-click **`launch.bat`**.
-2. The first time, it asks for the folder your karaoke files live in and remembers it.
-3. It starts the server (minimized console window) and opens one browser window — the
-   **control center** (search, queue, and admin controls), meant for your own laptop.
-4. mpv itself opens as the other window, showing a join QR code whenever nothing's playing;
-   drag that one to your second monitor/TV (it's already fullscreen). It switches to playing
-   the actual video the moment a song is queued, and back to the QR screen once the queue's
-   empty again — no separate TV-side browser page to manage.
-5. Phones connect to the same WiFi/hotspot the host is on, then scan the QR code (or open the
-   printed URL) to join.
-6. Searching for a song that isn't in your library? A "Search YouTube" button offers to find
-   and download it (via yt-dlp) into your library, tag it, and queue it right away — open to
-   everyone by default, an admin can restrict or fully disable it in Settings.
+## Features
 
-Optional: edit **`config.local.json`** (created from `config.example.json` on first launch) to
-add your hotspot's WiFi name/password, which adds a second, WiFi-join QR code to the TV
-display so guests don't have to type a password.
+**For guests**
 
-If one of your library's provider folders names its files "Title - Artist" instead of the
-usual "Artist - Title" (most rips get this right on their own, and a correct pair of
-embedded ARTIST/TITLE tags is detected and corrects it automatically), add it to
-`channelParserRules` in `config.local.json`, keyed by that folder's exact name:
-`"channelParserRules": { "Some Provider Folder": { "order": "title-artist" } }`. (The older
-`"channelFilenameOrder": { "Some Provider Folder": "title-artist" }` form still works.)
+- Fast search across your local library, including Latin-letter queries for Russian titles
+- A shared, live-updating queue with a now-playing bar
+- Lyrics, plus optional favorites, recommendations, party statistics and an A–Z artist catalogue
+- English, German and Russian interface, with light and dark themes
+- Installable as a web app, but works straight from the browser
 
-For a folder with messier names, the same entry takes more rules. A folder without an
-entry is parsed exactly as before, and no rescan is needed (parsing re-runs on every boot):
+**For the host**
+
+- Live key and speed changes during a song
+- Admin PIN, with optional restrictions on queue, playback and download controls
+- Mode presets and detailed feature toggles in the settings panel
+- A TV idle screen with join and Wi-Fi QR codes
+- Optional YouTube search and download for songs missing from your library
+- A system tray icon to open the control center, show the PIN or quit
+
+Several of these features are off by default. An admin can enable them in **Settings**.
+
+## Screenshots
+
+### Control center
+
+![Desktop control center with search results beside the queue](docs/screenshots/control-center.png)
+
+### TV idle screen
+
+![Idle screen with a join QR code](docs/screenshots/tv-idle.png)
+
+*All songs and artists shown are fictional.*
+
+## Platform support
+
+| Platform | Status |
+|---|---|
+| Windows | Supported |
+| Linux | Supported, developed on Fedora with GNOME. Testing with a real TV, phones and hotspot is still pending. |
+| macOS | Not supported yet |
+
+## Requirements
+
+| Software | Purpose | Required |
+|---|---|---|
+| [Node.js](https://nodejs.org/) 18 or later | Runs the server | Yes |
+| [mpv](https://mpv.io/) with `librubberband` | Video playback and key changes | Yes |
+| [ffmpeg and ffprobe](https://ffmpeg.org/) | Song metadata, thumbnails and the idle screen | Yes |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube search and download | No |
+
+You also need a folder of karaoke files (`.mkv`, `.mp4` or `.m4a`), ideally named
+`Artist - Title.ext`.
+
+## Installation
+
+First, get the code:
+
+```sh
+git clone https://github.com/szwenger/karaoke_app.git
+cd karaoke_app
+```
+
+### Windows
+
+1. Install the requirements, for example with `winget`:
+   ```powershell
+   winget install OpenJS.NodeJS shinchiro.mpv Gyan.FFmpeg yt-dlp.yt-dlp
+   ```
+   mpv does not need to be on your `PATH`. `ffmpeg`, `ffprobe` and `yt-dlp` do.
+2. Install the app's dependencies:
+   ```powershell
+   npm install
+   npx playwright install chromium
+   ```
+   Chromium draws the text overlay on the TV screen. The app runs without it.
+3. Double-click **`launch.bat`**.
+
+### Linux
+
+1. Install the requirements (Fedora):
+   ```sh
+   sudo dnf install nodejs mpv ffmpeg-free yt-dlp zenity python3-gobject gtk3 libappindicator-gtk3 gnome-shell-extension-appindicator
+   ```
+2. Log out and back in, then enable tray icons:
+   ```sh
+   gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+   ```
+   Without the extension, a small window with the same actions appears instead.
+3. Start the app. The first run installs its dependencies, which takes a few minutes:
+   ```sh
+   ./launch.sh
+   ```
+4. Optional: add a "Karaoke" icon to the app grid:
+   ```sh
+   scripts/linux/install-desktop-entry.sh
+   ```
+
+## Usage
+
+1. **Choose your song folder.** The launcher asks on first start and remembers your choice.
+2. **Use the control center.** It opens in your browser and is meant for the host computer.
+3. **Set up the TV.** Move the fullscreen mpv window to the TV. It shows a join QR code while
+   nothing is queued and switches to the video as soon as a song starts.
+4. **Invite guests.** Phones join the same Wi-Fi network or hotspot, then scan the QR code.
+5. **Sing.** Guests search and add songs. If a song is missing, **Search YouTube** can download
+   it into your library and queue it. An admin can restrict or disable this.
+
+Only download content that you have the right to use.
+
+## Configuration
+
+### Song folder
+
+| Platform | Saved in | To change it |
+|---|---|---|
+| Windows | The `MEDIA_DIR` user environment variable | `setx MEDIA_DIR "D:\Karaoke"` |
+| Linux | `~/.config/karaoke-app/media-dir` | Edit or delete the file |
+
+On Linux, setting `MEDIA_DIR` for a single run overrides the saved folder.
+
+### `config.local.json`
+
+The launcher creates this file from [`config.example.json`](config.example.json) on first
+start. It is ignored by Git.
+
+| Key | Purpose |
+|---|---|
+| `wifiSsid`, `wifiPassword` | Adds a Wi-Fi join QR code to the TV screen |
+| `geniusApiToken` | Optional token for Genius lyrics lookup |
+| `defaultSettings` | Starting values for settings. Changes made in the app take precedence. |
+| `channelParserRules` | Per-folder filename parsing rules (see below) |
+
+### Filename parsing rules
+
+If a folder names its files differently from `Artist - Title`, add a rule keyed by the
+folder's exact name:
+
+```json
+"channelParserRules": {
+  "Some Provider Folder": { "order": "title-artist" }
+}
+```
+
+Folders without a rule are parsed as usual. Changes apply on the next start without a rescan.
+The older `channelFilenameOrder` key still works.
 
 | Rule | Effect |
 |---|---|
 | `order` | `"title-artist"` or `"artist-title"` for the whole folder |
 | `orderExceptions` | `{ "<filename prefix>": "artist-title" }` for single files that break the folder's order |
-| `compilationThresholdMinutes` | files longer than this become `Channel: <folder>` / `Compilation: <name>` |
-| `compilationsIncluded` | `false` leaves those compilations out of the library entirely |
-| `splitOutsideBrackets` | ignore a ` - ` inside `(...)`/`[...]` when splitting artist/title |
-| `stripTrailingNoise` | phrases to cut from the end of the filename, e.g. `["HIQH QUALITY", "plus Lirik"]` |
-| `artistSuffixesToStrip` | phrases to cut from the end of the artist, e.g. `["Acoustic Piano", "Piano"]` |
-| `normalizeFullwidth` | turn Windows-safe full-width characters (`＂`, `＊`) back into `"`, `*` |
-| `ignoreProbedArtist` | never fall back to the file's ARTIST tag (for providers that put their brand there) |
+| `compilationThresholdMinutes` | Files longer than this become `Channel: <folder>` / `Compilation: <name>` |
+| `compilationsIncluded` | `false` leaves those compilations out of the library |
+| `splitOutsideBrackets` | Ignore a ` - ` inside `(...)` or `[...]` when splitting artist and title |
+| `stripTrailingNoise` | Phrases to cut from the end of the filename, e.g. `["HIQH QUALITY", "plus Lirik"]` |
+| `artistSuffixesToStrip` | Phrases to cut from the end of the artist, e.g. `["Acoustic Piano", "Piano"]` |
+| `normalizeFullwidth` | Turn Windows-safe full-width characters (`＂`, `＊`) back into `"` and `*` |
+| `ignoreProbedArtist` | Never fall back to the file's `ARTIST` tag |
 
-## Linux
+## Admin controls and security
 
-Developed on Fedora with GNOME. Besides Node.js 18+, install:
+There are no user accounts. A random 4-digit PIN is generated at every start. You can read it
+from the tray menu, the console or the join QR dialog. The control center on the host computer
+is signed in automatically.
+
+> **Important:** The PIN is a courtesy gate for people already in the room, not real access
+> control. The app uses plain HTTP and is designed for a private network or hotspot. Do not
+> expose it to the internet.
+
+## Troubleshooting
+
+**Phones can't connect (Linux).** Open the port in the firewall. On your own hotspot, Fedora
+blocks it by default:
 
 ```sh
-sudo dnf install nodejs mpv ffmpeg-free yt-dlp zenity python3-gobject gtk3 libappindicator-gtk3 gnome-shell-extension-appindicator
-gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com   # after logging out and back in
+sudo firewall-cmd --zone=nm-shared --add-port=3000/tcp
 ```
 
-Then run `./launch.sh`. The first run installs the npm packages and the headless Chromium
-that draws the TV screen's text (after a manual `npm install`, add it with
-`npx playwright install chromium`). The first time it asks for your song folder and saves it in
-`~/.config/karaoke-app/media-dir` (edit or delete that file to change it; the `MEDIA_DIR`
-environment variable overrides it). `scripts/linux/install-desktop-entry.sh` adds a
-"Karaoke" icon to the app grid.
+On an ordinary network, leave out `--zone=nm-shared`. To keep the rule after a restart, also
+run the command with `--permanent`.
 
-A tray icon offers: open control center, show admin PIN, rescan library, optimize library,
-open config file, and quit (stops the server and mpv). Without the GNOME extension a small
-window with the same buttons appears instead. The server log is
-`~/.local/state/karaoke-app/server.log`.
+**No hotspot (Linux).** The app only detects a hotspot. Turn it on under
+**Settings > Wi-Fi > Turn On Wi-Fi Hotspot**, or put the host and phones on the same network.
 
-- **Hotspot:** the app only detects it. Turn it on yourself (Settings > Wi-Fi > Turn On
-  Wi-Fi Hotspot) or put the host and phones on the same network.
-- **Phones can't connect?** Open the port in the firewall. On your own hotspot, Fedora
-  blocks it by default: `sudo firewall-cmd --zone=nm-shared --add-port=3000/tcp`. On an
-  ordinary network, leave out `--zone=nm-shared`. Add `--permanent` and run it again to keep it.
+**Server log (Linux).** See `~/.local/state/karaoke-app/server.log`.
 
-## Running it directly (for development)
+**Key changes do nothing.** Check that your mpv build includes `librubberband`:
+`mpv --af=help` should list `rubberband`.
+
+## Development
+
+Run the server directly:
 
 ```sh
 npm install
-MEDIA_DIR="D:/Karaoke" npm start   # PowerShell: $env:MEDIA_DIR="D:/Karaoke"; npm start
+MEDIA_DIR="/path/to/songs" npm start   # PowerShell: $env:MEDIA_DIR="D:/Karaoke"; npm start
 ```
 
-Then open `http://localhost:3000/` (control center) yourself. Without `MEDIA_DIR` the server
-still starts, just with an empty song library. mpv (see prerequisites above) is spawned
-automatically as the TV-side window — no separate URL to open for that.
+Then open `http://localhost:3000/`. This also starts a fullscreen mpv window. Without
+`MEDIA_DIR`, the library is empty.
 
-## Admin controls
-
-There's no login system — a random 4-digit PIN is generated each time the server starts and
-printed to the console (also shown in the control center's QR modal). Anyone who enters it
-gets a token that unlocks reordering the queue, restricting queue/playback controls to admins
-only, and adjusting playback speed/key. This is a courtesy gate for people already in the
-room, not real access control.
-
-## Running the tests
+Run the tests:
 
 ```sh
 npm test
 python3 -m unittest discover -s scripts/linux   # Linux tray host
 ```
 
-## More detail
+Further reading:
 
-`plan.md` is the full design document (architecture, decisions, and their reasoning);
-`CLAUDE.md` is a working-notes summary aimed at an AI assistant picking up this codebase, but
-is equally useful as a terse technical reference for a human.
+- [`plan.md`](plan.md): design document covering architecture and decisions
+- [`CLAUDE.md`](CLAUDE.md): concise technical reference and working notes
+- [`docs/`](docs/): detailed notes on playback, the launchers, the frontend and testing
+
+## License
+
+Released under the [MIT License](LICENSE). Bundled fonts and third-party libraries keep their own licenses.
