@@ -104,7 +104,7 @@ test('reconnect delay backs off exponentially, caps, and resets after a successf
   // yet, so this floods the console for anyone running the server without
   // it. No fake server listening here, so every attempt fails immediately.
   const path = pipePath();
-  const client = new MpvClient(path, { reconnectDelayMs: 20, maxReconnectDelayMs: 100 });
+  const client = new MpvClient(path, { reconnectDelayMs: 100, maxReconnectDelayMs: 400 }); // delays far above timer jitter (~15 ms on Windows CI)
   const timestamps = [];
   client.on('disconnect', () => timestamps.push(Date.now()));
   client.on('error', () => {}); // expected on every attempt here; see waitForLength's comment
@@ -117,7 +117,7 @@ test('reconnect delay backs off exponentially, caps, and resets after a successf
   for (let i = 1; i < timestamps.length; i++) gaps.push(timestamps[i] - timestamps[i - 1]);
   assert.ok(gaps[1] > gaps[0] * 1.5, `expected the 2nd gap to be meaningfully larger than the 1st: ${gaps}`);
   assert.ok(gaps[2] > gaps[1] * 1.5, `expected the 3rd gap to be meaningfully larger than the 2nd: ${gaps}`);
-  assert.ok(gaps[gaps.length - 1] <= 100 + 100, `expected the delay to be capped near 100ms, got: ${gaps}`);
+  assert.ok(gaps[gaps.length - 1] <= 400 + 100, `expected the delay to be capped near 400ms, got: ${gaps}`);
 });
 
 test('a successful connect resets the backoff delay back to the base, not wherever it left off', async () => {
