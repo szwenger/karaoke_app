@@ -80,11 +80,13 @@ fi
 command -v node >/dev/null || fail 'Node.js was not found. Install it with: sudo dnf install nodejs'
 
 if [ -n "$packaged" ]; then
-  # Chromium isn't in the package. The stamp is written only after a successful
-  # download, so a start without internet tries again next time.
+  # Chromium isn't in the package. The stamp proves a download ran to the end;
+  # the browser itself lives in Playwright's cache, which may be cleared. Either
+  # one missing means downloading (again).
   playwright_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' node_modules/playwright/package.json 2>/dev/null | head -n 1)" || playwright_version=""
   stamp="$KARAOKE_DATA_DIR/chromium-$playwright_version"
-  if [ ! -f "$stamp" ]; then
+  browser_present='process.exit(require("node:fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)'
+  if [ ! -f "$stamp" ] || ! node -e "$browser_present" 2>/dev/null; then
     if [ -n "$desktop" ]; then notify-send Karaoke 'First start: downloading the TV screen renderer, this takes a few minutes.' || true; fi
     if node node_modules/playwright/cli.js install chromium; then
       mkdir -p "$KARAOKE_DATA_DIR"
