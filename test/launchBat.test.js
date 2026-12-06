@@ -58,3 +58,10 @@ test('packaged: default data dir, and a preset one is kept', options, async (t) 
   const second = await runLaunch(t, { packaged: true, env: { KARAOKE_DATA_DIR: preset } });
   assert.ok(second.result.stdout.includes('KARAOKE_DATA_DIR=' + preset + String.fromCharCode(13, 10)), second.result.stdout);
 });
+
+test('launch.bat starts the bundled node from one intact line', () => {
+  const text = require('node:fs').readFileSync(path.join(REPO, 'launch.bat'), 'utf8');
+  const line = text.split(/\r?\n/).find((l) => l.includes('ensure-chromium.js'));
+  assert.ok(line, 'no ensure-chromium line');
+  assert.ok(line.includes('runtime\\node.exe'), 'bundled node path is broken: ' + line);
+});
