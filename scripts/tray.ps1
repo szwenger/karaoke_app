@@ -162,7 +162,10 @@ try {
     # Getting its window handle back for Quit (below) no longer depends on
     # it ever having been visible, since Get-ConsoleHandle above doesn't
     # need that.
-    $serverProc = Start-Process -FilePath "node" -ArgumentList "src/server.js" `
+    # Installed copies carry their own Node (see launch.bat); a checkout uses PATH.
+    $bundledNode = Join-Path $RepoRoot "runtime\node.exe"
+    $nodeExe = if (Test-Path $bundledNode) { $bundledNode } else { "node" }
+    $serverProc = Start-Process -FilePath $nodeExe -ArgumentList "src/server.js" `
         -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $ServerStdoutLog -RedirectStandardError $ServerStderrLog
     Log "node started, PID=$($serverProc.Id)"
@@ -324,8 +327,10 @@ function Invoke-OptimizeLibrary {
 }
 
 function Open-ConfigFile {
-    $configPath = Join-Path $RepoRoot "config.local.json"
+    # Installed copies keep it in %APPDATA% (launch.bat sets KARAOKE_CONFIG_PATH).
+    $configPath = if ($env:KARAOKE_CONFIG_PATH) { $env:KARAOKE_CONFIG_PATH } else { Join-Path $RepoRoot "config.local.json" }
     if (-not (Test-Path $configPath)) {
+        New-Item -ItemType Directory -Force (Split-Path $configPath) | Out-Null
         Copy-Item (Join-Path $RepoRoot "config.example.json") $configPath
     }
     Start-Process notepad.exe $configPath

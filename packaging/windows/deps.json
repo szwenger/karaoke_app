@@ -1,0 +1,19 @@
+{
+  "node": { "version": "22.23.5" },
+  "mpv": {
+    "version": "0.42.0",
+    "url": "https://github.com/0GMou/mpv2winget/releases/download/v0.42.0/mpv_installer_x64.exe",
+    "sha256": "8b667a322e88d08b8621c5c920aa27fa13f65ca21196aa89a7811db1c52494aa",
+    "extract": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=<tmp>, then copy everything except unins* (UNVERIFIED: spike runs on CI, see docs plan Task 4 step 2)"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+  },
+  "ytdlp": {
+    "version": "2026.12.06",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
+    "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5"
+  }
+}

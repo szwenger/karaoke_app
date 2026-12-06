@@ -154,12 +154,32 @@ named `packaged` there switches `launch.sh` to installed mode:
   browser itself in Playwright's cache is missing.
 - Ubuntu and Debian ship only the Ayatana indicator library; `tray.py` accepts either.
 
+## Windows: installed copy
+
+`karaoke-queue-<version>-setup.exe` (Inno Setup, per user) installs to
+`%LOCALAPPDATA%\Programs\Karaoke Queue` with its own Node in `runtime\node.exe` and
+mpv, ffmpeg, ffprobe and yt-dlp in `runtime\bin`. A file named `packaged` there switches
+`launch.bat` to installed mode:
+
+- It sets `KARAOKE_CONFIG_PATH` (`%APPDATA%\karaoke-app\config.local.json`), `KARAOKE_DATA_DIR`,
+  `KARAOKE_CACHE_DIR` and `KARAOKE_LOG_DIR` (under `%LOCALAPPDATA%\karaoke-app`), unless already set,
+  and puts `runtime\bin` first on `PATH` for its own process tree only.
+- `tray.ps1` starts `runtime\node.exe` when it exists, and "Open config file" uses
+  `KARAOKE_CONFIG_PATH`.
+- `scripts\ensure-chromium.js` downloads Chromium on first start (same stamp rule as Linux; a
+  failure is a warning). The Start Menu shortcut runs `launch.bat` in a normal window, so this
+  download message is visible; later starts show a brief console flash.
+- `KARAOKE_DRY_RUN=1 launch.bat` prints `MEDIA_DIR=` (and `KARAOKE_DATA_DIR=`) and stops.
+- Uninstalling removes only the install folder and shortcuts, never config, data or `MEDIA_DIR`.
+- Build: `pwsh scripts/packaging/build-windows.ps1` (needs Inno Setup 6). Smoke test:
+  `scripts/packaging/smoke-test.ps1`, only on a throwaway machine (`CI=true`).
+
 ## Cutting a release
 
 1. Set `version` in `package.json` (and run `npm install --package-lock-only`), then merge.
 2. Tag the commit `v<version>` and push the tag.
-3. `.github/workflows/release.yml` tests, builds, smoke-tests both packages in containers and
-   creates a **draft** release. Check it and publish it by hand.
+3. `.github/workflows/release.yml` tests, builds, smoke-tests the Linux packages in containers and
+   the Windows installer on a runner, and creates a **draft** release. Check it and publish it by hand.
 
 To build locally: `NFPM="podman run --rm -e VERSION -v $PWD:/w:Z -w /w
 docker.io/goreleaser/nfpm:v2.49.0" scripts/packaging/build-linux.sh`. To build and smoke-test

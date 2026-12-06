@@ -61,7 +61,7 @@ Several of these features are off by default. An admin can enable them in **Sett
 
 | Platform | Status |
 |---|---|
-| Windows | Supported |
+| Windows | Supported (installer or from source) |
 | Linux | Supported, developed on Fedora with GNOME. Testing with a real TV, phones and hotspot is still pending. |
 | macOS | Not supported yet |
 
@@ -78,6 +78,28 @@ You also need a folder of karaoke files (`.mkv`, `.mp4` or `.m4a`), ideally name
 `Artist - Title.ext`.
 
 ## Installation
+
+### From a release (Windows, 64-bit)
+
+Download `karaoke-queue-<version>-setup.exe` from the
+[Releases page](https://github.com/szwenger/karaoke_app/releases) and run it. It installs for
+your user only (no administrator rights) and includes Node.js, mpv, ffmpeg and yt-dlp. Start
+**Karaoke Queue** from the Start menu.
+
+The installer is not code-signed, so Windows SmartScreen may say "unknown publisher": choose
+**More info**, then **Run anyway**. The first start downloads the TV screen's text renderer
+(about 300 MB, once); without an internet connection the app still runs and tries again next
+time.
+
+An installed copy keeps its files outside the install folder, so updating or uninstalling never
+removes them:
+
+| Content | Folder |
+|---|---|
+| `config.local.json` | `%APPDATA%\karaoke-app\` |
+| Settings, favorites, statistics, fallback downloads | `%LOCALAPPDATA%\karaoke-app\data\` |
+| Caches (thumbnails, song scan) | `%LOCALAPPDATA%\karaoke-app\cache\` |
+| Logs | `%LOCALAPPDATA%\karaoke-app\logs\` |
 
 ### From a release (Linux, x86_64)
 

@@ -1,0 +1,30 @@
+Karaoke Queue - third-party software
+====================================
+
+Karaoke Queue itself is MIT licensed (see LICENSE). This installer also carries
+the programs below. Each runs as a separate program next to the app and keeps
+its own license.
+
+Node.js 22.23.5
+  License: MIT (runtime\LICENSE)
+  Source:  https://github.com/nodejs/node
+
+mpv 0.42.0 (Windows build, packaged by https://github.com/0GMou/mpv2winget)
+  License: GNU GPL version 2 or later (licenses\GPL-2.0.txt)
+  Source:  https://github.com/mpv-player/mpv/tree/v0.42.0
+  Build:   https://github.com/shinchiro/mpv-winbuild-cmake
+
+FFmpeg 9.1 essentials build (ffmpeg.exe, ffprobe.exe), built by Gyan Doshi
+  License: GNU GPL version 3 (licenses\GPL-3.0.txt)
+  Source:  https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/
+
+yt-dlp 2026.12.06 (yt-dlp.exe)
+  License: The Unlicense (public domain)
+  Source:  https://github.com/yt-dlp/yt-dlp
+
+Source code offer
+-----------------
+For mpv and FFmpeg, which are covered by the GPL, the complete source code is
+available at the upstream locations listed above. If you cannot get it from
+there, ask for a copy at https://github.com/szwenger/karaoke_app/issues and it
+will be supplied.

@@ -67,8 +67,56 @@ jobs:
         env:
           CI: 'true'
 
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check that the tag matches package.json
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          expected="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($expected)." >&2
+            exit 1
+          fi
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - run: pwsh scripts/packaging/build-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/
+          if-no-files-found: error
+
+  smoke-windows:
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+      - name: Install, run, upgrade and uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\karaoke-queue-*-setup.exe).FullName
+          pwsh scripts/packaging/smoke-test.ps1 -Setup $setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        env:
+          CI: 'true'
+
   release:
-    needs: smoke
+    needs: [smoke, smoke-windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -77,6 +125,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: linux-packages
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
           path: dist
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
         env:
