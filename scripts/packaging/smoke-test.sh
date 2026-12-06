@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs a built package in a throwaway container, starts the server as an
-# ordinary user and checks that nothing gets written into the install folder.
+# Installs a built package in a throwaway container, starts the server and
+# checks that nothing gets written into the install folder.
 #
 #   CI=true scripts/packaging/smoke-test.sh dist/<package>.rpm|.deb   (as root)
 set -euo pipefail
@@ -11,7 +11,9 @@ if [ "${CI:-}" != true ]; then
 fi
 
 pkg="$(readlink -f "$1")"
-app=/usr/lib/karaoke-queue
+# Both overridable so test/smokeTest.test.js can run this against a fake install.
+app="${KARAOKE_APP_DIR:-/usr/lib/karaoke-queue}"
+user_home="${KARAOKE_SMOKE_HOME:-/home/smoke}"
 
 # util-linux is only for runuser below; the minimal Fedora image lacks it.
 case "$pkg" in
@@ -33,10 +35,15 @@ id smoke >/dev/null 2>&1 || useradd --create-home smoke
 listing() { find "$app" -printf '%p %y %s %T@\n' | sort; }
 before="$(listing)"
 
-runuser -u smoke -- env HOME=/home/smoke KARAOKE_DRY_RUN=1 karaoke-queue --desktop
+runuser -u smoke -- env HOME="$user_home" KARAOKE_DRY_RUN=1 karaoke-queue --desktop
 
-runuser -u smoke -- env HOME=/home/smoke PORT=3999 bash -euo pipefail -s <<'SERVER'
-cd /usr/lib/karaoke-queue
+# boot <home> [command that switches user...]: start the server the way the
+# installed launcher sets it up, change a setting, stop it.
+boot() {
+  local home="$1"
+  shift
+  "$@" env HOME="$home" PORT=3999 KARAOKE_APP_DIR="$app" bash -euo pipefail -s <<'SERVER'
+cd "$KARAOKE_APP_DIR"
 export KARAOKE_CONFIG_PATH="$HOME/.config/karaoke-app/config.local.json"
 export KARAOKE_DATA_DIR="$HOME/.local/share/karaoke-app"
 export KARAOKE_CACHE_DIR="$HOME/.cache/karaoke-app"
@@ -65,10 +72,16 @@ runtime/bin/node -e '
   main().catch((err) => { console.error(err.message); process.exit(1); });
 '
 SERVER
+  test -s "$home/.local/share/karaoke-app/settings.json"
+}
+
+boot "$user_home" runuser -u smoke --
+# Again as root. The ordinary user can't write to the install folder anyway (and
+# the app only logs a failed write), so a stray write only shows when it succeeds.
+boot "$(mktemp -d)"
 
 if [ "$(listing)" != "$before" ]; then
   echo "The install folder $app changed while the app ran." >&2
   exit 1
 fi
-test -s /home/smoke/.local/share/karaoke-app/settings.json
 echo 'Smoke test passed.'

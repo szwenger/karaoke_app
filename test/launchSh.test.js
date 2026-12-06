@@ -216,12 +216,13 @@ test('install-desktop-entry.sh writes an entry pointing at this checkout, quotin
 
 // The layout of an installed package: a `packaged` marker, a bundled Node and a
 // read-only app folder. The home folder deliberately has a space and Cyrillic.
-async function makeInstalled(t, { download = 'exit 0', stubs = {} } = {}) {
+// The bundled-Node stub: `-e` is the "is the browser there?" check, anything else the download.
+async function makeInstalled(t, { download = ': >"$HOME/browser"', stubs = {} } = {}) {
   const python3 = '[ "$1" = "-c" ] && exit 0; echo "TRAY $KARAOKE_DATA_DIR|$KARAOKE_CACHE_DIR|$KARAOKE_LOG_DIR|$KARAOKE_CONFIG_PATH|$(command -v node)"';
   const checkout = await makeCheckout(t, { stubs: { python3, npm: 'echo "NPM $*"', npx: 'echo "NPX $*"', ...stubs } });
   await fs.writeFile(path.join(checkout.app, 'packaged'), '');
   await fs.mkdir(path.join(checkout.app, 'runtime', 'bin'), { recursive: true });
-  await fs.writeFile(path.join(checkout.app, 'runtime', 'bin', 'node'), `#!/bin/sh\necho "NODE $*"\n${download}\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(checkout.app, 'runtime', 'bin', 'node'), `#!/bin/sh\nif [ "$1" = -e ]; then [ -f "$HOME/browser" ]; exit; fi\necho "NODE $*"\n${download}\n`, { mode: 0o755 });
   const home = path.join(checkout.root, 'Дом пользователя');
   await fs.mkdir(home);
   const env = {
@@ -270,6 +271,23 @@ test('installed: a successful Chromium download runs once', options, async (t) =
   const second = await checkout.start();
   assert.ok(!second.stdout.includes('NODE '), second.stdout);
   assert.match(second.stdout, /TRAY /);
+});
+
+test('installed: Chromium is downloaded again after the browser cache was cleared', options, async (t) => {
+  const checkout = await makeInstalled(t);
+  await addPlaywright(checkout.app);
+  await checkout.start();
+  await fs.rm(path.join(checkout.home, 'browser'));
+  const result = await checkout.start();
+  assert.match(result.stdout, /NODE node_modules\/playwright\/cli\.js install chromium\n/);
+});
+
+test('installed: a download that stopped halfway is retried although the browser file exists', options, async (t) => {
+  const checkout = await makeInstalled(t, { download: ': >"$HOME/browser"; exit 1' });
+  await addPlaywright(checkout.app);
+  await checkout.start();
+  const result = await checkout.start();
+  assert.match(result.stdout, /NODE node_modules\/playwright\/cli\.js install chromium\n/);
 });
 
 test('installed: a failed Chromium download still starts the tray and is retried next start', options, async (t) => {

@@ -149,8 +149,9 @@ named `packaged` there switches `launch.sh` to installed mode:
 - Config, data, cache and logs go to XDG folders through `KARAOKE_CONFIG_PATH`,
   `KARAOKE_DATA_DIR`, `KARAOKE_CACHE_DIR` and `KARAOKE_LOG_DIR` (read by `src/paths.js`).
   Values already set in the environment win.
-- `npm` and `npx` are never run. Chromium is downloaded on first start, and a
-  `chromium-<playwright version>` file in the data folder records success.
+- `npm` and `npx` are never run. Chromium is downloaded on first start, and again if either
+  the `chromium-<playwright version>` file in the data folder (written on success) or the
+  browser itself in Playwright's cache is missing.
 - Ubuntu and Debian ship only the Ayatana indicator library; `tray.py` accepts either.
 
 ## Cutting a release
