@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // Tracks every YouTube video ID this app's own download fallback has ever
 // downloaded (see src/server.js's POST /api/youtube/download) so a later
@@ -13,7 +14,7 @@ const { log } = require('./log');
 // separate, manual bulk-download process (e.g. a whole channel ripped ahead
 // of time) — wiring those in would need knowing where each one lives on
 // disk, which isn't something this app tracks or asks for today.
-const DEFAULT_IDS_PATH = path.join(__dirname, '..', 'data', 'youtube-downloaded-ids.json');
+const DEFAULT_IDS_PATH = path.join(paths.dataDir, 'youtube-downloaded-ids.json');
 
 async function loadDownloadedVideoIds(idsPath = DEFAULT_IDS_PATH) {
   try {

@@ -1,13 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // One shared cache file, not one per MEDIA_DIR — see the key shape below,
 // which deliberately has no absolute path or mediaDir in it. That's what
 // lets a rescan hit the cache even if the same physical USB drive comes
 // back under a different drive letter next time (D: -> E:, etc.), which a
 // mediaDir-keyed cache wouldn't survive.
-const DEFAULT_CACHE_PATH = path.join(__dirname, '..', '.cache', 'song-scan-cache.json');
+const DEFAULT_CACHE_PATH = path.join(paths.cacheDir, 'song-scan-cache.json');
 
 async function loadScanCache(cachePath = DEFAULT_CACHE_PATH) {
   try {

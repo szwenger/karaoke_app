@@ -1,10 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { paths } = require('./paths');
 
 // One log file per server run instead of one ever-growing file — easier to hand over "the
 // log from tonight's party" and easier to grep. Capped at MAX_SESSION_LOGS: this app runs
 // via launch.bat/tray, not systemd, so nothing else ever cleans these up.
-const LOGS_DIR = path.join(__dirname, '..', 'logs');
+const LOGS_DIR = paths.logDir;
 const MAX_SESSION_LOGS = 10;
 // ponytail: flat 5MB-then-rotate-once per session file, not real multi-generation rotation —
 // fine for a log that's read by a human after a party, not machine-parsed at scale. A single

@@ -1,13 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
+const { paths } = require('./paths');
 
 // Global (no accounts — see CLAUDE.md's "Explicitly out of scope") set of
 // favorited song ids, keyed by addedAt timestamp so the Browse tab's
 // "Favorites only" sort (src/server.js's sortSongs) can show most-recently-
 // favorited first. Lives in /data, same not-disposable convention as
 // src/downloadedVideoIds.js/modePresets.js.
-const DEFAULT_FAVORITES_PATH = path.join(__dirname, '..', 'data', 'favorites.json');
+const DEFAULT_FAVORITES_PATH = path.join(paths.dataDir, 'favorites.json');
 
 async function loadFavorites(favoritesPath = DEFAULT_FAVORITES_PATH) {
   try {
