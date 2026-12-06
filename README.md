@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/img/icon.png" width="96" alt="Karaoke Queue app icon, a white microphone on a purple square">
+
 # Karaoke Queue
 
 **Turn any TV and a folder of songs into a party karaoke night. Guests scan a QR code and queue from their phones.**
