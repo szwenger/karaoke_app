@@ -22,6 +22,7 @@ queue and control the music, with nothing to install.
 - [Admin controls and security](#admin-controls-and-security)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
+- [License](#license)
 
 ## Features
 
@@ -235,3 +236,7 @@ Further reading:
 - [`plan.md`](plan.md): design document covering architecture and decisions
 - [`CLAUDE.md`](CLAUDE.md): concise technical reference and working notes
 - [`docs/`](docs/): detailed notes on playback, the launchers, the frontend and testing
+
+## License
+
+Released under the [MIT License](LICENSE). Bundled fonts and third-party libraries keep their own licenses.
