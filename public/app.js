@@ -4004,6 +4004,9 @@
       document.getElementById('search-empty-setup-text').textContent = folderStatusText();
       document.getElementById('song-folder-change').disabled = state.scanningFolder;
       document.getElementById('search-empty-choose-folder').disabled = state.scanningFolder;
+      for (const id of ['song-folder-scan', 'search-empty-scan']) {
+        document.getElementById(id).hidden = state.scanningFolder || state.hostSetup.folderStatus !== 'unscanned';
+      }
     }
     renderSearchResults(state.lastSongs);
   }
@@ -4013,11 +4016,22 @@
     try {
       const chosen = await api('POST', '/api/host/choose-folder');
       if (chosen.cancelled) return;
-      state.scanningFolder = true;
       state.hostSetup.mediaDir = chosen.mediaDir;
-      renderHostSetup();
-      const { songCount } = await api('POST', '/api/library/rescan');
-      showToast(songCount > 0 ? t('hostSetup.songCount').replace('{count}', String(songCount)) : t('hostSetup.empty'));
+    } catch (err) {
+      showToast(err.message);
+      return;
+    }
+    await loadSongs();
+  }
+
+  async function loadSongs() {
+    if (state.scanningFolder) return;
+    state.scanningFolder = true;
+    renderHostSetup();
+    try {
+      const { songCount, cancelled } = await api('POST', '/api/library/rescan');
+      if (cancelled) showToast(t('hostSetup.unscanned'));
+      else showToast(songCount > 0 ? t('hostSetup.songCount').replace('{count}', String(songCount)) : t('hostSetup.empty'));
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -4123,6 +4137,8 @@
   async function initHostSetup() {
     document.getElementById('song-folder-change').addEventListener('click', chooseSongFolder);
     document.getElementById('search-empty-choose-folder').addEventListener('click', chooseSongFolder);
+    document.getElementById('song-folder-scan').addEventListener('click', loadSongs);
+    document.getElementById('search-empty-scan').addEventListener('click', loadSongs);
     document.getElementById('wifi-form').addEventListener('submit', saveWifi);
     document.getElementById('update-install').addEventListener('click', installUpdate);
     document.getElementById('update-hide').addEventListener('click', () => dismissUpdate('sessionStorage', UPDATE_HIDDEN_KEY));

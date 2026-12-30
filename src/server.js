@@ -276,6 +276,8 @@ function createApp(
   } = youtubeDeps;
   // Not const: the host can pick another folder while the app runs (below).
   let { mediaDir = process.env.MEDIA_DIR } = youtubeDeps;
+  // The songs of mediaDir are not loaded: the drive was missing at boot, or the scan was cancelled.
+  let needsScan = Boolean(songIndex.scanFailed);
 
   const app = express();
   const requireAdminForQueueControls = conditionalAdmin(adminAuth, settings, 'restrictQueueControlsToAdmin');
@@ -379,7 +381,7 @@ function createApp(
   app.get('/api/host/setup', hostOnly, asyncRoute(async (req, res) => {
     const songCount = songIndex.getAll().length;
     const { wifiSsid = '', wifiPassword = '' } = loadConfig(configPath);
-    res.json({ mediaDir: mediaDir || null, folderStatus: await folderStatus(mediaDir, songCount), songCount, wifiSsid, wifiPassword });
+    res.json({ mediaDir: mediaDir || null, folderStatus: await folderStatus(mediaDir, songCount, needsScan), songCount, wifiSsid, wifiPassword });
   }));
 
   // Opens the system's folder picker on the host's screen and answers once it
@@ -394,6 +396,7 @@ function createApp(
       await fs.readdir(picked);
       await saveMediaDir(picked);
       mediaDir = picked;
+      needsScan = true;
       res.json({ mediaDir });
     } catch (err) {
       log.warn('Changing the song folder failed:', err.message);
@@ -782,6 +785,7 @@ function createApp(
     }
     // The folder was changed during this scan: its songs must not replace the new folder's.
     if (scannedDir !== mediaDir) {
+      scanStatus.clearCancelFlag(); // it was meant for this scan, not for the new folder's
       scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
       return res.status(409).json({ error: 'the song folder was changed during the scan' });
     }
@@ -789,6 +793,12 @@ function createApp(
       scanStatus.clearCancelFlag();
       scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
       return res.json({ cancelled: true, songCount: songIndex.getAll().length });
+    }
+    needsScan = false;
+    // Songs downloaded while there was no song folder live in the app's own folder.
+    for (const song of songIndex.getAll()) {
+      if (!isPathInside(APP_LOCAL_MEDIA_ROOT, song.filePath) || songs.some((s) => s.id === song.id)) continue;
+      if (await fs.access(song.filePath).then(() => true, () => false)) songs.push(song);
     }
     const previousIds = new Set(songIndex.getAll().map((s) => s.id));
     const newIds = new Set(songs.map((s) => s.id));
@@ -1556,6 +1566,12 @@ async function startMpv() {
 // the web server coming up are comparatively quick and fixed-ish.
 const BOOT_PROGRESS = { scanStart: 0.05, scanEnd: 0.7, mpvEnd: 0.9 };
 
+// Songs downloaded while there was no song folder. Few, so not cached.
+function scanFallbackDownloads() {
+  return scanMediaFolder(APP_LOCAL_MEDIA_ROOT, { channelParserRules: resolveChannelParserRules(loadConfig()) })
+    .catch(() => []); // nothing was downloaded there yet
+}
+
 async function buildSongIndex({ statusPath } = {}) {
   const mediaDir = process.env.MEDIA_DIR;
   if (!mediaDir) {
@@ -1564,7 +1580,7 @@ async function buildSongIndex({ statusPath } = {}) {
       { phase: 'No media folder configured — starting with an empty library.', progress: BOOT_PROGRESS.scanEnd },
       statusPath,
     );
-    return new SongIndex();
+    return new SongIndex(await scanFallbackDownloads());
   }
   try {
     // Cache (src/scanCache.js): keyed by relative path + size + mtime, not
@@ -1612,11 +1628,11 @@ async function buildSongIndex({ statusPath } = {}) {
     });
     await saveScanCache(cache);
     console.log(`Song index: found ${songs.length} song(s) in ${mediaDir}`);
-    return new SongIndex(songs);
+    return new SongIndex([...songs, ...await scanFallbackDownloads()]);
   } catch (err) {
     log.warn(`Song index: failed to scan ${mediaDir} (${err.message}) — starting empty.`);
     scanStatus.writeStatus({ phase: `Library scan failed: ${err.message}`, progress: BOOT_PROGRESS.scanEnd }, statusPath);
-    return new SongIndex();
+    return Object.assign(new SongIndex(await scanFallbackDownloads()), { scanFailed: true });
   }
 }
 
@@ -1768,8 +1784,8 @@ async function main() {
     const apply = async () => {
       Object.assign(hostInfo, await buildHostInfo(platform, PORT, adminAuth, { ssid, password }));
       const outPath = currentIdlePath === IDLE_SCREEN_PATH ? IDLE_SCREEN_PATH.replace(/\.mp4$/, '-2.mp4') : IDLE_SCREEN_PATH;
-      const nextPath = await buildIdleScreen({ url: hostInfo.url, ssid, password }, outPath);
-      if (nextPath) currentIdlePath = nextPath;
+      // null if there is nothing to show or it failed: never keep a code with the old password.
+      currentIdlePath = await buildIdleScreen({ url: hostInfo.url, ssid, password }, outPath);
       const wifi = Boolean(ssid && password);
       await orchestrator.setIdleScreen(currentIdlePath, {
         hasAppQr: !!hostInfo.url, hasWifiQr: wifi, ssid: wifi ? ssid : null, password: wifi ? password : null, url: hostInfo.url,

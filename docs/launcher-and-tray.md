@@ -194,6 +194,9 @@ container.
 - `src/hostSetup.js` serves song folder and Wi-Fi to the host computer's own browser only
   (loopback plus Host and Origin checks). `platform.pickFolder` opens the system's folder window,
   `platform.saveMediaDir` saves to `MEDIA_DIR` (Windows) or the `media-dir` file (Linux).
+- A folder whose scan failed at boot (drive unplugged) or was cancelled is `unscanned`: the page
+  offers "Load songs". Songs downloaded without a song folder stay in the app's own folder and
+  remain in the library.
 - The tray's "Settings" and "Change song folder..." open the page at `#settings` and `#song-folder`.
 - `src/updateCheck.js` compares `package.json`'s version with the newest GitHub release. An
   installed Windows copy downloads the `-setup.exe`, checks it against GitHub's SHA-256 digest and

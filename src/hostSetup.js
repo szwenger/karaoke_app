@@ -18,13 +18,14 @@ function requireHost(adminAuth) {
   };
 }
 
-async function folderStatus(mediaDir, songCount) {
+async function folderStatus(mediaDir, songCount, needsScan = false) {
   if (!mediaDir) return 'unset';
   try {
     await fs.readdir(mediaDir);
   } catch {
     return 'unreachable';
   }
+  if (needsScan) return 'unscanned';
   return songCount > 0 ? 'ok' : 'empty';
 }
 
