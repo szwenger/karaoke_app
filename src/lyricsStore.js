@@ -3,7 +3,7 @@ const path = require('node:path');
 const { log } = require('./log');
 const { paths } = require('./paths');
 
-// { [songId]: { lyrics: string, source: 'lrclib' | 'genius', fetchedAt: number } }
+// { [songId]: { lyrics: string, source: 'lrclib' | 'akkordov' | 'mychords' | 'amdm', fetchedAt: number } }
 // Same load-at-boot/save-on-every-change, /data (not disposable) convention
 // as src/downloadedVideoIds.js/src/modePresets.js.
 const DEFAULT_LYRICS_PATH = path.join(paths.dataDir, 'lyrics.json');

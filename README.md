@@ -218,7 +218,6 @@ package keeps it in `~/.config/karaoke-app/`.
 | Key | Purpose |
 |---|---|
 | `wifiSsid`, `wifiPassword` | Adds a Wi-Fi join QR code to the TV screen |
-| `geniusApiToken` | Optional token for Genius lyrics lookup |
 | `defaultSettings` | Starting values for settings. Changes made in the app take precedence. |
 | `channelParserRules` | Per-folder filename parsing rules (see below) |
 
