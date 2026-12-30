@@ -21,7 +21,38 @@ const {
   filterArtists,
   rememberSongsById,
   buildProgressSteps,
+  createLatestOnly,
 } = require('../public/app.js');
+
+test('createLatestOnly drops an older answer, whichever arrives first', async () => {
+  for (const oldFirst of [true, false]) {
+    const requests = createLatestOnly();
+    const answers = {};
+    const ask = (name) => requests.run(() => new Promise((resolve) => { answers[name] = () => resolve(name); }));
+    const old = ask('alphabetical');
+    const recent = ask('recent');
+    answers[oldFirst ? 'alphabetical' : 'recent']();
+    await (oldFirst ? old : recent);
+    assert.equal(requests.isLoading(), oldFirst); // the newest is still on its way
+    answers[oldFirst ? 'recent' : 'alphabetical']();
+    assert.equal(await old, null);
+    assert.deepEqual(await recent, { value: 'recent' });
+    assert.equal(requests.isLoading(), false);
+  }
+});
+
+test('createLatestOnly reports only the newest failure and forgets cancelled requests', async () => {
+  const requests = createLatestOnly();
+  const old = requests.run(async () => { throw new Error('old'); });
+  const newest = requests.run(async () => { throw new Error('newest'); });
+  assert.equal(await old, null);
+  await assert.rejects(newest, /newest/);
+  assert.equal(requests.isLoading(), false);
+  const cancelled = requests.run(async () => 'x');
+  requests.cancel();
+  assert.equal(requests.isLoading(), false);
+  assert.equal(await cancelled, null);
+});
 
 test('escapeHtml neutralizes HTML-significant characters', () => {
   assert.equal(escapeHtml(`<script>alert("hi")</script>`), '&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;');

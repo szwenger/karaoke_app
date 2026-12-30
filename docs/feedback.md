@@ -796,6 +796,10 @@ The automatic MusicBrainz/Yandex metadata lookup is useful, but automated metada
 >   `mostPlayed` by all-time play count from `StatsLog`. Doubles as the "find a downloaded
 >   song" answer with no dedicated downloaded-only filter needed.
 
+> **Fixed (2026-12-30):** "Recently added" showed the alphabetical list on top when the sort was
+> switched while that list was still loading: both answers were added to the page. Now only the
+> newest request counts (`createLatestOnly()`, `public/app.js`).
+
 > **Bug found and fixed (2026-09-20):** turning on a sort crashed the app — `loadLibraryBrowse()`
 > rendered the entire matching library in one unbatched write, firing every row's thumbnail
 > request at once (same failure mode as CLAUDE.md's thumbnail-extraction item). Fixed by
