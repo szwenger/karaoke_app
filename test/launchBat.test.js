@@ -65,3 +65,13 @@ test('launch.bat starts the bundled node from one intact line', () => {
   assert.ok(line, 'no ensure-chromium line');
   assert.ok(line.includes('runtime\\node.exe'), 'bundled node path is broken: ' + line);
 });
+
+test('packaged: the bundled programs come first on PATH', options, async (t) => {
+  const { result } = await runLaunch(t, { packaged: true });
+  assert.match(result.stdout, /^PATH=[^;]*\\runtime\\bin;/m);
+});
+
+test('launch.bat contains no stray control characters', () => {
+  const text = require('node:fs').readFileSync(path.join(REPO, 'launch.bat'), 'utf8');
+  assert.doesNotMatch(text, /[\x00-\x08\x0b\x0c\x0e-\x1f]/);
+});
