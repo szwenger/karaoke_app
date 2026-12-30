@@ -1,5 +1,5 @@
 // No network; all lyrics are invented.
-const test = require('node:test');
+const { test, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { fetchFromChordSites, cleanSheet, sameTitle, slug } = require('../src/chordLyrics');
 
@@ -63,9 +63,16 @@ test('cleanSheet removes repeat marks but not words that end in a number', () =>
 });
 
 test('cleanSheet stays fast on a long chord line that ends in a word', () => {
-  const started = Date.now();
+  const started = performance.now();
   cleanSheet(`${'Am7--G7 '.repeat(2000)}чай`);
-  assert.ok(Date.now() - started < 1000);
+  assert.ok(performance.now() - started < 1000);
+});
+
+// AmDm's crawl delay is shared by all lookups, so every test starts an hour later.
+let clock = Date.now();
+beforeEach(() => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['Date'], now: clock += 3_600_000 });
 });
 
 test('fetchFromChordSites reads akkordov.net', async () => {
@@ -117,10 +124,9 @@ test('a song with the same title by another artist on the page is not used', asy
   assert.equal(await fetchFromChordSites('Кто-то', 'Синий чайник', fetchImpl, noWait), null);
 });
 
-test('the whole lookup stops at a time limit', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'] });
+test('the whole lookup stops at a time limit', async () => {
   let asked = 0;
-  const slow = async () => { asked += 1; t.mock.timers.tick(10_000); throw new Error('timeout'); };
+  const slow = async () => { asked += 1; mock.timers.tick(10_000); throw new Error('timeout'); };
   assert.equal(await fetchFromChordSites('Кто-то', 'Синий чайник', slow, noWait), null);
   assert.equal(asked, 2);
 });
