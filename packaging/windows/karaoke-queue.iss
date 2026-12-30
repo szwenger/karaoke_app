@@ -67,6 +67,7 @@ Type: filesandordirs; Name: "{app}"
 [Code]
 var
   SongFolderPage: TInputDirWizardPage;
+  KeepSongFolder: Boolean;
 
 function SetEnvironmentVariable(Name, Value: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -86,19 +87,29 @@ begin
     ' You can change it later in the app under Settings.', False, 'Karaoke');
   SongFolderPage.Add('');
   if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'MEDIA_DIR', Folder) or (Folder = '') then
-    Folder := ExpandConstant('{%USERPROFILE}\Music\Karaoke');
+    Folder := ExpandConstant('{%USERPROFILE}\Music\Karaoke')
+  else
+    { The page rejects a folder on a drive that is not plugged in, which would
+      block the update. So it is skipped then, and the choice stays as it is. }
+    KeepSongFolder := not DirExists(Folder);
+  { launch.bat used to save a whole drive as "D:/", which the page rejects too. }
+  StringChangeEx(Folder, '/', '\', True);
   SongFolderPage.Values[0] := Folder;
 end;
 
-{ A silent install never asked, so it changes nothing. }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = SongFolderPage.ID) and KeepSongFolder;
+end;
+
+{ Changes nothing if the page was not shown: a silent install or a missing drive. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Folder: String;
 begin
-  if (CurStep = ssPostInstall) and not WizardSilent then
+  if (CurStep = ssPostInstall) and not WizardSilent and not KeepSongFolder then
   begin
     Folder := SongFolderPage.Values[0];
-    { An unplugged drive can't be created; the app then says that it is missing. }
     ForceDirectories(Folder);
     RegWriteStringValue(HKEY_CURRENT_USER, 'Environment', 'MEDIA_DIR', Folder);
     { For "Start Karaoke Queue now", which inherits this program's environment. }

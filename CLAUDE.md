@@ -82,7 +82,7 @@ to `plan.md` if anything here goes stale.
 - `npm start` — runs `src/server.js`, serves frontend + WS on `$PORT`/3000. Set `$MEDIA_DIR`
   for a real song index (large folders mean a multi-minute boot-time scan — watch for
   `Song index: scanning...` progress logs rather than assuming a hang).
-- `launch.bat` — Windows double-click launcher (folder picker, hands off to a hidden tray
+- `launch.bat` — Windows double-click launcher (hands off to a hidden tray
   process). Full detail, known bugs/fixes, and cmd.exe quirks: `docs/launcher-and-tray.md`.
 - `launch.sh` — Linux launcher; hands off to the tray host `scripts/linux/tray.py`
   (logic in `tray_core.py`, tests: `python3 -m unittest discover -s scripts/linux`). The
