@@ -95,6 +95,34 @@
     return result;
   }
 
+  // Runs requests of which only the newest counts: an older one that answers
+  // late resolves to null instead of its value (or its error).
+  function createLatestOnly() {
+    let newest = 0;
+    let loading = false;
+    return {
+      isLoading: () => loading,
+      cancel() {
+        newest += 1;
+        loading = false;
+      },
+      async run(request) {
+        newest += 1;
+        const id = newest;
+        loading = true;
+        try {
+          const value = await request();
+          return id === newest ? { value } : null;
+        } catch (err) {
+          if (id !== newest) return null;
+          throw err;
+        } finally {
+          if (id === newest) loading = false;
+        }
+      },
+    };
+  }
+
   // ---- Main-search filters (settings.searchFiltersEnabled, CLAUDE.md's
   // "Next up" #2) — per-guest/per-device channel + compilation filtering of
   // main search results only (not the catalogue, not recommendations).
@@ -279,6 +307,7 @@
 
   if (typeof document === 'undefined') {
     module.exports = {
+      createLatestOnly,
       escapeHtml,
       formatSpeed,
       formatKey,
@@ -973,7 +1002,7 @@
     const showLibraryBrowse = !hasQuery && songs.length === 0 && !libraryEmpty && state.settings.showLibraryBrowse;
     const browseSection = document.getElementById('search-browse');
     browseSection.hidden = !showLibraryBrowse;
-    if (showLibraryBrowse && document.getElementById('search-browse-list').children.length === 0 && state.browseResultsPending.length === 0) {
+    if (showLibraryBrowse && document.getElementById('search-browse-list').children.length === 0 && state.browseResultsPending.length === 0 && !browseRequests.isLoading()) {
       loadLibraryBrowse(document.getElementById('search-browse-sort').value);
     }
 
@@ -1085,14 +1114,21 @@
     list.insertAdjacentHTML('beforeend', batch.map(songItemHtml).join(''));
   }
 
+  // Switching the sort while the previous list was still loading used to put
+  // both lists on the page, the old one on top.
+  const browseRequests = createLatestOnly();
+
   async function loadLibraryBrowse(sort) {
     const list = document.getElementById('search-browse-list');
     state.browseResultsPending = [];
     list.innerHTML = '';
+    browseRequests.cancel();
     if (!sort) return;
     let songs;
     try {
-      songs = await api('GET', `/api/songs?sort=${encodeURIComponent(sort)}`);
+      const result = await browseRequests.run(() => api('GET', `/api/songs?sort=${encodeURIComponent(sort)}`));
+      if (!result) return;
+      songs = result.value;
     } catch (err) {
       showToast(err.message);
       return;
@@ -1115,6 +1151,7 @@
   // src/queue.js — so it "succeeds" client-side with no visible effect). Called
   // after both flows succeed so the next time Browse is shown it refetches.
   function invalidateLibraryBrowse() {
+    browseRequests.cancel();
     document.getElementById('search-browse-list').innerHTML = '';
     state.browseResultsPending = [];
   }
