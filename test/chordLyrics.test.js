@@ -44,6 +44,24 @@ test('cleanSheet decodes entities and keeps words that look like chords', () => 
   assert.equal(cleanSheet('A big cat\nDad\nА я?'), 'A big cat\nDad\nА я?');
 });
 
+test('cleanSheet repeats the chorus for a bare marker and keeps the next verse', () => {
+  const sheet = 'Припев:\nПой со мной\n\nКуплет строка\n\nПрипев.\n\nТретий куплет\n\nПрипев.';
+  assert.equal(cleanSheet(sheet), 'Пой со мной\n\nКуплет строка\n\nПой со мной\n\nТретий куплет\n\nПой со мной');
+  // Here every heading has a gap below it, so the marker is followed by its text.
+  assert.equal(cleanSheet('Припев:\n\nПой\n\nКуплет строка\n\nПрипев:\n\nПой снова'), 'Пой\n\nКуплет строка\n\nПой снова');
+});
+
+test('cleanSheet understands repeat marks after a chorus heading', () => {
+  for (const marker of ['Припев x2', 'Припев 2 раза', 'Припев (2 раза):', '[Chorus 2x]']) {
+    assert.equal(cleanSheet(`Припев:\nПой\n\nСтрока\n\n${marker}`), 'Пой\n\nСтрока\n\nПой', marker);
+  }
+});
+
+test('cleanSheet removes repeat marks but not words that end in a number', () => {
+  assert.equal(cleanSheet('Нас было трёх 5\nбольше в 2 раза'), 'Нас было трёх 5\nбольше в 2 раза');
+  assert.equal(cleanSheet('Пой x2\nПой (2 раза)\nПой 2х\nПой | х3'), 'Пой\nПой\nПой\nПой');
+});
+
 test('cleanSheet stays fast on a long chord line that ends in a word', () => {
   const started = Date.now();
   cleanSheet(`${'Am7--G7 '.repeat(2000)}чай`);
@@ -97,6 +115,14 @@ test('a song with the same title by another artist on the page is not used', asy
     'https://amdm.ru/akkordi/drugoy/1/siniy/': `<pre>${VERSE}</pre>`,
   });
   assert.equal(await fetchFromChordSites('Кто-то', 'Синий чайник', fetchImpl, noWait), null);
+});
+
+test('the whole lookup stops at a time limit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  let asked = 0;
+  const slow = async () => { asked += 1; t.mock.timers.tick(10_000); throw new Error('timeout'); };
+  assert.equal(await fetchFromChordSites('Кто-то', 'Синий чайник', slow, noWait), null);
+  assert.equal(asked, 2);
 });
 
 test('no request is made for an artist name that has no usable slug', async () => {
