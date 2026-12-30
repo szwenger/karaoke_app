@@ -97,8 +97,11 @@ You also need a folder of karaoke files (`.mkv`, `.mp4` or `.m4a`), ideally name
 
 Download `karaoke-queue-<version>-setup.exe` from the
 [Releases page](https://github.com/szwenger/karaoke_app/releases) and run it. It installs for
-your user only (no administrator rights) and includes Node.js, mpv, ffmpeg and yt-dlp. Start
-**Karaoke Queue** from the Start menu.
+your user only (no administrator rights) and includes Node.js, mpv, ffmpeg and yt-dlp. Setup asks
+for your song folder; then start **Karaoke Queue** from the Start menu.
+
+To update, run the setup of a newer version: it finds the existing install, closes the app and keeps
+your settings. The control center on the host computer also tells you when a new version is out.
 
 The installer is not code-signed, so Windows SmartScreen may say "unknown publisher": choose
 **More info**, then **Run anyway**. The first start downloads the TV screen's text renderer
@@ -188,7 +191,8 @@ cd karaoke_app
 
 ## Usage
 
-1. **Choose your song folder.** The launcher asks on first start and remembers your choice.
+1. **Choose your song folder.** The Windows setup or the first start asks for it. You can change it
+   any time under **Settings** in the control center.
 2. **Use the control center.** It opens in your browser and is meant for the host computer.
 3. **Set up the TV.** Move the fullscreen mpv window to the TV. It shows a join QR code while
    nothing is queued and switches to the video as soon as a song starts.
@@ -202,6 +206,8 @@ Only download content that you have the right to use.
 
 ### Song folder
 
+On the host computer, open **Settings** and choose **Change…** next to **Song folder**. By hand:
+
 | Platform | Saved in | To change it |
 |---|---|---|
 | Windows | The `MEDIA_DIR` user environment variable | `setx MEDIA_DIR "D:\Karaoke"` |
@@ -210,6 +216,9 @@ Only download content that you have the right to use.
 On Linux, setting `MEDIA_DIR` for a single run overrides the saved folder.
 
 ### `config.local.json`
+
+The Wi-Fi name and password are also in **Settings** on the host computer. Edits to the file itself
+apply on the next start.
 
 The launcher creates this file from [`config.example.json`](config.example.json) on first
 start. In a source checkout it sits in the project folder and is ignored by Git; an installed

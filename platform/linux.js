@@ -120,7 +120,31 @@ async function stopHotspot() {
   // No-op: the app never starts a hotspot, so there is nothing to stop.
 }
 
+// Resolves the chosen folder, or null if the dialog was cancelled (zenity exits with 1).
+function pickFolder(current, run = execFile) {
+  const args = ['--file-selection', '--directory', '--title=Select your karaoke song folder'];
+  if (current) args.push(`--filename=${current}/`);
+  return new Promise((resolve, reject) => {
+    run('zenity', args, { encoding: 'utf8' }, (err, stdout) => {
+      if (err && err.code !== 1) reject(new Error(`Could not open the folder window (is zenity installed?): ${err.message}`));
+      else resolve(err ? null : stdout.replace(/\n$/, '') || null);
+    });
+  });
+}
+
+// The file launch.sh reads on every start.
+async function saveMediaDir(dir, env = process.env) {
+  const file = path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'karaoke-app', 'media-dir');
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(file, `${dir}\n`);
+}
+
 module.exports = {
+  // The package manager installs updates, so the app only links to the release.
+  getUpdateAssetSuffix: () => null,
+  runInstaller: async () => { throw new Error('updates are installed with the package manager'); },
+  pickFolder,
+  saveMediaDir,
   startHotspotOrGetNetworkInfo,
   stopHotspot,
   getMpvBinaryPath,
