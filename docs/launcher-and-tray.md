@@ -185,3 +185,21 @@ To build locally: `NFPM="podman run --rm -e VERSION -v $PWD:/w:Z -w /w
 docker.io/goreleaser/nfpm:v2.49.0" scripts/packaging/build-linux.sh`. To build and smoke-test
 without releasing, run the workflow by hand. Never run `smoke-test.sh` outside a throwaway
 container.
+
+## Setup without a terminal (2026-12-30)
+
+- `launch.bat` no longer asks for the song folder. The Windows setup has a page for it, and the
+  control center offers "Choose folder" when there is none. The sections above about `setx` in
+  `launch.bat` are history.
+- `src/hostSetup.js` serves song folder and Wi-Fi to the host computer's own browser only
+  (loopback plus Host and Origin checks). `platform.pickFolder` opens the system's folder window,
+  `platform.saveMediaDir` saves to `MEDIA_DIR` (Windows) or the `media-dir` file (Linux).
+- A folder whose scan failed at boot (drive unplugged) or was cancelled is `unscanned`: the page
+  offers "Load songs". Songs downloaded without a song folder stay in the app's own folder and
+  remain in the library.
+- The tray's "Settings" and "Change song folder..." open the page at `#settings` and `#song-folder`.
+- `src/updateCheck.js` compares `package.json`'s version with the newest GitHub release. An
+  installed Windows copy downloads the `-setup.exe`, checks it against GitHub's SHA-256 digest and
+  starts it; everything else gets a link. The tray stays quiet when setup closes the server.
+- An update empties the program folders first (`[InstallDelete]`), but only over an existing copy.
+- A silent install (`/VERYSILENT`) leaves `MEDIA_DIR` alone.

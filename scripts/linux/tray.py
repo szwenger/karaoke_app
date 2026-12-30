@@ -96,10 +96,12 @@ class TrayHost:
     def actions(self):
         return [
             ('Open control center', self.open_control_center),
+            ('Change song folder...', lambda: self.open_control_center('#song-folder')),
+            ('Settings', lambda: self.open_control_center('#settings')),
             ('Show admin PIN', self.show_pin),
             ('Rescan library', lambda: self.library_action('rescan')),
             ('Optimize library (extract thumbnails)', lambda: self.library_action('optimize')),
-            ('Open config file', self.open_config),
+            ('Open config file (advanced)', self.open_config),
             None,
             ('Quit', self.quit),
         ]
@@ -152,11 +154,11 @@ class TrayHost:
         if self.window:
             self.window.set_title(title)
 
-    def open_control_center(self):
+    def open_control_center(self, section=''):
         if not self.ready:
             notify('The server is still starting. It opens the control center as soon as it is ready.')
             return
-        xdg_open(URL)
+        xdg_open(URL + section)
 
     def show_pin(self):
         def work():

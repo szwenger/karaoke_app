@@ -1,6 +1,6 @@
 {
   "name": "karaoke-app",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "license": "MIT",
   "description": "Self-hosted karaoke system: LAN webapp queue + admin controls driving mpv on the host TV.",

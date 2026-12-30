@@ -1,4 +1,4 @@
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -121,7 +121,59 @@ async function stopHotspot() {
   // No-op: programmatic stop isn't implemented yet (see comment above).
 }
 
+// The path comes back as base64: Windows PowerShell writes its console's code
+// page to a pipe, which garbles Cyrillic. The see-through topmost owner keeps the
+// dialog from opening behind the browser.
+const PICK_FOLDER_SCRIPT = `
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $false }
+$owner.Show()
+$owner.Activate()
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Select your karaoke song folder'
+if ($env:KARAOKE_PICK_START) { $dialog.SelectedPath = $env:KARAOKE_PICK_START }
+if ($dialog.ShowDialog($owner) -eq 'OK') {
+  [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath)))
+}`;
+
+// Resolves the chosen folder, or null if the dialog was cancelled.
+function pickFolder(current, run = execFile) {
+  const encoded = Buffer.from(PICK_FOLDER_SCRIPT, 'utf16le').toString('base64');
+  const env = { ...process.env, KARAOKE_PICK_START: current || '' };
+  return new Promise((resolve, reject) => {
+    run('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', encoded], { encoding: 'utf8', env }, (err, stdout) => {
+      if (err) reject(new Error(`Could not open the folder window: ${err.message}`));
+      else resolve(stdout ? Buffer.from(stdout, 'base64').toString('utf8') : null);
+    });
+  });
+}
+
+// The user environment variable that launch.bat and the installer use too.
+function saveMediaDir(dir, run = execFile) {
+  return new Promise((resolve, reject) => {
+    run('setx.exe', ['MEDIA_DIR', dir], { windowsHide: true }, (err) => (err ? reject(new Error(`Could not save the folder: ${err.message}`)) : resolve()));
+  });
+}
+
+// Which release file can update this copy. A source checkout updates through git.
+function getUpdateAssetSuffix(appRoot = path.join(__dirname, '..')) {
+  return fs.existsSync(path.join(appRoot, 'packaged')) ? '-setup.exe' : null;
+}
+
+// Detached: setup has to outlive this app, which it closes.
+function runInstaller(file) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, [], { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
 module.exports = {
+  getUpdateAssetSuffix,
+  runInstaller,
+  pickFolder,
+  saveMediaDir,
   startHotspotOrGetNetworkInfo,
   stopHotspot,
   getMpvBinaryPath,

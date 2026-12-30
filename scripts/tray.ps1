@@ -229,7 +229,7 @@ $script:startedAt = Get-Date
 # below - a real user just has to open them by hand (e.g. in Notepad) rather
 # than through an in-app viewer, for now.
 
-function Open-ControlCenter {
+function Open-ControlCenter([string]$Section = '') {
     $serverProc.Refresh()
     if ($serverProc.HasExited) {
         [System.Windows.Forms.MessageBox]::Show("The server isn't running anymore.", "Karaoke Server", `
@@ -237,7 +237,7 @@ function Open-ControlCenter {
         return
     }
     try {
-        Start-Process "http://localhost:$Port/"
+        Start-Process "http://localhost:$Port/$Section"
     } catch {
         Log "Open-ControlCenter failed: $($_.Exception.Message)"
         [System.Windows.Forms.MessageBox]::Show("Couldn't open the control center page: $($_.Exception.Message)", `
@@ -401,10 +401,14 @@ function Invoke-Safely([string]$context, [scriptblock]$action) {
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add("Open control center", $null, { Invoke-Safely "Open control center" { Open-ControlCenter } })
+[void]$menu.Items.Add("Change song folder...", $null, { Invoke-Safely "Change song folder" { Open-ControlCenter '#song-folder' } })
+[void]$menu.Items.Add("Settings", $null, { Invoke-Safely "Settings" { Open-ControlCenter '#settings' } })
 [void]$menu.Items.Add("Show admin PIN", $null, { Invoke-Safely "Show admin PIN" { Show-AdminPin } })
 [void]$menu.Items.Add("Rescan library", $null, { Invoke-Safely "Rescan library" { Invoke-RescanLibrary } })
 [void]$menu.Items.Add("Optimize library (extract thumbnails)", $null, { Invoke-Safely "Optimize library" { Invoke-OptimizeLibrary } })
-[void]$menu.Items.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
+$advanced = New-Object System.Windows.Forms.ToolStripMenuItem("Advanced")
+[void]$menu.Items.Add($advanced)
+[void]$advanced.DropDownItems.Add("Open config file", $null, { Invoke-Safely "Open config file" { Open-ConfigFile } })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add("Quit", $null, { Invoke-Safely "Quit" { Invoke-Quit } })
 $icon.ContextMenuStrip = $menu
@@ -429,6 +433,13 @@ $pollTimer.add_Tick({
         if (Test-Path $BootCancelledFlag) {
             Log "boot was cancelled via the splash window; quitting tray with no crash balloon"
             try { Remove-Item $BootCancelledFlag -ErrorAction SilentlyContinue } catch {}
+            $icon.Visible = $false
+            [System.Windows.Forms.Application]::Exit()
+            return
+        }
+        # Setup closes the app to replace its files: not a crash.
+        if (Get-Process -Name 'karaoke-queue-*-setup' -ErrorAction SilentlyContinue) {
+            Log "closed by a running update"
             $icon.Visible = $false
             [System.Windows.Forms.Application]::Exit()
             return
