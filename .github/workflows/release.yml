@@ -43,6 +43,7 @@ jobs:
           name: linux-packages
           path: dist/
           if-no-files-found: error
+          retention-days: 1
 
   smoke:
     needs: build
@@ -95,6 +96,7 @@ jobs:
           name: windows-installer
           path: dist/
           if-no-files-found: error
+          retention-days: 1
 
   smoke-windows:
     needs: build-windows
