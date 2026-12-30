@@ -20,10 +20,10 @@ async function tmpDir(t) {
   return dir;
 }
 
-async function start(t, deps, { trustLoopback = true } = {}) {
+async function start(t, deps, { trustLoopback = true, songIndex = new SongIndex() } = {}) {
   const auth = new AdminAuth('4242', { trustLoopback });
   const configPath = path.join(await tmpDir(t), 'config.local.json');
-  const app = createApp(new Queue(), new SongIndex(), undefined, auth, undefined, undefined, undefined, undefined, { configPath, mediaDir: '', ...deps });
+  const app = createApp(new Queue(), songIndex, undefined, auth, undefined, undefined, undefined, undefined, { configPath, mediaDir: '', ...deps });
   const server = http.createServer(app).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -58,11 +58,34 @@ test('choosing a folder saves it and the rescan reads the new one', async (t) =>
   assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'unset');
   assert.deepEqual((await call('POST', '/api/host/choose-folder')).body, { mediaDir: folder });
   assert.deepEqual(saved, [folder]);
-  assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'empty');
+  assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'unscanned');
   assert.equal((await call('POST', '/api/library/rescan')).body.songCount, 1);
   const setup = (await call('GET', '/api/host/setup')).body;
   assert.equal(setup.folderStatus, 'ok');
   assert.equal(setup.mediaDir, folder);
+});
+
+test('songs downloaded without a song folder stay after one is chosen', async (t) => {
+  const folder = await tmpDir(t);
+  const { APP_LOCAL_MEDIA_ROOT: downloadsRoot } = require('../src/youtube');
+  await fs.mkdir(downloadsRoot, { recursive: true });
+  const filePath = path.join(downloadsRoot, `hostSetup-test-${process.pid}.mp4`);
+  await fs.writeFile(filePath, '');
+  t.after(() => fs.rm(filePath, { force: true }));
+  const gone = path.join(downloadsRoot, 'hostSetup-test-gone.mp4');
+  const songIndex = new SongIndex([{ id: 'dl', title: 'A', artist: 'B', filePath }, { id: 'gone', title: 'C', artist: 'D', filePath: gone }]);
+  const { call } = await start(t, { pickFolder: async () => folder, saveMediaDir: async () => {} }, { songIndex });
+  await call('POST', '/api/host/choose-folder');
+  assert.equal((await call('POST', '/api/library/rescan')).body.songCount, 1);
+  assert.deepEqual(songIndex.getAll().map((s) => s.id), ['dl']);
+});
+
+test('a folder that could not be scanned at boot is not called empty', async (t) => {
+  const songIndex = Object.assign(new SongIndex(), { scanFailed: true });
+  const { call } = await start(t, { mediaDir: await tmpDir(t) }, { songIndex });
+  assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'unscanned');
+  await call('POST', '/api/library/rescan');
+  assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'empty');
 });
 
 test('a cancelled or unreadable choice changes nothing', async (t) => {
@@ -107,15 +130,15 @@ test('wifiProblem allows both empty, which turns the QR code off', () => {
 test('setIdleScreen reloads the TV screen when it is showing', async () => {
   const loaded = [];
   const mpv = Object.assign(new EventEmitter(), {
-    sendCommand: async (cmd) => { if (cmd[0] === 'loadfile') loaded.push(cmd[1]); return {}; },
+    sendCommand: async (cmd) => { if (cmd[0] === 'loadfile') loaded.push(cmd[1]); if (cmd[0] === 'stop') loaded.push('stop'); return {}; },
     setProperty: async () => {}, getProperty: async () => null, observeProperty: async () => {},
   });
   const orchestrator = new PlaybackOrchestrator(mpv, new Queue(), new SongIndex(), new Settings(), 'one.mp4');
   await orchestrator.setIdleScreen('two.mp4', {});
-  assert.deepEqual(loaded, []); // nothing on screen yet
-  await orchestrator.initialize();
   await orchestrator.setIdleScreen('three.mp4', {});
   assert.deepEqual(loaded, ['two.mp4', 'three.mp4']);
+  await orchestrator.setIdleScreen(null, {});
+  assert.deepEqual(loaded, ['two.mp4', 'three.mp4', 'stop']); // the old Wi-Fi code must not stay
 });
 
 test('platform pickers: result, cancel and failure', async () => {
