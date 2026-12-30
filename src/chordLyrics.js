@@ -7,6 +7,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { log } = require('./log');
 
 const TIMEOUT_MS = 10000;
+const TOTAL_TIMEOUT_MS = 15_000; // for all sites: a YouTube download waits for the lyrics
 const USER_AGENT = 'Mozilla/5.0 (compatible; karaoke-app)';
 const AMDM_CRAWL_DELAY_MS = 5000; // from its robots.txt
 const MIN_LINES = 6; // fewer is a stub page, not a song
@@ -62,7 +63,9 @@ const HEADING_RE = new RegExp(
   String.raw`^${NOT_WORD}*(?:\d+${NOT_WORD}*)?(${CHORUS}|куплет|проигрыш|вступление|интро|соло|кода|бридж|концовка|`
   + String.raw`verse|strophe|intro|outro|bridge|solo|coda|instrumental)(?![\p{L}\p{N}_])(?:\s*[&+\/]\s*[\p{L}\p{N}_]+)?`
   + String.raw`[\s\d.]*(?:[:\-–\/]\s*(.*)|${NOT_WORD}*)$`, 'iu');
-const REPEAT_MARK_RE = /\s*[([|/]*\s*(?:[xх×]\s*\d+|\d+\s*(?:раза?|[xх×]))\s*[)\]|/]*\s*$/i;
+// "2 раза" can be part of a sentence, so outside brackets it only counts after a heading.
+const REPEAT_MARK_RE = /(?:^|[\s([|/])[\s([|/]*(?:[xх×]\s*\d+|\d+\s*[xх×]|(?<=[([|/]\s*)\d+\s*раза?)[\s)\]|/]*$/i;
+const HEADING_REPEAT_RE = /[\s([|/]+(?:[xх×]\s*\d+|\d+\s*(?:раза?|[xх×]))[\s)\]|/]*:?$/i;
 
 // Checked word by word: one regex for the whole line backtracks exponentially.
 function isChordLine(line) {
@@ -77,21 +80,28 @@ function cleanSheet(html) {
     .replace(/<[^>]+>/g, ''));
   const blocks = [];
   let current = { isChorus: false, lines: [] };
+  let chorusKnown = false;
   for (const rawLine of text.split(/\r?\n/)) {
     let line = rawLine.replace(/\s+/g, ' ').trim();
     if (TAB_LINE_RE.test(line)) continue;
-    const heading = HEADING_RE.exec(line);
+    const heading = HEADING_RE.exec(line) || HEADING_RE.exec(line.replace(HEADING_REPEAT_RE, ''));
     if (heading) {
       blocks.push(current);
       current = { isChorus: CHORUS_RE.test(heading[1]), lines: [] };
       line = heading[2] || '';
-    } else if (!line && current.lines.length) {
-      blocks.push(current);
+    } else if (!line && (current.lines.length || (current.isChorus && chorusKnown))) {
+      blocks.push(current); // without lines: a bare "chorus" marker, the next lines are a verse
       current = { isChorus: false, lines: [] };
     }
     // ponytail: a "x2" mark is only removed, the line is not repeated
     line = line.replace(REPEAT_MARK_RE, '');
-    if (/\p{L}/u.test(line) && !isChordLine(line)) current.lines.push(line);
+    if (/\p{L}/u.test(line) && !isChordLine(line)) {
+      // A sheet that leaves a gap below its first chorus heading does so for all of them.
+      if (current.isChorus && !current.lines.length && !current.gap) chorusKnown = true;
+      current.lines.push(line);
+    } else if (!rawLine.trim()) {
+      current.gap = true;
+    }
   }
   blocks.push(current);
 
@@ -152,14 +162,16 @@ const SITES = [
 
 const nextSlot = new Map(); // site name -> earliest time of its next request
 
-async function getPage(site, url, fetchImpl, wait) {
+async function getPage(site, url, fetchImpl, wait, deadline) {
+  const now = Date.now();
+  if (now >= deadline) throw new Error('out of time');
   if (site.delayMs) {
-    const now = Date.now();
     const slot = Math.max(now, nextSlot.get(site.name) || 0);
+    if (slot >= deadline) throw new Error('out of time');
     nextSlot.set(site.name, slot + site.delayMs);
     if (slot > now) await wait(slot - now);
   }
-  const res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const res = await fetchImpl(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(Math.max(1, Math.min(TIMEOUT_MS, deadline - Date.now()))) });
   if (res.ok) return res.text();
   if (res.status !== 404) log.warn(`${site.name} answered HTTP ${res.status} for ${url}`);
   return '';
@@ -167,15 +179,16 @@ async function getPage(site, url, fetchImpl, wait) {
 
 // Never throws: a site that fails is logged and the next one is asked.
 async function fetchFromChordSites(artist, title, fetchImpl = fetch, wait = sleep) {
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   for (const site of SITES) {
     const artistSlug = slug(artist, site.separator);
     if (!artistSlug) return null;
     try {
-      const links = site.links(await getPage(site, site.artistUrl(artistSlug), fetchImpl, wait));
+      const links = site.links(await getPage(site, site.artistUrl(artistSlug), fetchImpl, wait, deadline));
       // Artist pages also link popular songs by others (AmDm shows only those for an artist it doesn't know).
       const match = links.find((link) => link.url.includes(`/${artistSlug}/`) && sameTitle(link.title, title));
       if (!match) continue;
-      const lyrics = cleanSheet(extractSheet(await getPage(site, match.url, fetchImpl, wait)));
+      const lyrics = cleanSheet(extractSheet(await getPage(site, match.url, fetchImpl, wait, deadline)));
       if (lyrics.split('\n').length >= MIN_LINES) return { lyrics, source: site.name };
     } catch (err) {
       log.warn(`${site.name} lookup threw for "${artist} - ${title}":`, err.message);
