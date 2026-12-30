@@ -1,7 +1,6 @@
 {
   "wifiSsid": "",
   "wifiPassword": "",
-  "geniusApiToken": "",
   "defaultSettings": {
     "restrictQueueControlsToAdmin": false,
     "autoAdvance": true,

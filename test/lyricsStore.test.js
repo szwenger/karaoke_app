@@ -58,9 +58,9 @@ test('LyricsStore.has()/get() reflect seeded entries; set() stores lyrics+source
 
 test('LyricsStore.set() overwrites an existing entry for the same songId', async () => {
   const store = new LyricsStore({ abc: { lyrics: 'old', source: 'lrclib', fetchedAt: 1 } }, path.join(os.tmpdir(), 'karaoke-lyrics-overwrite.json'));
-  await store.set('abc', { lyrics: 'new', source: 'genius' });
+  await store.set('abc', { lyrics: 'new', source: 'akkordov' });
   assert.equal(store.get('abc').lyrics, 'new');
-  assert.equal(store.get('abc').source, 'genius');
+  assert.equal(store.get('abc').source, 'akkordov');
 });
 
 test('LyricsStore.set() serializes concurrent writes so a slow write cannot clobber a fast one', async () => {

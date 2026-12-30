@@ -52,6 +52,7 @@ rem Smoke-test hook, like launch.sh: report the setup and stop before anything s
 if defined KARAOKE_DRY_RUN (
   echo MEDIA_DIR=!MEDIA_DIR!
   if exist "%~dp0packaged" echo KARAOKE_DATA_DIR=!KARAOKE_DATA_DIR!
+  if exist "%~dp0packaged" echo PATH=!PATH!
   exit /b 0
 )
 
@@ -75,7 +76,7 @@ if not defined KARAOKE_DATA_DIR set "KARAOKE_DATA_DIR=%LOCALAPPDATA%\karaoke-app
 if not defined KARAOKE_CACHE_DIR set "KARAOKE_CACHE_DIR=%LOCALAPPDATA%\karaoke-app\cache"
 if not defined KARAOKE_LOG_DIR set "KARAOKE_LOG_DIR=%LOCALAPPDATA%\karaoke-app\logs"
 set "CONFIG=%KARAOKE_CONFIG_PATH%"
-set "PATH=%~dp0runtimein;%PATH%"
+set "PATH=%~dp0runtime\bin;%PATH%"
 exit /b 0
 
 :seed_config
