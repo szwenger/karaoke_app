@@ -25,13 +25,24 @@ to `plan.md` if anything here goes stale.
    next to the normal one (works for any song, not just YouTube-downloaded — no rename
    involved, so no metadata-editor dependency), shown when a song has no stored lyrics yet.
    Tapping it calls a new endpoint that runs `fetchLyricsImpl` for that song and stores the
-   result under its current id (reuse the same lrclib→Genius flow `src/lyrics.js` already
+   result under its current id (reuse the same lrclib→chord sites flow `src/lyrics.js` already
    has). A real "not found" result (lookup ran, found nothing) should mark the song as
    "lyrics not findable" (needs a persisted flag, likely in `LyricsStore`) and swap the
    button to an `x`-badged variant that shows a toast ("No lyrics could be found for this
    song") instead of retrying. A transient failure (network/connection error, not a genuine
    miss) should NOT set that flag — leave the `?` button in place so the guest/admin can
    just try again.
+3. **Yandex Music metadata fallback is blocked** (measured 2026-12-29 from the desktop PC): its
+   search API (`src/yandexMusic.js`) answers HTTP 451. Check from the laptop before replacing
+   it. The Genius lyrics fallback had the same kind of problem (403, Cloudflare challenge) and
+   was replaced on 2026-12-30 by chord sites, see `src/chordLyrics.js`.
+
+4. **"New version available" notification** (requested 2026-12-30): compare the installed
+   version with the newest GitHub release and offer three choices:
+   - **Install**: download and run the new setup. If that is not directly possible, open the
+     newest release's page in the browser.
+   - **Hide** (an x): dismiss it for now; it may come back later.
+   - **Don't show again for this version**: persist the skipped version; a newer one shows again.
 
 ## Rules
 
