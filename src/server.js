@@ -1023,7 +1023,7 @@ function createApp(
       reportProgress('lyrics', 'active');
       let lyricsResult = null;
       if (settings.getState().lyricsEnabled) {
-        lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+        lyricsResult = await fetchLyricsImpl(artist, title).catch(() => null);
       }
       reportProgress('lyrics', 'done');
 
@@ -1143,9 +1143,9 @@ function createApp(
     reportProgress('lyrics', 'active');
     let lyricsResult = null;
     if (settings.getState().lyricsEnabled) {
-      lyricsResult = await fetchLyricsImpl(artist, title, { geniusApiToken: loadConfig().geniusApiToken }).catch(() => null);
+      lyricsResult = await fetchLyricsImpl(artist, title).catch(() => null);
       // Rename gives the song a new id (id = hash of path relative to
-      // mediaDir), so a fresh lookup miss (rate limit, no Genius token,
+      // mediaDir), so a fresh lookup miss (rate limit, site down,
       // title/artist not matched verbatim) would otherwise silently orphan
       // lyrics that were already known-good under the old id — carry them
       // forward instead of losing them.

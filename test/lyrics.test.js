@@ -26,80 +26,35 @@ test('fetchLyrics returns the first lrclib result with plainLyrics, tagged with 
   assert.deepEqual(result, { lyrics: 'la la la', source: 'lrclib' });
 });
 
-test('fetchLyrics skips an instrumental result and a result with no plainLyrics, resolves null with no Genius token', async () => {
-  const fetchImpl = async () => ({
-    ok: true,
-    json: async () => [
-      { plainLyrics: null, instrumental: false },
-      { plainLyrics: 'real lyrics', instrumental: true },
-    ],
-  });
+test('fetchLyrics skips an instrumental result and a result with no plainLyrics', async () => {
+  const fetchImpl = async (url) => (url.startsWith('https://lrclib.net')
+    ? { ok: true, json: async () => [{ plainLyrics: null, instrumental: false }, { plainLyrics: 'real lyrics', instrumental: true }] }
+    : { ok: false, status: 404 });
   assert.equal(await fetchLyrics('a', 'b', { fetchImpl }), null);
 });
 
-test('fetchLyrics resolves null on a non-200 lrclib response or a network error, with no Genius token', async () => {
-  assert.equal(await fetchLyrics('a', 'b', { fetchImpl: async () => ({ ok: false, status: 404 }) }), null);
-  assert.equal(await fetchLyrics('a', 'b', { fetchImpl: async () => { throw new Error('network down'); } }), null);
+test('fetchLyrics resolves null when every source is down', async () => {
+  assert.equal(await fetchLyrics('!', 'b', { fetchImpl: async () => ({ ok: false, status: 404 }) }), null);
+  assert.equal(await fetchLyrics('!', 'b', { fetchImpl: async () => { throw new Error('network down'); } }), null);
 });
 
-test('fetchLyrics does not call Genius when lrclib already found a result', async () => {
-  let geniusCalled = false;
+test('fetchLyrics asks the chord sites only when lrclib finds nothing, and never Genius', async () => {
+  const asked = [];
+  let lrclibHits = [{ plainLyrics: 'lrclib text', instrumental: false }];
+  const song = 'one\ntwo\nthree\nfour\nfive\nsix';
   const fetchImpl = async (url) => {
-    if (url.startsWith('https://lrclib.net')) return { ok: true, json: async () => [{ plainLyrics: 'lrclib text', instrumental: false }] };
-    geniusCalled = true;
-    throw new Error('should not be called');
-  };
-  const result = await fetchLyrics('a', 'b', { fetchImpl, geniusApiToken: 'token' });
-  assert.deepEqual(result, { lyrics: 'lrclib text', source: 'lrclib' });
-  assert.equal(geniusCalled, false);
-});
-
-test('fetchLyrics does not call Genius when lrclib finds nothing and no token is configured', async () => {
-  let geniusCalled = false;
-  const fetchImpl = async (url) => {
-    if (url.startsWith('https://lrclib.net')) return { ok: true, json: async () => [] };
-    geniusCalled = true;
-    throw new Error('should not be called');
-  };
-  assert.equal(await fetchLyrics('a', 'b', { fetchImpl }), null);
-  assert.equal(geniusCalled, false);
-});
-
-test('fetchLyrics falls back to Genius (search + page scrape) when lrclib finds nothing and a token is configured', async () => {
-  let capturedAuth;
-  const genuisHtml = `<html><body><div data-lyrics-container="true">First line<br>Second <a href="#">link</a> line</div></body></html>`;
-  const fetchImpl = async (url, options) => {
-    if (url.startsWith('https://lrclib.net')) return { ok: true, json: async () => [] };
-    if (url.startsWith('https://api.genius.com/search')) {
-      capturedAuth = options.headers.Authorization;
-      return { ok: true, json: async () => ({ response: { hits: [{ result: { url: 'https://genius.com/some-song-lyrics' } }] } }) };
+    asked.push(new URL(url).hostname);
+    if (url.startsWith('https://lrclib.net')) return { ok: true, json: async () => lrclibHits };
+    if (url === 'https://akkordov.net/akkordi/a') {
+      return { ok: true, text: async () => '{"@type":"MusicRecording","name":"b","url":"https://akkordov.net/akkordi/a/b"}' };
     }
-    if (url === 'https://genius.com/some-song-lyrics') return { ok: true, text: async () => genuisHtml };
+    if (url === 'https://akkordov.net/akkordi/a/b') return { ok: true, text: async () => `<pre>${song}</pre>` };
     throw new Error(`unexpected url ${url}`);
   };
-  const result = await fetchLyrics('a', 'b', { fetchImpl, geniusApiToken: 'my-token' });
-  assert.equal(capturedAuth, 'Bearer my-token');
-  assert.deepEqual(result, { lyrics: 'First line\nSecond link line', source: 'genius' });
-});
+  assert.deepEqual(await fetchLyrics('a', 'b', { fetchImpl }), { lyrics: 'lrclib text', source: 'lrclib' });
+  assert.deepEqual(asked, ['lrclib.net']);
 
-test('fetchLyrics resolves null when Genius search finds no hit, and never throws on a scrape failure', async () => {
-  const noHit = async (url) => (url.startsWith('https://lrclib.net') ? { ok: true, json: async () => [] } : { ok: true, json: async () => ({ response: { hits: [] } }) });
-  assert.equal(await fetchLyrics('a', 'b', { fetchImpl: noHit, geniusApiToken: 't' }), null);
-
-  const scrapeThrows = async (url) => {
-    if (url.startsWith('https://lrclib.net')) return { ok: true, json: async () => [] };
-    if (url.startsWith('https://api.genius.com')) return { ok: true, json: async () => ({ response: { hits: [{ result: { url: 'https://genius.com/x' } }] } }) };
-    throw new Error('page fetch failed');
-  };
-  assert.equal(await fetchLyrics('a', 'b', { fetchImpl: scrapeThrows, geniusApiToken: 't' }), null);
-});
-
-test('extractLyricsContainers finds the correctly-matched closing div even when the container has nested divs', () => {
-  const { extractLyricsContainers } = require('../src/lyrics');
-  const html = `<div data-lyrics-container="true">Line one<div class="annotation"><div>nested</div></div>Line two</div><p>not lyrics</p>`;
-  const containers = extractLyricsContainers(html);
-  assert.equal(containers.length, 1);
-  assert.ok(containers[0].includes('Line one'));
-  assert.ok(containers[0].includes('Line two'));
-  assert.ok(!containers[0].includes('not lyrics'));
+  lrclibHits = [];
+  assert.deepEqual(await fetchLyrics('a', 'b', { fetchImpl }), { lyrics: song, source: 'akkordov' });
+  assert.ok(!asked.some((host) => host.endsWith('genius.com')));
 });
