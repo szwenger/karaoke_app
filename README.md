@@ -22,6 +22,9 @@ Karaoke apps want accounts, subscriptions or a stream of whatever they licensed.
 it from their own phone browser with nothing to install. It runs on your network, with no
 cloud and no sign-up.
 
+Need songs to sing? Its sister project [Karaoke Companion](https://github.com/szwenger/karaoke_companion)
+turns ordinary songs into karaoke videos.
+
 ## See it
 
 | Guests, on their phones | | |
@@ -90,6 +93,10 @@ Several of these features are off by default. An admin can enable them in **Sett
 
 You also need a folder of karaoke files (`.mkv`, `.mp4` or `.m4a`), ideally named
 `Artist - Title.ext`.
+
+**No karaoke files yet?** [Karaoke Companion](https://github.com/szwenger/karaoke_companion) makes them
+from your songs: it removes the vocals, finds the lyrics and highlights every word in time. Choose your
+song folder as its `library` folder, and new songs are saved right where Karaoke Queue looks for them.
 
 ## Installation
 
