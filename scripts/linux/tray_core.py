@@ -69,7 +69,7 @@ def media_dir_warning(env=os.environ):
     """What to tell the user about the song folder, or None if it is fine."""
     folder = env.get('MEDIA_DIR')
     if not folder:
-        return 'No song folder is set, so the song list is empty. Start the app again to pick one.'
+        return 'No song folder is set, so the song list is empty. Choose one in the control center.'
     if not os.path.isdir(folder):
         return f'The song folder is not available: {folder}'
     return None

@@ -526,7 +526,7 @@ body.queue-controls-visible .queue-controls-only {
   margin: 0 0 0.5rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -795,7 +795,7 @@ button.settings-row {
 }
 
 .option-hint {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-faint);
   line-height: 1.4;
@@ -4100,4 +4100,81 @@ body.np-fs-open {
   .np-fs-artist {
     margin-top: -0.7rem;
   }
+}
+
+/* ---- Host setup (song folder, Wi-Fi) and the update banner ---- */
+#host-setup {
+  margin-bottom: 1.1rem;
+}
+
+.host-setup-path {
+  overflow-wrap: anywhere;
+}
+
+#song-folder-change {
+  flex-shrink: 0;
+  padding: 0.5rem 0;
+}
+
+#song-folder-change:disabled,
+#search-empty-choose-folder:disabled,
+#update-install:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+#search-empty-choose-folder {
+  margin-inline: auto;
+}
+
+.wifi-form {
+  padding: 0.8rem 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+/* The group's own background is the field's default one. */
+.wifi-form .text-input {
+  background: var(--surface);
+}
+
+.wifi-form .modal-button {
+  width: 100%;
+  margin-top: 0.8rem;
+}
+
+/* A plain card, not the accent pill: white on the dark theme's light violet
+   is too low in contrast, and this one holds three actions. */
+.update-banner {
+  flex-wrap: wrap;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-row);
+  box-shadow: var(--shadow-row);
+}
+
+#update-banner-text {
+  flex: 1 0 12rem;
+  font-weight: 600;
+}
+
+.update-banner .install-banner-action {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.update-banner .icon-button {
+  color: var(--text);
+  border-color: transparent;
+}
+
+.update-skip {
+  background: none;
+  border: none;
+  padding: 0.5rem 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  cursor: pointer;
 }

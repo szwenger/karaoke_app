@@ -17,4 +17,8 @@ module.exports = {
   // Windows-only concept (see platform/windows.js), there's nothing
   // equivalent to override here.
   getMpvEnvOverrides: () => ({}),
+  getUpdateAssetSuffix: () => null,
+  runInstaller: () => notImplemented('runInstaller'),
+  pickFolder: () => notImplemented('pickFolder'),
+  saveMediaDir: () => notImplemented('saveMediaDir'),
 };

@@ -17,7 +17,9 @@ const { loadScanCache, saveScanCache } = require('./scanCache');
 const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
-const { loadConfig, resolveChannelParserRules } = require('./config');
+const { loadConfig, resolveChannelParserRules, CONFIG_PATH } = require('./config');
+const { UpdateChecker } = require('./updateCheck');
+const { requireHost, folderStatus, wifiProblem, saveWifi } = require('./hostSetup');
 const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
@@ -25,7 +27,7 @@ const { DownloadedVideoIds } = require('./downloadedVideoIds');
 const { Favorites } = require('./favorites');
 const { LyricsStore } = require('./lyricsStore');
 const { fetchLyrics } = require('./lyrics');
-const { buildIdleScreen } = require('./idleScreen');
+const { buildIdleScreen, IDLE_SCREEN_PATH } = require('./idleScreen');
 const { IdleOverlay } = require('./idleOverlay');
 const {
   checkYtDlpAvailable,
@@ -265,8 +267,15 @@ function createApp(
     checkYtDlpAvailable: checkYtDlpAvailableImpl = checkYtDlpAvailable,
     resolveDownloadsRoot: resolveDownloadsRootImpl = resolveDownloadsRoot,
     probe = ffprobe,
-    mediaDir = process.env.MEDIA_DIR,
+    pickFolder = platform.pickFolder,
+    saveMediaDir = platform.saveMediaDir,
+    configPath = CONFIG_PATH,
+    onWifiChange = async () => {},
+    updates = { check: async () => null },
+    runInstaller = platform.runInstaller,
   } = youtubeDeps;
+  // Not const: the host can pick another folder while the app runs (below).
+  let { mediaDir = process.env.MEDIA_DIR } = youtubeDeps;
 
   const app = express();
   const requireAdminForQueueControls = conditionalAdmin(adminAuth, settings, 'restrictQueueControlsToAdmin');
@@ -364,6 +373,70 @@ function createApp(
       res.status(400).json({ error: err.message });
     }
   });
+
+  // ---- Setup on the host computer (src/hostSetup.js) ----
+  const hostOnly = requireHost(adminAuth);
+  app.get('/api/host/setup', hostOnly, asyncRoute(async (req, res) => {
+    const songCount = songIndex.getAll().length;
+    const { wifiSsid = '', wifiPassword = '' } = loadConfig(configPath);
+    res.json({ mediaDir: mediaDir || null, folderStatus: await folderStatus(mediaDir, songCount), songCount, wifiSsid, wifiPassword });
+  }));
+
+  // Opens the system's folder picker on the host's screen and answers once it
+  // is closed. The client then calls POST /api/library/rescan to load the songs.
+  let pickerOpen = false;
+  app.post('/api/host/choose-folder', hostOnly, asyncRoute(async (req, res) => {
+    if (pickerOpen) return res.status(409).json({ error: 'the folder window is already open' });
+    pickerOpen = true;
+    try {
+      const picked = await pickFolder(mediaDir);
+      if (!picked) return res.json({ cancelled: true });
+      await fs.readdir(picked);
+      await saveMediaDir(picked);
+      mediaDir = picked;
+      res.json({ mediaDir });
+    } catch (err) {
+      log.warn('Changing the song folder failed:', err.message);
+      res.status(500).json({ error: err.message });
+    } finally {
+      pickerOpen = false;
+    }
+  }));
+
+  app.post('/api/host/wifi', hostOnly, asyncRoute(async (req, res) => {
+    const { ssid, password } = req.body || {};
+    const problem = wifiProblem(ssid, password);
+    if (problem) return res.status(400).json({ error: problem });
+    try {
+      await saveWifi(configPath, { ssid, password });
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+    // Redrawing the TV screen takes a few seconds; the reply doesn't wait for it.
+    onWifiChange({ ssid, password }).catch((err) => log.warn('Updating the Wi-Fi QR code failed:', err.message));
+    res.json({ ok: true });
+  }));
+
+  app.get('/api/host/update', hostOnly, asyncRoute(async (req, res) => {
+    const update = await updates.check();
+    res.json(update && { version: update.version, url: update.url, canInstall: Boolean(update.setup) });
+  }));
+
+  // Answers once the setup window is starting; setup then closes this app itself.
+  let installing = false;
+  app.post('/api/host/update/install', hostOnly, asyncRoute(async (req, res) => {
+    if (installing) return res.status(409).json({ error: 'the update is already being downloaded' });
+    installing = true;
+    try {
+      await runInstaller(await updates.download());
+      res.json({ ok: true });
+    } catch (err) {
+      log.warn('Installing the update failed:', err.message);
+      res.status(502).json({ error: err.message });
+    } finally {
+      installing = false;
+    }
+  }));
 
   app.post('/api/admin/login', (req, res) => {
     const token = adminAuth.login(String(req.body?.pin ?? ''));
@@ -656,12 +729,13 @@ function createApp(
   // missing from the new list just isn't there anymore, no separate "is this
   // still on disk" check needed.
   app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
-    if (!mediaDir) return res.status(503).json({ error: 'no media folder configured' });
+    const scannedDir = mediaDir;
+    if (!scannedDir) return res.status(503).json({ error: 'no media folder configured' });
     let songs;
     try {
       const cache = await loadScanCache();
       let lastSavedAt = Date.now();
-      songs = await scanMediaFolder(mediaDir, {
+      songs = await scanMediaFolder(scannedDir, {
         cache,
         probe,
         channelParserRules: resolveChannelParserRules(loadConfig()),
@@ -702,9 +776,14 @@ function createApp(
       // a different drive still means starting over; upgrade path is
       // caching the last few drives' scan results keyed by volume if that's
       // ever needed.
-      log.warn(`Library rescan failed to read ${mediaDir}: ${err.message}`);
+      log.warn(`Library rescan failed to read ${scannedDir}: ${err.message}`);
       scanStatus.writeStatus({ phase: 'Rescan failed', finished: true, error: err.message });
-      return res.status(503).json({ error: `Media folder not reachable: ${mediaDir}` });
+      return res.status(503).json({ error: `Media folder not reachable: ${scannedDir}` });
+    }
+    // The folder was changed during this scan: its songs must not replace the new folder's.
+    if (scannedDir !== mediaDir) {
+      scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
+      return res.status(409).json({ error: 'the song folder was changed during the scan' });
     }
     if (scanStatus.isCancelled()) {
       scanStatus.clearCancelFlag();
@@ -1466,10 +1545,8 @@ async function startMpv() {
   return { mpv, stopMpv };
 }
 
-// MEDIA_DIR is a stopgap for plan.md's still-open "media folder location"
-// question (fixed OS convention vs. first-run config UI) — there's no
-// frontend yet to drive a config step, so an env var is the simplest thing
-// that lets Phase 2 be testable end to end. Revisit once Phase 3 lands.
+// MEDIA_DIR holds the song folder. It is set by the Windows installer or by
+// POST /api/host/choose-folder (saved through platform.saveMediaDir).
 // Rough relative weights for the boot splash's progress bar (see
 // scanStatus.js's `progress` field) — not measured percentages, just enough
 // to make the bar advance continuously across boot's three real phases
@@ -1682,7 +1759,28 @@ async function main() {
   // later (re)connect.
   orchestrator.initialize();
 
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, {}, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress);
+  // Applies a Wi-Fi change from the settings panel without a restart. mpv may
+  // have the current idle video open, so the new one goes to the other of two
+  // files. Chained, so two quick saves can't write the same file at once.
+  let currentIdlePath = idleScreenPath;
+  let wifiChain = Promise.resolve();
+  const onWifiChange = ({ ssid, password }) => {
+    const apply = async () => {
+      Object.assign(hostInfo, await buildHostInfo(platform, PORT, adminAuth, { ssid, password }));
+      const outPath = currentIdlePath === IDLE_SCREEN_PATH ? IDLE_SCREEN_PATH.replace(/\.mp4$/, '-2.mp4') : IDLE_SCREEN_PATH;
+      const nextPath = await buildIdleScreen({ url: hostInfo.url, ssid, password }, outPath);
+      if (nextPath) currentIdlePath = nextPath;
+      const wifi = Boolean(ssid && password);
+      await orchestrator.setIdleScreen(currentIdlePath, {
+        hasAppQr: !!hostInfo.url, hasWifiQr: wifi, ssid: wifi ? ssid : null, password: wifi ? password : null, url: hostInfo.url,
+      });
+    };
+    wifiChain = wifiChain.then(apply, apply);
+    return wifiChain;
+  };
+
+  const updates = new UpdateChecker({ current: require('../package.json').version, assetSuffix: platform.getUpdateAssetSuffix() });
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, { onWifiChange, updates }, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress);
   const server = http.createServer(app);
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress);
 
