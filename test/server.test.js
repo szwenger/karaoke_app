@@ -21,7 +21,17 @@ const { DownloadedVideoIds } = require('../src/downloadedVideoIds');
 const { Favorites } = require('../src/favorites');
 const { LyricsStore } = require('../src/lyricsStore');
 
+// No test here may depend on real websites: the lyrics and metadata lookups of a
+// download are slow, and a slow site ran this file into the test timeout on CI.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  if (['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) return realFetch(url, options);
+  throw new Error(`network access is blocked in tests: ${url}`);
+};
+
 async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnail, youtubeDeps, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress, wsOptions } = {}) {
+  // The real lookup spaces its requests 5 seconds apart, even when they fail.
+  youtubeDeps = { fetchLyrics: async () => null, ...youtubeDeps };
   queue = queue ?? new Queue();
   // createApp() and attachWebSocketServer() each default an unpassed
   // playback/settings/orchestrator to their own new instance — fine in
