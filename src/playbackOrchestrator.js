@@ -169,6 +169,16 @@ class PlaybackOrchestrator extends EventEmitter {
     if (!this.#nowPlaying) this.#scheduleOverlayRefresh();
   }
 
+  // The Wi-Fi details changed (see onWifiChange in src/server.js): show the
+  // rebuilt idle screen now, or after the current song.
+  async setIdleScreen(idleScreenPath, qrInfo) {
+    this.#idleScreenPath = idleScreenPath;
+    this.#qrInfo = qrInfo;
+    if (!this.#idleScreenShowing) return;
+    this.#idleScreenShowing = false;
+    await this.#refreshIdleScreen();
+  }
+
   #scheduleOverlayRefresh() {
     if (!this.#idleOverlay) return;
     clearTimeout(this.#overlayRefreshTimer);

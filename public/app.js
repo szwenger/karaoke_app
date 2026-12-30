@@ -352,6 +352,9 @@
     // kept in sync after a successful YouTube download — null until that
     // first fetch resolves (see renderSearchResults()'s libraryEmpty check).
     librarySize: null,
+    // GET /api/host/setup; stays null on every device but the host computer.
+    hostSetup: null,
+    scanningFolder: false,
     lastSongs: [],
     // id->song map covering every song rendered anywhere (search results,
     // browse, recommendations, catalogue) — see rememberSongsById(), used by
@@ -974,7 +977,10 @@
       loadLibraryBrowse(document.getElementById('search-browse-sort').value);
     }
 
-    noLibraryText.hidden = !libraryEmpty;
+    // The host computer gets the reason and a button instead of "ask the host".
+    const showSetup = libraryEmpty && Boolean(state.hostSetup);
+    document.getElementById('search-empty-setup').hidden = !showSetup;
+    noLibraryText.hidden = !libraryEmpty || showSetup;
     noLibraryYoutubeHint.hidden = !libraryEmpty || !state.settings.youtubeDownloadsEnabled;
 
     // Offered for any real query (>= 2 non-space characters, per explicit
@@ -3972,6 +3978,166 @@
     document.getElementById('settings-modal').hidden = true;
   }
 
+  // ---- Host setup: song folder, Wi-Fi, updates (host computer only) ----
+
+  async function refreshHostSetup() {
+    try {
+      state.hostSetup = await api('GET', '/api/host/setup');
+    } catch {
+      state.hostSetup = null; // a guest's device
+    }
+    renderHostSetup();
+  }
+
+  function folderStatusText() {
+    const { folderStatus, songCount } = state.hostSetup;
+    if (state.scanningFolder) return t('hostSetup.scanning');
+    if (folderStatus === 'ok') return t('hostSetup.songCount').replace('{count}', String(songCount));
+    return t(`hostSetup.${folderStatus}`);
+  }
+
+  function renderHostSetup() {
+    document.getElementById('host-setup').hidden = !state.hostSetup;
+    if (state.hostSetup) {
+      document.getElementById('song-folder-path').textContent = state.hostSetup.mediaDir || '';
+      document.getElementById('song-folder-status').textContent = folderStatusText();
+      document.getElementById('search-empty-setup-text').textContent = folderStatusText();
+      document.getElementById('song-folder-change').disabled = state.scanningFolder;
+      document.getElementById('search-empty-choose-folder').disabled = state.scanningFolder;
+    }
+    renderSearchResults(state.lastSongs);
+  }
+
+  async function chooseSongFolder() {
+    if (state.scanningFolder) return;
+    try {
+      const chosen = await api('POST', '/api/host/choose-folder');
+      if (chosen.cancelled) return;
+      state.scanningFolder = true;
+      state.hostSetup.mediaDir = chosen.mediaDir;
+      renderHostSetup();
+      const { songCount } = await api('POST', '/api/library/rescan');
+      showToast(songCount > 0 ? t('hostSetup.songCount').replace('{count}', String(songCount)) : t('hostSetup.empty'));
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      state.scanningFolder = false;
+      await refreshHostSetup();
+      await refreshLibrarySize();
+    }
+  }
+
+  async function saveWifi(e) {
+    e.preventDefault();
+    const ssid = document.getElementById('wifi-ssid').value.trim();
+    const password = document.getElementById('wifi-password').value;
+    const error = document.getElementById('wifi-error');
+    let problem = '';
+    if (ssid && password.length < 8) problem = t('hostSetup.wifiPasswordShort');
+    else if (!ssid && password) problem = t('hostSetup.wifiNameMissing');
+    error.textContent = problem;
+    error.hidden = !problem;
+    if (problem) return;
+    try {
+      await api('POST', '/api/host/wifi', { ssid, password });
+      showToast(t(ssid ? 'hostSetup.wifiSaved' : 'hostSetup.wifiOff'));
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+  }
+
+  const UPDATE_SKIPPED_KEY = 'karaoke.updateSkippedVersion'; // localStorage: until a newer version
+  const UPDATE_HIDDEN_KEY = 'karaoke.updateHiddenVersion'; // sessionStorage: until the page is opened again
+
+  function storedValue(storage, key) {
+    try {
+      return window[storage].getItem(key);
+    } catch {
+      return null; // blocked site data
+    }
+  }
+
+  let availableUpdate = null;
+  let updateDownloading = false;
+  function renderUpdateBanner() {
+    if (!availableUpdate) return;
+    const install = document.getElementById('update-install');
+    install.textContent = t(updateDownloading ? 'update.downloading' : availableUpdate.canInstall ? 'update.install' : 'update.open');
+    install.disabled = updateDownloading;
+    document.getElementById('update-banner-text').textContent = t('update.available').replace('{version}', availableUpdate.version);
+  }
+
+  async function checkForUpdate() {
+    if (!state.hostSetup) return;
+    const update = await api('GET', '/api/host/update').catch(() => null);
+    if (!update) return;
+    if (storedValue('localStorage', UPDATE_SKIPPED_KEY) === update.version) return;
+    if (storedValue('sessionStorage', UPDATE_HIDDEN_KEY) === update.version) return;
+    availableUpdate = update;
+    renderUpdateBanner();
+    document.getElementById('update-banner').hidden = false;
+  }
+
+  async function installUpdate() {
+    if (!availableUpdate.canInstall) {
+      window.open(availableUpdate.url, '_blank', 'noopener');
+      return;
+    }
+    updateDownloading = true;
+    renderUpdateBanner();
+    try {
+      await api('POST', '/api/host/update/install');
+      showToast(t('update.started'));
+    } catch {
+      // A browser blocks a tab that opens this long after the click, so the
+      // button turns into the link to the release page instead.
+      availableUpdate.canInstall = false;
+      showToast(t('update.failed'));
+    } finally {
+      updateDownloading = false;
+      renderUpdateBanner();
+    }
+  }
+
+  function dismissUpdate(storage, key) {
+    try {
+      window[storage].setItem(key, availableUpdate.version);
+    } catch {
+      // hidden for now either way
+    }
+    document.getElementById('update-banner').hidden = true;
+  }
+
+  // The tray's "Settings" and "Change song folder..." open the page at these.
+  function openSectionFromHash() {
+    if (!['#settings', '#song-folder'].includes(location.hash)) return;
+    const wantsFolder = location.hash === '#song-folder';
+    history.replaceState(null, '', location.pathname); // so choosing the same entry again works
+    openSettingsSheet();
+    if (!wantsFolder || !state.hostSetup) return;
+    document.getElementById('song-folder-row').scrollIntoView({ block: 'center' });
+    document.getElementById('song-folder-change').focus();
+  }
+
+  async function initHostSetup() {
+    document.getElementById('song-folder-change').addEventListener('click', chooseSongFolder);
+    document.getElementById('search-empty-choose-folder').addEventListener('click', chooseSongFolder);
+    document.getElementById('wifi-form').addEventListener('submit', saveWifi);
+    document.getElementById('update-install').addEventListener('click', installUpdate);
+    document.getElementById('update-hide').addEventListener('click', () => dismissUpdate('sessionStorage', UPDATE_HIDDEN_KEY));
+    document.getElementById('update-skip').addEventListener('click', () => dismissUpdate('localStorage', UPDATE_SKIPPED_KEY));
+    window.addEventListener('hashchange', openSectionFromHash);
+    document.getElementById('settings-toggle').addEventListener('click', () => { if (state.hostSetup) refreshHostSetup(); });
+    await refreshHostSetup();
+    if (state.hostSetup) {
+      document.getElementById('wifi-ssid').value = state.hostSetup.wifiSsid;
+      document.getElementById('wifi-password').value = state.hostSetup.wifiPassword;
+    }
+    openSectionFromHash();
+    checkForUpdate();
+  }
+
   function initSettingsSheet() {
     const modal = document.getElementById('settings-modal');
     document.getElementById('settings-toggle').addEventListener('click', openSettingsSheet);
@@ -4576,6 +4742,8 @@
       updateAdminUI();
       updateInstallBannerText();
       updateCurrentModeLabel();
+      renderHostSetup();
+      renderUpdateBanner();
     });
   }
 
@@ -4664,6 +4832,7 @@
     updateYoutubeVisibility();
     updateQueueEtaUi();
     checkAdminSession();
+    initHostSetup();
     connectWebSocket();
     initVisibilityResync();
     initConnectionWatchdog();
