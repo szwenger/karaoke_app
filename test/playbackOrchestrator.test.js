@@ -756,6 +756,29 @@ test('an osd-dimensions property-change re-renders the corner join QR while play
   assert.match(idleOverlay.renderCalls[0], /join-qr-card/);
 });
 
+test('changing the Wi-Fi details during a song redraws the corner codes', async () => {
+  const idleOverlay = fakeIdleOverlay();
+  const url = 'http://192.168.1.50:3000';
+  const { queue, orchestrator, settings } = setup({
+    idleScreenPath: IDLE_PATH,
+    idleOverlay,
+    qrInfo: { url, hasWifiQr: true, ssid: 'Party', password: 'singalong' },
+  });
+  settings.update({ showJoinQrDuringPlayback: true });
+  queue.add('song-a');
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+  const before = idleOverlay.renderCalls.at(-1);
+  idleOverlay.renderCalls = [];
+
+  await orchestrator.setIdleScreen('new.mp4', { url, hasWifiQr: false, ssid: null, password: null });
+  await new Promise((r) => setTimeout(r, OVERLAY_SETTLE_MS));
+
+  assert.equal(idleOverlay.renderCalls.length, 1);
+  const cards = (html) => html.match(/<[^>]*join-qr-card/g).length;
+  assert.equal(cards(before), 2);
+  assert.equal(cards(idleOverlay.renderCalls[0]), 1);
+});
+
 // ---- Intermission (settings.intermissionSeconds) ----
 //
 // Real seconds would make these tests impractically slow (up to 30s is a

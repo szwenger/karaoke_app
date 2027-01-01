@@ -120,13 +120,28 @@ async function stopHotspot() {
 }
 
 // The path comes back as base64: Windows PowerShell writes its console's code
-// page to a pipe, which garbles Cyrillic. The see-through topmost owner keeps the
-// dialog from opening behind the browser.
+// page to a pipe, which garbles Cyrillic. Windows doesn't let a background program
+// come to the front, so Activate() alone left the dialog behind the browser now and
+// then. Joining the input of the window in front lifts that for the see-through
+// owner, and the dialog opens in front of it.
 const PICK_FOLDER_SCRIPT = `
 Add-Type -AssemblyName System.Windows.Forms
 $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $false }
 $owner.Show()
 $owner.Activate()
+try {
+  Add-Type -Namespace Win -Name Api -MemberDefinition '
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);'
+  $me = [Win.Api]::GetCurrentThreadId()
+  $front = [Win.Api]::GetWindowThreadProcessId([Win.Api]::GetForegroundWindow(), [IntPtr]::Zero)
+  [void][Win.Api]::AttachThreadInput($me, $front, $true)
+  [void][Win.Api]::SetForegroundWindow($owner.Handle)
+  [void][Win.Api]::AttachThreadInput($me, $front, $false)
+} catch { } # the dialog still opens, perhaps behind
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $dialog.Description = 'Select your karaoke song folder'
 if ($env:KARAOKE_PICK_START) { $dialog.SelectedPath = $env:KARAOKE_PICK_START }

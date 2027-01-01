@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { getThumbnailCachePath, ensureThumbnailExtracted } = require('../src/thumbnails');
+const { execFile } = require('node:child_process');
+const { getThumbnailCachePath, extractThumbnail, ensureThumbnailExtracted } = require('../src/thumbnails');
 
 // `extract` and `cacheDir` are injected in every test here — `extract` so nothing
 // depends on a real ffmpeg binary being installed (same pattern as scanMediaFolder's
@@ -280,4 +281,24 @@ test('ensureThumbnailExtracted skips re-extraction if the cache file already exi
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+// Stands in for ffmpeg 9: the picture comes at once, but the program doesn't exit.
+test('extractThumbnail takes the finished picture without waiting for ffmpeg to exit', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'thumb-pipe-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const code = `process.stdout.write(Buffer.from([0xff,0xd8,1,2,0xff]));
+    setTimeout(() => process.stdout.write(Buffer.from([0xd9])), 50);
+    setInterval(() => {}, 1000);`;
+  const run = (cmd, args, options, done) => execFile(process.execPath, ['-e', code], options, done);
+  const out = path.join(dir, 'out.jpg');
+  const startedAt = Date.now();
+  assert.equal(await extractThumbnail('song.mkv', 2, out, { run }), true);
+  assert.ok(Date.now() - startedAt < 8000, 'waited for the timeout');
+  assert.deepEqual([...await fs.readFile(out)], [0xff, 0xd8, 1, 2, 0xff, 0xd9]);
+});
+
+test('extractThumbnail fails when ffmpeg ends without a complete picture', async () => {
+  const run = (cmd, args, options, done) => execFile(process.execPath, ['-e', 'process.stdout.write("x")'], options, done);
+  assert.equal(await extractThumbnail('song.mkv', 2, path.join(os.tmpdir(), 'never.jpg'), { run }), false);
 });
