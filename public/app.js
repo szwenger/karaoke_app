@@ -3254,15 +3254,24 @@
   // tap on the settings-sheet pill used to log out instantly). Resolves
   // true/false, never rejects. With askForText it shows a text field instead
   // of only a question, and resolves to the typed text (or false).
-  function confirmDialog(message, { askForText = false } = {}) {
+  // title, detail (a bold line above the message) and okText replace the
+  // generic wording, for a question that needs explaining.
+  function confirmDialog(message, { askForText = false, title, detail, okText } = {}) {
     return new Promise((resolve) => {
       const modal = document.getElementById('confirm-modal');
       const input = document.getElementById('confirm-modal-input');
       input.hidden = !askForText;
       input.value = '';
-      document.getElementById('confirm-modal-heading').hidden = askForText;
+      const heading = document.getElementById('confirm-modal-heading');
+      heading.hidden = askForText;
+      heading.textContent = title || t('confirm.title');
+      const detailLine = document.getElementById('confirm-modal-detail');
+      detailLine.hidden = !detail;
+      detailLine.textContent = detail || '';
+      modal.classList.toggle('confirm-explained', Boolean(title));
       document.getElementById('confirm-modal-message').textContent = message;
       const okButton = document.getElementById('confirm-modal-ok');
+      okButton.textContent = okText || t('confirm.confirmButton');
       const cancelButton = document.getElementById('confirm-modal-cancel');
       function finish(result) {
         modal.hidden = true;
@@ -4057,6 +4066,14 @@
     if (state.hostSetup) {
       document.getElementById('song-folder-path').textContent = state.hostSetup.mediaDir || '';
       document.getElementById('song-folder-status').textContent = folderStatusText();
+      const { folderStatus, wifiSsid } = state.hostSetup;
+      const folderOk = folderStatus === 'ok' && !state.scanningFolder;
+      const summary = document.getElementById('host-setup-summary');
+      summary.textContent = folderOk
+        ? `${folderStatusText()}, ${t(wifiSsid ? 'hostSetup.wifiIsOn' : 'hostSetup.wifiIsOff')}`
+        : folderStatusText().match(/^.*?[.…](?=\s|$)/)?.[0] || folderStatusText(); // the first sentence is enough here
+      summary.classList.toggle('host-setup-problem', !folderOk && !state.scanningFolder);
+      document.getElementById('wifi-clear').hidden = !wifiSsid;
       document.getElementById('search-empty-setup-text').textContent = folderStatusText();
       document.getElementById('song-folder-change').disabled = state.scanningFolder;
       document.getElementById('search-empty-choose-folder').disabled = state.scanningFolder;
@@ -4067,12 +4084,25 @@
     renderSearchResults(state.lastSongs);
   }
 
+  // The scan of a new folder drops waiting songs it doesn't contain.
+  async function confirmQueueLoss(folder) {
+    const count = state.queue.length;
+    if (!count) return true;
+    const message = t(count === 1 ? 'hostSetup.queueLossOne' : 'hostSetup.queueLoss').replace('{count}', String(count));
+    return confirmDialog(state.nowPlaying ? `${message} ${t('hostSetup.currentSongStays')}` : message, {
+      title: t('hostSetup.changeTitle'),
+      detail: t('hostSetup.newFolder').replace('{folder}', () => folder),
+      okText: t('hostSetup.changeConfirm'),
+    });
+  }
+
   async function chooseSongFolder() {
     if (state.scanningFolder) return;
     try {
       const chosen = await api('POST', '/api/host/choose-folder');
       if (chosen.cancelled) return;
-      state.hostSetup.mediaDir = chosen.mediaDir;
+      if (chosen.mediaDir !== state.hostSetup.mediaDir && !(await confirmQueueLoss(chosen.mediaDir))) return;
+      state.hostSetup.mediaDir = (await api('POST', '/api/host/use-folder')).mediaDir;
     } catch (err) {
       showToast(err.message);
       return;
@@ -4101,20 +4131,61 @@
     e.preventDefault();
     const ssid = document.getElementById('wifi-ssid').value.trim();
     const password = document.getElementById('wifi-password').value;
-    const error = document.getElementById('wifi-error');
     let problem = '';
     if (ssid && password.length < 8) problem = t('hostSetup.wifiPasswordShort');
     else if (!ssid && password) problem = t('hostSetup.wifiNameMissing');
-    error.textContent = problem;
-    error.hidden = !problem;
-    if (problem) return;
+    if (problem) showWifiResult({ problem });
+    else await storeWifi(ssid, password);
+  }
+
+  async function storeWifi(ssid, password) {
     try {
       await api('POST', '/api/host/wifi', { ssid, password });
-      showToast(t(ssid ? 'hostSetup.wifiSaved' : 'hostSetup.wifiOff'));
+      Object.assign(state.hostSetup, { wifiSsid: ssid, wifiPassword: password });
+      renderHostSetup();
+      showWifiResult({ status: t(ssid ? 'hostSetup.wifiSaved' : 'hostSetup.wifiOff') });
+      return true;
     } catch (err) {
-      error.textContent = err.message;
-      error.hidden = false;
+      showWifiResult({ problem: err.message });
+      return false;
     }
+  }
+
+  async function clearWifi() {
+    if (!(await storeWifi('', ''))) return;
+    fillWifiFields();
+    document.getElementById('wifi-ssid').focus(); // the button that had the focus is gone
+  }
+
+  function showWifiResult({ problem = '', status = '' }) {
+    const error = document.getElementById('wifi-error');
+    error.textContent = problem;
+    error.hidden = !problem;
+    document.getElementById('wifi-status').textContent = status;
+  }
+
+  function fillWifiFields() {
+    document.getElementById('wifi-ssid').value = state.hostSetup.wifiSsid;
+    document.getElementById('wifi-password').value = state.hostSetup.wifiPassword;
+  }
+
+  function setWifiPasswordVisible(visible) {
+    document.getElementById('wifi-password').type = visible ? 'text' : 'password';
+    const button = document.getElementById('wifi-password-show');
+    button.dataset.i18n = visible ? 'hostSetup.hide' : 'hostSetup.show';
+    button.textContent = t(button.dataset.i18n);
+  }
+
+  // Always starts with what is saved and the password hidden.
+  function openHostSetup() {
+    fillWifiFields();
+    setWifiPasswordVisible(false);
+    showWifiResult({});
+    document.getElementById('host-setup-modal').hidden = false;
+  }
+
+  function closeHostSetup() {
+    document.getElementById('host-setup-modal').hidden = true;
   }
 
   const UPDATE_SKIPPED_KEY = 'karaoke.updateSkippedVersion'; // localStorage: until a newer version
@@ -4184,9 +4255,8 @@
     if (!['#settings', '#song-folder'].includes(location.hash)) return;
     const wantsFolder = location.hash === '#song-folder';
     history.replaceState(null, '', location.pathname); // so choosing the same entry again works
-    openSettingsSheet();
-    if (!wantsFolder || !state.hostSetup) return;
-    document.getElementById('song-folder-row').scrollIntoView({ block: 'center' });
+    if (!wantsFolder || !state.hostSetup) return openSettingsSheet();
+    openHostSetup();
     document.getElementById('song-folder-change').focus();
   }
 
@@ -4196,16 +4266,21 @@
     document.getElementById('song-folder-scan').addEventListener('click', loadSongs);
     document.getElementById('search-empty-scan').addEventListener('click', loadSongs);
     document.getElementById('wifi-form').addEventListener('submit', saveWifi);
+    document.getElementById('wifi-clear').addEventListener('click', clearWifi);
+    document.getElementById('wifi-password-show').addEventListener('click', () => {
+      setWifiPasswordVisible(document.getElementById('wifi-password').type === 'password');
+    });
+    document.getElementById('host-setup-open').addEventListener('click', openHostSetup);
+    document.getElementById('host-setup-close').addEventListener('click', closeHostSetup);
+    document.getElementById('host-setup-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'host-setup-modal') closeHostSetup();
+    });
     document.getElementById('update-install').addEventListener('click', installUpdate);
     document.getElementById('update-hide').addEventListener('click', () => dismissUpdate('sessionStorage', UPDATE_HIDDEN_KEY));
     document.getElementById('update-skip').addEventListener('click', () => dismissUpdate('localStorage', UPDATE_SKIPPED_KEY));
     window.addEventListener('hashchange', openSectionFromHash);
     document.getElementById('settings-toggle').addEventListener('click', () => { if (state.hostSetup) refreshHostSetup(); });
     await refreshHostSetup();
-    if (state.hostSetup) {
-      document.getElementById('wifi-ssid').value = state.hostSetup.wifiSsid;
-      document.getElementById('wifi-password').value = state.hostSetup.wifiPassword;
-    }
     openSectionFromHash();
     checkForUpdate();
   }
