@@ -368,7 +368,7 @@ test('reorder conflict returns 409', async () => {
 
 // Registers 'message' with .on() (not .once()) synchronously, before 'open'
 // can even fire — sidesteps the open/message ordering race documented in
-// CLAUDE.md entirely, rather than relying on getting listener timing right
+// docs/testing-gotchas.md entirely, rather than relying on getting listener timing right
 // per-call. Callers await inbox.waitFor(n) instead of chaining once()s.
 function collectMessages(ws) {
   const messages = [];
@@ -828,8 +828,7 @@ test('adding a song auto-loads it via the orchestrator and broadcasts nowPlaying
   }
 });
 
-// Regression test for docs/superpowers/sdd post-ship-round2-findings.md §3:
-// a queue row for the now-playing song stayed visible even with the
+// Regression test for a reported bug: a queue row for the now-playing song stayed visible even with the
 // now-playing bar shown (which suppresses any special queue row entirely —
 // see public/app.js's showNowPlayingRow gate), meaning the client's queue
 // state still listed the started song. Root cause: PlaybackOrchestrator's
@@ -1175,7 +1174,7 @@ test('admin login flow: correct PIN issues a working token, wrong PIN is rejecte
   }
 });
 
-// docs/feedback.md 1.10/6.1: the host machine's own control-center tab
+// The host machine's own control-center tab
 // should be admin with no PIN step at all. AdminAuth's trustLoopback option
 // (only main() in server.js turns it on for a real boot, see src/auth.js)
 // is what implements this — every request this test suite makes already
@@ -1267,8 +1266,7 @@ test('GET /api/songs/:id/thumbnail passes thumbnailExtractionEnabled through to 
 // Regression test for the asyncRoute() wrapper: before it existed, an async
 // route handler that rejected (Express 4 doesn't forward that to error
 // middleware on its own) left the request hanging forever with no response —
-// exactly this failure already happened for real on POST /api/youtube/download
-// (see CLAUDE.md's sixth Test-writing gotcha) via ensureThumbnailExtracted's
+// exactly this failure already happened for real on POST /api/youtube/download via ensureThumbnailExtracted's
 // unguarded fs.mkdir. A test awaiting a genuinely hung response would itself
 // hang, so this instead asserts the positive: the request actually resolves,
 // with a JSON 500, rather than timing out.
@@ -1728,8 +1726,7 @@ test('POST /api/youtube/download falls back to a "YouTube" subfolder when no cha
   }
 });
 
-// Narrow carve-out of "no song-library editing UI" (docs/feedback.md
-// live-test feedback, 2026-09-20): fixing a wrong artist/title on a song
+// Narrow carve-out of "no song-library editing UI": fixing a wrong artist/title on a song
 // THIS app downloaded, never a scanned library file. Reuses the exact
 // download-route fixture shape above (real temp dir, a fake
 // downloadYoutubeVideo that writes a real file so fs.rename has something

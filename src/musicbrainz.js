@@ -2,7 +2,7 @@
 // real metadata — deliberately never touches the Artist/Songname the admin
 // already confirmed in the download modal, since this app's own song index
 // already treats the filename as authoritative over embedded tags (see
-// src/songIndex.js/CLAUDE.md's Song index notes) for real, tested reasons.
+// src/songIndex.js) for real, tested reasons.
 // This is enrichment only, not a source of truth.
 
 const { log } = require('./log');

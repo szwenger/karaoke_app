@@ -9,7 +9,7 @@
   // (validation messages, "mpv is not connected", etc.) stays in English —
   // translating arbitrary server-generated strings would need the API to
   // return error codes instead of messages, which is a bigger change than
-  // this pass. Known limitation, documented in CLAUDE.md.
+  // this pass. Known limitation.
   const TRANSLATIONS = {
     en: {
       'app.title': 'Karaoke Queue',

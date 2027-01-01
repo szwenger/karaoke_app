@@ -1,7 +1,6 @@
 # scripts/splash.ps1
 # Reusable splash window for the three long-running host-only operations
-# (boot, library rescan, library optimize) — see
-# docs/superpowers/specs/2026-09-15-boot-scan-splash-design.md.
+# (boot, library rescan, library optimize).
 param(
     [string]$Title = "Karaoke Server",
     [Parameter(Mandatory=$true)][string]$StatusFile,

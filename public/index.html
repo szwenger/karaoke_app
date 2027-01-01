@@ -6,8 +6,7 @@
   <title>Karaoke Queue</title>
   <link rel="stylesheet" href="/styles.css" />
 
-  <!-- PWA / "Add to Home Screen" (iOS + Android) — see plan.md's dated Interim
-       section for how this was built. display: standalone (from manifest.json)
+  <!-- PWA / "Add to Home Screen" (iOS + Android). display: standalone (from manifest.json)
        plus the apple-mobile-web-app-* tags below is what gets iOS Safari to
        launch this full-screen with no browser chrome, like a real app, once
        added to the home screen; none of this affects the normal browser-tab
@@ -71,9 +70,8 @@
         <span id="connection-label" class="connection-label"></span>
       </span>
       <!-- Replaces the old separate language/theme/QR/Admin header buttons —
-           all four now live inside #settings-modal (see docs/feedback.md 1.6). -->
-      <!-- Artist catalogue entry point (settings.catalogueEnabled, see
-           docs/superpowers/specs/2026-09-17-catalogue-design.md). Hidden until
+           all four now live inside #settings-modal. -->
+      <!-- Artist catalogue entry point (settings.catalogueEnabled). Hidden until
            the first settings broadcast says otherwise. -->
       <button type="button" id="catalogue-toggle" class="icon-button" data-i18n-aria-label="catalogue.open" aria-label="Open catalogue" hidden>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -90,8 +88,7 @@
       </button>
       <!-- Placeholder account affordance, pinned as the rightmost header
            element per explicit request — opens a simple name/avatar picker
-           (#account-modal) with no real account system behind it yet (see
-           docs/feedback.md 1.6). Defaults to an illustrated silhouette until
+           (#account-modal) with no real account system behind it yet. Defaults to an illustrated silhouette until
            a real avatar is chosen from assets/avatars/. -->
       <span class="account-toggle-wrap">
         <button type="button" id="account-toggle" data-i18n-aria-label="account.toggleAria" aria-label="Edit your name and avatar">
@@ -112,7 +109,7 @@
   </header>
 
   <!-- Nudges toward "Add to Home Screen"/PWA install — see public/app.js's
-       initInstallBanner() and plan.md's dated Interim section for why this
+       initInstallBanner() for why this
        exists: neither iOS nor Android can be auto-prompted from a QR code or
        page load, a real user gesture is required everywhere, so this is the
        closest achievable thing. Two different bodies/actions depending on
@@ -161,7 +158,7 @@
       <input id="youtube-confirm-artist" type="text" class="text-input" autocomplete="off" />
       <label class="confirm-field-label" for="youtube-confirm-title" data-i18n="youtube.songnameLabel">Song name</label>
       <input id="youtube-confirm-title" type="text" class="text-input" autocomplete="off" />
-      <!-- Library-duplicate check (docs/feedback.md 5.3) — informational, not
+      <!-- Library-duplicate check — informational, not
            blocking: Download still works normally alongside it. See
            checkForDuplicate() in app.js. -->
       <div id="youtube-confirm-duplicate" class="modal-notice" hidden>
@@ -175,16 +172,14 @@
           <span class="btn-label" data-i18n="youtube.downloadButton">Download</span>
         </button>
       </div>
-      <!-- Step list replacing the old single "this can take a minute" line
-           (docs/superpowers/specs/2026-09-20-lyrics-design.md) — populated by
+      <!-- Step list replacing the old single "this can take a minute" line — populated by
            renderProgressStepsHtml() in public/app.js, driven by jobProgress
            WS broadcasts keyed by this request's own progressId. -->
       <ul id="youtube-confirm-progress" class="progress-steps" hidden></ul>
     </div>
   </div>
 
-  <!-- Edit a downloaded song's artist/title (docs/feedback.md live-test
-       feedback, 2026-09-20) — narrow carve-out of the read-only library, see
+  <!-- Edit a downloaded song's artist/title — narrow carve-out of the read-only library, see
        POST /api/library/downloaded-songs/:id/metadata in src/server.js and
        openEditSongModal() in app.js. Only ever opened for a song with
        isDownloaded set, via the admin-only edit action in songItemHtml. -->
@@ -208,7 +203,7 @@
     </div>
   </div>
 
-  <!-- Duplicate-version picker (docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+  <!-- Duplicate-version picker
        — shown instead of instantly queueing when a search result has other
        confident duplicates elsewhere in the library (same song, different
        karaoke channel rip). See openDuplicatePickerModal() in app.js. -->
@@ -266,7 +261,7 @@
        that used to sit in the Queue tab, and consolidates the language,
        appearance and "scan to join" controls that used to be separate header
        buttons. Open to everyone (guests need language/appearance/QR); only
-       "Party rules" below is admin-gated. See docs/feedback.md 1.6. -->
+       "Party rules" below is admin-gated. -->
   <div id="settings-modal" class="modal-overlay sheet-overlay" hidden>
     <div class="settings-sheet">
       <div class="settings-sheet-handle"></div>
@@ -361,9 +356,7 @@
         </span>
       </button>
 
-      <!-- Mode is pinned first and visually set apart (see CLAUDE.md's Settings
-           entry — a mode preset changes many settings at once, so it isn't just
-           another row in the list) — same .settings-eyebrow/.settings-group
+      <!-- Mode is pinned first and visually set apart — same .settings-eyebrow/.settings-group
            components as every other group, plus one accent modifier class each. -->
       <p class="settings-eyebrow mode-eyebrow admin-only" data-i18n="settings.groupMode">Mode</p>
       <div class="settings-group mode-group admin-only">
@@ -740,8 +733,7 @@
     </div>
   </div>
 
-  <!-- Mode Selector / Mode Management (see src/modes.js and CLAUDE.md's
-       Settings entry — "mode preset" system, docs/feedback.md section 6).
+  <!-- Mode Selector / Mode Management (see src/modes.js — "mode preset" system).
        One modal serves two purposes: auto-opened at startup when
        settings.showModeSelector is on (public — a guest can see/dismiss it,
        but only an admin can actually apply a mode, see below), and manually
@@ -805,7 +797,7 @@
     </div>
   </div>
 
-  <!-- Account picker (placeholder — see docs/feedback.md 1.6): name + avatar
+  <!-- Account picker (placeholder): name + avatar
        only, no backing account system, persisted per-viewer like the
        theme/language pickers. Reuses assets/avatars/ (candidate avatars
        already committed for this, see avatar_style_guide.md). -->
@@ -841,8 +833,7 @@
     </div>
   </div>
 
-  <!-- Main-search filters (settings.searchFiltersEnabled, CLAUDE.md "Next up"
-       #2) — per-guest/per-device choices, persisted in localStorage (see
+  <!-- Main-search filters (settings.searchFiltersEnabled) — per-guest/per-device choices, persisted in localStorage (see
        SEARCH_FILTERS_KEY in app.js), not sent to the server. Purely narrows
        what's shown from the same search results, no re-fetch. -->
   <div id="search-filters-modal" class="modal-overlay sheet-overlay" hidden>
@@ -885,7 +876,7 @@
         <button type="button" id="search-clear" class="search-clear" data-i18n-aria-label="search.clear" aria-label="Clear search" hidden>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="5" x2="19" y2="19" /><line x1="19" y1="5" x2="5" y2="19" /></svg>
         </button>
-        <!-- settings.searchFiltersEnabled (CLAUDE.md "Next up" #2) — hidden
+        <!-- settings.searchFiltersEnabled — hidden
              until the first settings broadcast says otherwise, see
              updateSearchFilterVisibility() in app.js. -->
         <button type="button" id="search-filter-toggle" class="icon-button search-filter-toggle" data-i18n-aria-label="searchFilters.open" aria-label="Filter search" hidden>
@@ -935,8 +926,8 @@
 
       <!-- settings.showLibraryBrowse (admin opt-in) — lets a guest list/sort
            the whole library (e.g. find a just-downloaded YouTube song)
-           without a dedicated "downloaded songs" search, docs/feedback.md
-           live-party feedback. Collapsed (no list fetched) until a sort is
+           without a dedicated "downloaded songs" search.
+           Collapsed (no list fetched) until a sort is
            picked. Deliberately a sibling of #search-empty, not nested inside
            its .empty-state card, so it reads as its own section below the
            recommendations card rather than another card inside it. -->
@@ -968,9 +959,7 @@
     <section id="tab-queue" class="tab-panel">
       <!-- Desktop only (see styles.css): on mobile the tab bar's own "Queue"
            button + badge already show this, and the tab bar disappears on
-           desktop once both columns are live at once — see CLAUDE.md's
-           "Search and Queue stop being tabs" delta — so the badge needs a
-           new home next to a real column heading instead. -->
+           desktop once both columns are live at once. -->
       <div class="queue-column-heading">
         <span data-i18n="tab.queue">Queue</span>
         <span id="queue-count-desktop" class="badge queue-count-badge" hidden>0</span>
@@ -1148,7 +1137,7 @@
                shows via CSS, not [hidden] on the svg — el.hidden=true never
                reflects to the hidden attribute for an inline <svg> in
                Chromium/Firefox, so a [hidden] CSS rule would never fire for
-               it regardless (see CLAUDE.md). -->
+               it regardless. -->
           <div id="np-fs-cover-tilt" class="np-fs-cover-tilt">
             <div id="np-fs-cover-front" class="np-fs-cover-face np-fs-cover-front no-thumb">
               <img id="np-fs-cover-img" class="np-fs-cover-img" alt="" />
@@ -1196,7 +1185,7 @@
     </div>
   </div>
 
-  <!-- Fullscreen static (non-synced) lyrics text (docs/superpowers/specs/2026-09-20-lyrics-design.md).
+  <!-- Fullscreen static (non-synced) lyrics text.
        Reuses .np-fs's own background/layer (same class as the cover-preview
        fullscreen view, #now-playing-fullscreen) instead of a small modal
        hovering over it, and stacks on top of it (z-index override below) —

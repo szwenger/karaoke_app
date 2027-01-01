@@ -46,7 +46,7 @@
     return map;
   }
 
-  // ---- Library-duplicate matching (docs/feedback.md 5.3) ----
+  // ---- Library-duplicate matching ----
   //
   // Deliberately an exact match after normalizing case/diacritics/punctuation
   // rather than fuzzy scoring — the candidate list already comes from Fuse.js
@@ -70,8 +70,7 @@
   }
 
   // ---- Duplicate-version collapsing (search results only show one card per
-  // group of confident duplicates — see src/duplicateDetection.js and
-  // docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+  // group of confident duplicates — see src/duplicateDetection.js)
 
   // Collapses songs sharing a non-null duplicateGroupId down to one
   // representative per group (whichever one appears first — the list is
@@ -123,8 +122,7 @@
     };
   }
 
-  // ---- Main-search filters (settings.searchFiltersEnabled, CLAUDE.md's
-  // "Next up" #2) — per-guest/per-device channel + compilation filtering of
+  // ---- Main-search filters (settings.searchFiltersEnabled) — per-guest/per-device channel + compilation filtering of
   // main search results only (not the catalogue, not recommendations).
 
   // Pure filter, no-op (returns songs as-is) when neither filter is active —
@@ -137,8 +135,7 @@
     return songs.filter((song) => {
       if (hideCompilations && song.isCompilation) return false;
       // YouTube downloads get one umbrella toggle instead of individual
-      // per-channel ones (docs/feedback.md live-party feedback: one-off
-      // downloads were flooding the channel list) — hiddenChannels only
+      // per-channel ones — hiddenChannels only
       // ever applies to a library song's channel, never a download's.
       if (song.isDownloaded) return !hideYoutubeDownloads;
       if (song.channel && hidden.has(song.channel)) return false;
@@ -146,7 +143,7 @@
     });
   }
 
-  // ---- Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md) ----
+  // ---- Artist catalogue ----
 
   // Special entries arrive from GET /api/artists with name null (unknown) or
   // the bare channel name (compilations); their wording is client-side i18n.
@@ -230,7 +227,7 @@
   // free) instead of emoji glyphs for the transport controls — emoji glyph
   // rendering/sizing is inconsistent across platforms and looked
   // specifically bad on iPhone (reported by real testing, not assumed).
-  // Shapes match the Warm Room design handoff (docs/feedback.md 1.6): play/
+  // Shapes match the Warm Room design handoff: play/
   // pause stay solid (they sit on a solid accent circle), skip/add/remove
   // are outlined 1.7-2.2px round-cap strokes, matching every other icon in
   // that redesign.
@@ -255,8 +252,7 @@
       '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3.4l2.62 5.52 6.02.7-4.4 4.18 1.14 6-5.38-2.9-5.38 2.9 1.14-6-4.4-4.18 6.02-.7z"/></svg>',
   };
 
-  // Pure state-transition for the download/edit-metadata progress step list
-  // (docs/superpowers/specs/2026-09-20-lyrics-design.md) — the caller derives
+  // Pure state-transition for the download/edit-metadata progress step list — the caller derives
   // `activeStep`/`doneSteps` from incoming jobProgress WS messages, this just
   // maps that onto an ordered per-step render state.
   function buildProgressSteps(stepKeys, activeStep, doneSteps) {
@@ -266,11 +262,8 @@
     }));
   }
 
-  // Code-accurate step order (see docs/superpowers/specs/2026-09-20-lyrics-design.md's
-  // Global Constraints — the routes have no separate merge phase, and the
-  // edit-metadata route renames the file after tagging, not before).
-  // Trailing 'queuing'/'finishing' steps (docs/feedback.md live-test
-  // feedback, 2026-09-20): both routes do real work AFTER their last
+  // Code-accurate step order.
+  // Trailing 'queuing'/'finishing' steps: both routes do real work AFTER their last
   // reportProgress call — rebuilding the song record, a full songIndex
   // reindex, queue.add/pruneMissingSongs — with no step representing it, so
   // the spinner had nothing left to animate and the modal looked stuck for
@@ -566,8 +559,7 @@
   // once local search has actually come up empty for a real query.
   // Real artwork when a song has it (same GET /api/songs/:id/thumbnail
   // endpoint the now-playing bar already uses), a plain diagonal-stripe swatch
-  // otherwise — most files in this library have no embedded cover art at all
-  // (see CLAUDE.md's Song index entry), so this avoids a guaranteed-404
+  // otherwise — most files in this library have no embedded cover art at all, so this avoids a guaranteed-404
   // image request for the common case.
   const HIDE_THUMBNAILS_KEY = 'karaoke.hideThumbnails';
 
@@ -668,13 +660,11 @@
   function songItemHtml(song) {
     // Only surfaced when the setting is on — duplicateGroupId is always
     // present on the song record itself (src/songIndex.js), the setting
-    // just gates whether the frontend acts on it (see
-    // docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md).
+    // just gates whether the frontend acts on it.
     const duplicateGroupId = state.settings.duplicateVersionPicker ? song.duplicateGroupId : null;
     const duplicateAttr = duplicateGroupId ? ` data-duplicate-group-id="${escapeHtml(duplicateGroupId)}"` : '';
     const duplicateBadge = duplicateGroupId ? `<span class="version-badge">${escapeHtml(t('search.multipleVersions'))}</span>` : '';
-    // Narrow carve-out of the read-only library (docs/feedback.md live-test
-    // feedback, 2026-09-20): only songs this app itself downloaded carry
+    // Narrow carve-out of the read-only library: only songs this app itself downloaded carry
     // isDownloaded (see GET /api/songs in src/server.js) — admin-only via the
     // plain .admin-only class, same CSS-driven gate as every other admin
     // affordance in this app, not a JS conditional here.
@@ -1237,7 +1227,7 @@
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
   // button (see checkForDuplicate() below) — the only two places a raw
   // songId gets added to the queue. Gated by settings.confirmDuplicateQueueAdd
-  // (default off, so tap-to-add stays instant per docs/feedback.md 1.4); an
+  // (default off, so tap-to-add stays instant); an
   // admin can opt in to ask first when the song's already queued. Returns
   // false (nothing posted) if the user declines that confirm.
   async function queueSong(songId) {
@@ -1275,7 +1265,7 @@
     }, 1500);
   }
 
-  // ---- Duplicate-version picker (docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md) ----
+  // ---- Duplicate-version picker ----
 
   // Monotonically-incrementing token so a slower, superseded fetch (e.g. two
   // quick taps on different duplicate-group rows) can't overwrite what a
@@ -1513,7 +1503,7 @@
     progressNote.hidden = true;
     modal.hidden = false;
 
-    // Library-duplicate check (docs/feedback.md 5.3), informational only —
+    // Library-duplicate check, informational only —
     // doesn't block Download. Checked once, off the initial title guess
     // (rather than re-checking on every keystroke in the editable fields
     // below) since this is a hint, not a guarantee.
@@ -1608,7 +1598,7 @@
         // metadataFound (src/server.js) distinguishes "downloaded fine, just
         // nothing to enrich with" from a real failure — surfaced instead of
         // silently succeeding, so a wrong-looking artist/title has an
-        // obvious next step (the edit action, docs/feedback.md 5.4) instead
+        // obvious next step (the edit action) instead
         // of looking like this app just didn't try.
         showToast(t(downloadResponse.metadataFound === false ? 'toast.downloadSuccessNoMetadata' : 'toast.downloadSuccess'));
         searchFilterChannels = null;
@@ -1638,8 +1628,7 @@
     };
   }
 
-  // Narrow carve-out of the read-only library (docs/feedback.md live-test
-  // feedback, 2026-09-20): lets an admin fix a wrong artist/title on a song
+  // Narrow carve-out of the read-only library: lets an admin fix a wrong artist/title on a song
   // this app itself downloaded — see POST
   // /api/library/downloaded-songs/:id/metadata in src/server.js. Only ever
   // opened on a song with isDownloaded set (see songItemHtml), so no
@@ -1783,8 +1772,7 @@
     const dragHandleDots = '<span><i></i><i></i></span>'.repeat(3);
     list.innerHTML = nowPlayingRowHtml + state.queue
       .map((item) => {
-        // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md
-        // 1.1): a guest whose deviceId matches this item's own deviceId can
+        // "Remove my own song" (settings.allowRemoveOwnSong): a guest whose deviceId matches this item's own deviceId can
         // always remove it, regardless of restrictQueueControlsToAdmin — so
         // this button drops the queue-controls-only class (which is what
         // restrictQueueControlsToAdmin actually hides via CSS) rather than
@@ -2464,7 +2452,7 @@
       })
       .join('');
     // One umbrella toggle for every YouTube-fallback download instead of a
-    // per-video-channel row each (docs/feedback.md live-party feedback) —
+    // per-video-channel row each —
     // only shown at all once there's at least one downloaded song to hide.
     document.getElementById('search-filter-youtube-row').hidden = !searchFilterChannels?.hasDownloadedSongs;
     document.getElementById('search-filter-hide-youtube-downloads').checked = searchFilterState.hideYoutubeDownloads;
@@ -3113,8 +3101,7 @@
   // same localStorage name/avatar the account picker already uses (see
   // initAccountModal below), so two guests sharing a name would see each
   // other's rows too. Acceptable: the whole singer-identity feature already
-  // has that same limitation, and there's no accounts system to do better
-  // (see CLAUDE.md's "explicitly out of scope").
+  // has that same limitation, and there's no accounts system to do better.
   const DEFAULT_SONG_SECONDS = 180; // ponytail: naive fallback for a song with no probed duration; revisit if ETAs look consistently off
 
   function computeMyQueueStatus() {
@@ -3234,7 +3221,7 @@
   }
 
   // Dependent settings grey out (without changing their own stored value)
-  // when their parent is off — see docs/feedback.md's settings redesign.
+  // when their parent is off.
   // Driven entirely from state.settings, same as the rest of
   // updateAdminSettingsPanel() above, so it stays correct across admin
   // login/logout, this device's own toggles, and another admin's changes
@@ -3485,7 +3472,7 @@
     });
   }
 
-  // ---- Modes (see src/modes.js and CLAUDE.md's Settings entry) ----
+  // ---- Modes (see src/modes.js) ----
   //
   // Modes are presets for the one shared, admin-gated Settings state (see
   // src/settings.js) — not a separate per-viewer settings system. Selecting
@@ -3547,9 +3534,7 @@
   // The one path every settings-customizer edit above now goes through
   // instead of calling api() directly. Any successful edit means the live
   // settings no longer match whichever preset was active, so it
-  // unconditionally becomes "Customized" — see CLAUDE.md: "selecting a
-  // preset should NOT mutate the preset itself... only the Customized
-  // configuration should be updated."
+  // unconditionally becomes "Customized": changing a setting must never change the preset itself.
   async function patchSettings(partial) {
     const result = await api('POST', '/api/settings', partial);
     setSelectedMode('customized', buildCustomizedSnapshot(result));
@@ -3828,7 +3813,7 @@
   // localStorage from a previous run must be checked, not just trusted.
   // Always makes the request, even with no stored token: the server itself
   // auto-admits a request arriving over loopback (see src/auth.js's
-  // trustLoopback / docs/feedback.md 1.10) — that's how the host machine's
+  // trustLoopback) — that's how the host machine's
   // own control-center tab discovers it's pre-authenticated as admin, with
   // no PIN ever entered on that device. A guest phone (no token, not
   // loopback) just gets one harmless 401 at load, same cost as before.
@@ -3905,8 +3890,7 @@
         // The pill's own click handler closed the settings sheet before
         // opening this modal (same convention as the QR modal) — reopen it
         // now that unlock succeeded, so the admin lands back where they
-        // were (now showing "Party rules") instead of the home screen. See
-        // docs/feedback.md 1.9.
+        // were (now showing "Party rules") instead of the home screen.
         openSettingsSheet();
       } catch (err) {
         pinError.textContent = err.status === 401 ? t('admin.incorrectPin') : err.message;
@@ -3991,8 +3975,7 @@
 
   // The pill-shaped line at the top of the settings/account sheets
   // (.settings-sheet-handle) looks exactly like a native bottom-sheet drag
-  // handle, but was purely decorative — swiping down on it did nothing. See
-  // docs/feedback.md 1.8. Tracks a downward drag on the handle, moves the
+  // handle, but was purely decorative — swiping down on it did nothing. Tracks a downward drag on the handle, moves the
   // sheet with the finger (the native pattern it's already imitating
   // visually), and closes it past a threshold on release; a drag that
   // doesn't clear the threshold snaps back. `panel` is the actual
@@ -4235,7 +4218,7 @@
     });
   }
 
-  // ---- Account picker (placeholder — see docs/feedback.md 1.6) ----
+  // ---- Account picker (placeholder) ----
   //
   // Name + avatar only, no backing account system yet, persisted per-viewer
   // the same way as the theme/language pickers. A natural future consumer
@@ -4247,7 +4230,7 @@
   // distinct from the self-reported display name/avatar above, which are
   // prone to collisions between guests. Never shown in the UI.
   // crypto.randomUUID() only exists in a secure context (HTTPS/localhost) —
-  // this app is deliberately plain HTTP on a LAN hotspot (see CLAUDE.md), so
+  // this app is deliberately plain HTTP on a LAN hotspot, so
   // every guest phone needs the fallback. Used for one-shot ids (e.g.
   // download/edit-metadata progress tracking) — see generateDeviceId() below
   // for the same guard applied to a persisted per-device id.
@@ -4259,9 +4242,7 @@
   const DEVICE_ID_KEY = 'karaoke.deviceId';
   function generateDeviceId() {
     // crypto.randomUUID() only exists in a secure context (HTTPS/localhost)
-    // — this app is deliberately plain HTTP on a LAN hotspot (see CLAUDE.md's
-    // Chrome-for-iOS entry for the same limitation biting a different
-    // feature), so a real guest phone can hit this without it. A plain
+    // — this app is deliberately plain HTTP on a LAN hotspot, so a real guest phone can hit this without it. A plain
     // random fallback is fine here — this id only needs to be unique-ish per
     // device, not cryptographically strong.
     if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -4341,8 +4322,7 @@
       markSelected();
     });
 
-    // "Require a nickname before joining" (settings.requireSingerIdentity,
-    // docs/feedback.md 1.1): the modal can't be dismissed until a name has
+    // "Require a nickname before joining" (settings.requireSingerIdentity): the modal can't be dismissed until a name has
     // actually been saved, when that setting is on and no name is saved yet
     // — checked against localStorage (the source of truth for "has a name"),
     // not the live, possibly-unsaved input value, so Cancel can't be used to
@@ -4665,8 +4645,7 @@
   // Android) requires a secure context (https, or localhost) to be honored
   // at all, while Safari's older, simpler bookmark-icon behavior reads
   // apple-touch-icon regardless — and this app is deliberately plain HTTP on
-  // a LAN hotspot with no TLS (see CLAUDE.md's "explicitly out of scope"
-  // list), so it never satisfies that requirement. There's no icon file this
+  // a LAN hotspot with no TLS, so it never satisfies that requirement. There's no icon file this
   // app can ship that fixes that from Chrome's side; the one thing actually
   // in this app's control is telling an iOS-but-not-Safari visitor where to
   // get the correct result instead.

@@ -1,7 +1,7 @@
 const { spawn } = require('node:child_process');
 
 // Spawns mpv itself — separate from src/mpv.js's MpvClient, which is only
-// an IPC client and (deliberately, see CLAUDE.md) never launches a process.
+// an IPC client and (deliberately) never launches a process.
 // Spawned once at boot with --idle=yes so it's alive and waiting the moment
 // the server starts, not popped up suddenly when the first song plays;
 // src/playbackOrchestrator.js drives it via `loadfile`/`stop` over the IPC

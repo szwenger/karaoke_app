@@ -1,17 +1,12 @@
 // One-off dev tool (like generate-icons.ps1), not run at app boot or by
 // npm install/postinstall: renders scripts/idle-background-source.html (a
-// faithful port of public/host.css's old .idle-blob/idle-drift animation —
-// see CLAUDE.md's idle-screen entry for why a real browser bakes this
-// instead of src/idleScreen.js's ffmpeg geq/gblur approximation) frame by
+// faithful port of public/host.css's old .idle-blob/idle-drift animation) frame by
 // frame with a real Chromium via Playwright, then encodes the frames to
 // assets/idle-background.mp4 with ffmpeg. src/idleScreen.js loads that
 // committed asset as its background layer at every boot; this script only
 // needs rerunning if the animation's own look changes.
 //
-// Playwright isn't a project dependency (see CLAUDE.md's Commands section —
-// "No browser-automation tooling is a project dependency... check whether
-// Playwright or similar is available the same way before assuming you need
-// to add a new dependency"); this resolves it from npx's global cache the
+// Playwright isn't a project dependency; this resolves it from npx's global cache the
 // same ad hoc way the frontend's been visually verified elsewhere in this
 // repo. Run with: node scripts/bake-idle-background.js
 // (first run `npx -y playwright install chromium` if Chromium isn't already
