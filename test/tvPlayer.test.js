@@ -122,6 +122,8 @@ test('with an empty queue the TV loops the idle video with the screen over it', 
   assert.match(html, /Queue is empty/);
   assert.match(html, /url\('\/assets\/fonts\/Unbounded\.ttf'\)/);
   assert.doesNotMatch(html, /file:/);
+  assert.match(html, /<meta name="viewport" content="width=1920">/);
+  assert.deepEqual(await (await fetch(`http://${base}/tv/info`)).json(), { karaokeTv: true });
 });
 
 test('the end of a song and a skip both go on to the next song', async (t) => {

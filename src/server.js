@@ -345,6 +345,7 @@ function createApp(
   app.use('/assets', express.static(path.join(__dirname, '..', 'assets')));
 
   if (tvPlayer) { // the TV app, see src/tvPlayer.js
+    app.get('/tv/info', (req, res) => res.json({ karaokeTv: true })); // how the app recognises the server
     app.get('/tv/screen', (req, res) => {
       const html = tvPlayer.screenHtml();
       if (html === null) return res.status(404).end();
