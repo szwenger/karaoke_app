@@ -14,17 +14,17 @@
   --surface: #fffdf9;
   --surface-2: #ebe5da;
   --text: #221f1a;
-  --text-dim: #6f6759;
-  --text-faint: #948a78;
+  --text-dim: #625a4c;
+  --text-faint: #6e6556;
   --accent: #6b4fd0;
+  --on-accent: #fff; /* text on --accent, at least 4.5:1 in both themes */
   --accent-2: #d98a2b;
-  --danger: #c2413c;
-  --ok: #3f7d52;
+  --danger: #b33630;
+  --ok: #316743;
   --radius-row: 20px;
   --radius-sheet: 28px;
   --shadow-row: 0 1px 2px rgba(60, 48, 30, 0.05), 0 12px 24px -16px rgba(60, 48, 30, 0.4);
   --shadow-sheet: 0 2px 6px rgba(60, 48, 30, 0.08), 0 30px 60px -20px rgba(60, 48, 30, 0.45);
-  --shadow-card: 0 2px 4px rgba(60, 48, 30, 0.06), 0 24px 50px -24px rgba(60, 48, 30, 0.3);
   --switch-disabled: #b9b2a2;
   font-size: 16px;
 }
@@ -38,14 +38,14 @@
     --surface-2: #2d2922;
     --text: #f3efe6;
     --text-dim: #a49a88;
-    --text-faint: #7c7361;
+    --text-faint: #9b917f;
     --accent: #a894ff;
+    --on-accent: #1d1730;
     --accent-2: #e8a94f;
     --danger: #ef7b6f;
     --ok: #6fc08a;
     --shadow-row: none;
     --shadow-sheet: none;
-    --shadow-card: none;
     --switch-disabled: #5c5648;
   }
 }
@@ -56,14 +56,14 @@
   --surface-2: #2d2922;
   --text: #f3efe6;
   --text-dim: #a49a88;
-  --text-faint: #7c7361;
+  --text-faint: #9b917f;
   --accent: #a894ff;
+  --on-accent: #1d1730;
   --accent-2: #e8a94f;
   --danger: #ef7b6f;
   --ok: #6fc08a;
   --shadow-row: none;
   --shadow-sheet: none;
-  --shadow-card: none;
   --switch-disabled: #5c5648;
 }
 
@@ -94,6 +94,13 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* Browsers give these their own font. */
+button,
+input,
+select {
+  font-family: inherit;
 }
 
 /* Thin, app-themed scrollbar instead of the OS default — most visible on
@@ -191,7 +198,7 @@ code, .mono {
   height: 1.9rem;
   border-radius: 0.7rem;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -225,7 +232,7 @@ code, .mono {
   margin: 0 1rem 0.75rem;
   padding: 0.6rem 0.8rem;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 999px;
   font-size: 0.85rem;
   box-shadow: 0 8px 18px -10px rgba(107, 79, 208, 0.6);
@@ -259,7 +266,7 @@ code, .mono {
   flex-shrink: 0;
   background: transparent;
   border-color: rgba(255, 255, 255, 0.4);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: none;
 }
 
@@ -330,8 +337,8 @@ code, .mono {
   padding: 0 0.2rem;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
-  font-size: 0.62rem;
+  color: var(--on-accent);
+  font-size: 0.6875rem;
   font-weight: 700;
   line-height: 1.05rem;
   text-align: center;
@@ -485,7 +492,7 @@ body.queue-controls-visible .queue-controls-only {
   gap: 0.3rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -559,11 +566,18 @@ body.queue-controls-visible .queue-controls-only {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
   padding: 0.8rem 0;
   border-bottom: 1px solid rgba(60, 48, 30, 0.07);
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+/* A label with an explanation under it shares the line with its control. */
+.settings-row > .option-copy {
+  flex: 1 1 0;
+  min-width: 9rem;
 }
 
 :root[data-theme="dark"] .settings-row {
@@ -576,7 +590,8 @@ body.queue-controls-visible .queue-controls-only {
 }
 
 .settings-group > .settings-row:last-child,
-.settings-group > .switch-row:last-child {
+.settings-group > .switch-row:last-child,
+.settings-group > .settings-row:has(+ [hidden]:last-child) {
   border-bottom: none;
 }
 
@@ -585,9 +600,9 @@ body.queue-controls-visible .queue-controls-only {
 button.settings-row {
   width: 100%;
   background: none;
-  border: none;
+  border-width: 0 0 1px;
   color: inherit;
-  font: inherit;
+  font-family: inherit;
   text-align: inherit;
   cursor: pointer;
 }
@@ -597,6 +612,10 @@ button.settings-row {
    etc. below) — #stats-row is the only .settings-row ever toggled via
    .hidden in JS, so without this override it stayed visible regardless of
    updateStatsRowVisibility(). */
+#stats-row {
+  border: none;
+}
+
 #stats-row[hidden] {
   display: none;
 }
@@ -613,6 +632,14 @@ button.settings-row {
   cursor: pointer;
   font-size: 0.85rem;
   font-family: inherit;
+}
+
+/* Text-only buttons: a finger-sized target without making the row taller. */
+button.settings-row-value {
+  min-height: 2.75rem;
+  margin-block: -0.6rem;
+  padding-inline: 0.4rem;
+  margin-inline-end: -0.4rem;
 }
 
 .settings-row-value.accent {
@@ -649,6 +676,8 @@ button.settings-row {
 /* #lang-select is a real, functional <select> (no JS change needed) styled
    to sit flush inside its row like plain text with a trailing chevron. */
 .lang-value-select {
+  min-height: 2.75rem;
+  margin-block: -0.6rem;
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
@@ -689,14 +718,6 @@ button.settings-row {
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 2px 5px rgba(60, 48, 30, 0.14);
-}
-
-.settings-note {
-  margin: 0;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--text-dim);
-  text-align: center;
 }
 
 .switch-row {
@@ -774,6 +795,9 @@ button.settings-row {
 }
 
 .settings-select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
   background: var(--surface);
   color: var(--text);
   border: none;
@@ -1093,6 +1117,18 @@ button.settings-row {
   display: inline-block;
 }
 
+/* Fades the cut-off end, so it's clear that the name goes on. */
+.duplicate-picker-filename {
+  text-align: start;
+  padding-inline-end: 1.5rem;
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 1.5rem);
+  mask-image: linear-gradient(to left, transparent, #000 1.5rem);
+}
+
+#duplicate-picker-list .song-info {
+  text-align: start;
+}
+
 .modal-error {
   color: var(--danger);
   font-size: 0.85rem;
@@ -1138,7 +1174,7 @@ button.settings-row {
   flex: 1;
   padding: 0.7rem;
   border: none;
-  border-radius: 999px;
+  border-radius: 1.4rem;
   font-size: 0.9rem;
   font-weight: 700;
   cursor: pointer;
@@ -1146,7 +1182,7 @@ button.settings-row {
 
 .modal-button.primary {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
 }
 
@@ -1182,6 +1218,8 @@ button.settings-row {
 
 .mode-card {
   flex: 0 0 88%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   scroll-snap-align: center;
   background: var(--bg);
   border-radius: 1.125rem;
@@ -1418,7 +1456,7 @@ body.is-admin .admin-only-hint {
 
 .tab-button.active {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   box-shadow: 0 8px 18px -10px rgba(107, 79, 208, 0.9);
 }
 
@@ -1427,8 +1465,8 @@ body.is-admin .admin-only-hint {
   min-width: 1.25rem;
   padding: 0.15rem 0.4rem;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.16);
-  color: inherit;
+  background: var(--surface-2);
+  color: var(--text);
   font-family: "Space Mono", monospace;
   font-size: 0.7rem;
   font-weight: 700;
@@ -1436,7 +1474,8 @@ body.is-admin .admin-only-hint {
 }
 
 .tab-button.active .badge {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--on-accent);
+  color: var(--accent);
 }
 
 .badge[hidden] {
@@ -1540,7 +1579,7 @@ main {
   top: -0.2rem;
   right: -0.2rem;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .search-filter-channel-list {
@@ -1615,7 +1654,7 @@ main {
   margin: 0 0 0.6rem 0.2rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -1645,7 +1684,7 @@ main {
   border: none;
   border-radius: 999px;
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
@@ -1800,6 +1839,11 @@ body.downloads-visible .downloads-only {
   background: var(--surface-2);
 }
 
+.confirm-thumb[hidden],
+.text-input[hidden] {
+  display: none;
+}
+
 .confirm-field-label {
   display: block;
   text-align: left;
@@ -1898,7 +1942,7 @@ body.downloads-visible .downloads-only {
 
 .stats-hero-l {
   font-family: "Space Mono", monospace;
-  font-size: 0.64rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -2000,7 +2044,7 @@ body.downloads-visible .downloads-only {
   display: flex;
   justify-content: space-between;
   font-family: "Space Mono", monospace;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   color: var(--text-dim);
   margin-top: 0.35rem;
 }
@@ -2026,7 +2070,7 @@ body.downloads-visible .downloads-only {
   color: var(--text-dim);
   font: inherit;
   font-family: "Space Mono", monospace;
-  font-size: 0.64rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   padding: 0.3rem 0.65rem;
@@ -2036,7 +2080,7 @@ body.downloads-visible .downloads-only {
 
 .stats-mini-tabs button.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .stats-rank-list {
@@ -2336,7 +2380,7 @@ body.downloads-visible .downloads-only {
 
 .song-action.add {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   box-shadow: 0 8px 16px -8px rgba(107, 79, 208, 0.85);
 }
 
@@ -2426,7 +2470,7 @@ body.is-admin .song-action.edit.admin-only {
   gap: 0.35rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--accent);
@@ -2446,7 +2490,7 @@ body.is-admin .song-action.edit.admin-only {
 
 .now-playing-item-controls .icon-button {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: none;
 }
 
@@ -2480,6 +2524,10 @@ body.is-admin .song-action.edit.admin-only {
 /* Recommendations (settings.showRecommendations) nest inside .empty-state,
    which centers/shrinks its flex children by default — song rows need full
    width and left-aligned text instead. */
+#search-recommendations .list-eyebrow {
+  margin-bottom: 0.5rem;
+}
+
 #search-recommendations {
   align-self: stretch;
   width: 100%;
@@ -2600,7 +2648,7 @@ body.now-playing-bar-visible .toast {
   border: none;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   cursor: pointer;
   box-shadow: 0 10px 20px -10px rgba(107, 79, 208, 0.9);
 }
@@ -2671,7 +2719,7 @@ body.now-playing-bar-visible .back-to-top {
   display: block;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--accent);
@@ -2703,7 +2751,7 @@ body.now-playing-bar-visible .back-to-top {
 
 .now-playing-bar-controls #playpause-button {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
@@ -2738,7 +2786,7 @@ body.now-playing-bar-visible .back-to-top {
   align-items: baseline;
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-dim);
@@ -2771,8 +2819,9 @@ body.now-playing-bar-visible .back-to-top {
   width: 100%;
   background: none;
   border: none;
+  min-height: 2.75rem;
   padding: 0;
-  margin-bottom: 1rem;
+  margin: -0.85rem 0 0.15rem;
   font-family: "Space Mono", monospace;
   font-weight: 700;
   font-size: 0.7rem;
@@ -3077,7 +3126,7 @@ body.now-playing-bar-visible .back-to-top {
     display: inline;
     font-family: "Space Mono", monospace;
     font-weight: 700;
-    font-size: 0.6rem;
+    font-size: 0.6875rem;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--ok);
@@ -3423,6 +3472,7 @@ body.now-playing-bar-visible .back-to-top {
   #youtube-results {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
     gap: 0.6rem;
   }
 
@@ -3433,13 +3483,12 @@ body.now-playing-bar-visible .back-to-top {
     display: none;
   }
 
-  /* Recommendation sections side by side, one column per visible section
+  /* Recommendation sections side by side, as many as fit with readable titles
      (hot/best only render with real plays). #search-recommendations[hidden]
      above still wins on specificity. */
   #search-recommendations {
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
     align-items: start;
   }
 
@@ -3449,8 +3498,16 @@ body.now-playing-bar-visible .back-to-top {
     order: -1;
   }
 
+  /* The one that's always there gets a row of its own, two songs wide. */
   #reco-random {
     order: 1;
+    grid-column: 1 / -1;
+  }
+
+  #reco-random-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 1.1rem;
   }
 }
 
@@ -3610,7 +3667,7 @@ body.catalogue-open {
   padding: 0;
   color: var(--accent);
   font: inherit;
-  font-size: 0.62rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   line-height: 1.15;
   cursor: pointer;
@@ -3656,7 +3713,7 @@ body.catalogue-open {
 
 .catalogue-jump-bubble-shape span {
   transform: rotate(-45deg);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 1.3rem;
   font-weight: 800;
 }
@@ -3900,7 +3957,7 @@ body.np-fs-open {
 .np-fs-meta-label {
   font-family: "Space Mono", monospace;
   font-weight: 700;
-  font-size: 0.62rem;
+  font-size: 0.6875rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.55);
@@ -3946,6 +4003,12 @@ body.np-fs-open {
   letter-spacing: -0.01em;
 }
 
+.np-fs-title,
+.np-fs-artist {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .np-fs-artist {
   margin: -1rem 0 0;
   font-weight: 600;
@@ -3962,7 +4025,7 @@ body.np-fs-open {
 
 .np-fs-seek-time {
   font-family: "Space Mono", monospace;
-  font-size: 0.68rem;
+  font-size: 0.6875rem;
   color: #8d8373;
   width: 1.8rem;
 }
@@ -4113,7 +4176,6 @@ body.np-fs-open {
 
 #song-folder-change {
   flex-shrink: 0;
-  padding: 0.5rem 0;
 }
 
 #song-folder-scan[hidden],
@@ -4170,7 +4232,7 @@ body.np-fs-open {
 
 .update-banner .install-banner-action {
   background: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
 }
 
 .update-banner .icon-button {
@@ -4187,4 +4249,46 @@ body.np-fs-open {
   font-size: 0.8rem;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* The close button stays on the text's line; the actions go below. */
+@media (max-width: 600px) {
+  .update-banner #update-banner-text {
+    flex-basis: calc(100% - 4rem);
+  }
+
+  .update-banner .install-banner-action,
+  .update-banner .update-skip {
+    order: 1;
+  }
+}
+
+/* initDialogs() in app.js focuses the dialog itself when it opens; only its
+   controls need a visible ring. */
+[role="dialog"]:focus {
+  outline: none;
+}
+
+@media (max-width: 340px) {
+  .header-right {
+    gap: 0.3rem;
+  }
+
+  .app-brand {
+    gap: 0.4rem;
+  }
+}
+
+/* Long app names (German) in the header next to four buttons. */
+@media (max-width: 400px) {
+  .app-header h1 {
+    font-size: 0.7rem;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  .now-playing-bar .now-playing-label {
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
 }

@@ -1153,3 +1153,32 @@ test('no statsLog wired at all is a safe no-op (default)', async () => {
 
   assert.equal(orchestrator.getState().nowPlaying.songId, 'song-a');
 });
+
+test('a song added while the intermission screen is still loading does not cut the intermission short', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { mpv, queue, settings, orchestrator } = setup({ idleScreenPath: IDLE_PATH });
+  queue.add('song-a');
+  queue.add('song-b');
+  await new Promise((r) => setImmediate(r));
+  settings.update({ intermissionSeconds: 10 });
+
+  endFile(mpv, 'eof');
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(orchestrator.getState().nowPlaying, null, 'still in the intermission');
+
+  await tickAndFlush(t, 10050);
+  assert.equal(orchestrator.getState().nowPlaying.songId, 'song-b');
+  await tickAndFlush(t, 3000);
+  assert.equal(volumeCalls(mpv).at(-1), 100, 'the song is not faded to silence');
+});
+
+test('getPosition reports where mpv is in the song, null when idle or unknown', async () => {
+  const { mpv, queue, orchestrator } = setup();
+  assert.equal(await orchestrator.getPosition(), null);
+  queue.add('song-a');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await orchestrator.getPosition(), null);
+  mpv.getProperty = async (name) => (name === 'time-pos' ? 12.5 : null);
+  assert.equal(await orchestrator.getPosition(), 12.5);
+});

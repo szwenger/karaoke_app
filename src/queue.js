@@ -78,6 +78,13 @@ class Queue extends EventEmitter {
     return true;
   }
 
+  // A song whose file was renamed has a new id; keep its place in the queue.
+  replaceSong(oldId, newId) {
+    if (oldId === newId || !this.#items.some((item) => item.songId === oldId)) return;
+    this.#items = this.#items.map((item) => (item.songId === oldId ? { ...item, songId: newId } : item));
+    this.#emitChange();
+  }
+
   // Drops queued items whose song no longer exists in the library (e.g. a
   // rescan found the backing file gone) — same "drop what's gone" convention
   // PlaybackOrchestrator#tryAdvance already uses at play time, applied here

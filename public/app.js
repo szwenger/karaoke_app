@@ -59,7 +59,7 @@
       .normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
   }
 
@@ -171,20 +171,6 @@
     );
   }
 
-  // Fix D (docs/feedback.md, duplicate picker post-ship fixes): candidate
-  // rows show the raw file name, not the parsed title — same supported
-  // extensions as src/songIndex.js's SUPPORTED_EXTENSIONS, duplicated here
-  // since this is a browser script with no access to that backend module.
-  // filePath is an OS-native absolute path (Windows-only today, see
-  // CLAUDE.md); split on both separators anyway.
-  const KARAOKE_FILE_EXTENSIONS = ['.mkv', '.mp4', '.m4a'];
-  function deriveFileDisplayName(filePath) {
-    if (!filePath) return '';
-    const base = filePath.split(/[/\\]/).pop() || '';
-    const ext = KARAOKE_FILE_EXTENSIONS.find((e) => base.toLowerCase().endsWith(e));
-    return ext ? base.slice(0, -ext.length) : base;
-  }
-
   // mm:ss, used by the desktop now-playing bar's seek readout (see
   // renderNowPlaying below) — the mobile bar has no room for it and never
   // calls this. Floors/clamps so a slightly-stale elapsed computation (the
@@ -258,6 +244,8 @@
     add: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>',
     added:
       '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 L10 17.5 L19 7"/></svg>',
+    download:
+      '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>',
     remove:
       '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="12" x2="18" y2="12"/></svg>',
     edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
@@ -320,7 +308,6 @@
       normalizeForMatch,
       findMatchingSong,
       collapseDuplicatesForDisplay,
-      deriveFileDisplayName,
       artistLabel,
       filterArtists,
       filterSongsForDisplay,
@@ -385,6 +372,8 @@
     hostSetup: null,
     scanningFolder: false,
     lastSongs: [],
+    ownerKey: null, // see loadOwnerKey()
+    searchError: null, // message of the last failed search, shown in place of "no results"
     // id->song map covering every song rendered anywhere (search results,
     // browse, recommendations, catalogue) — see rememberSongsById(), used by
     // the edit-metadata action so it can look up a song regardless of which
@@ -479,13 +468,27 @@
     }
   }
 
+  // A string body is sent as plain text, anything else as JSON.
   async function api(method, path, body, { signal } = {}) {
     const headers = {};
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    const isText = typeof body === 'string';
+    if (body !== undefined) headers['content-type'] = isText ? 'text/plain' : 'application/json';
     if (state.adminToken) headers.authorization = `Bearer ${state.adminToken}`;
-    const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal });
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : null;
+    let res;
+    let text;
+    try {
+      res = await fetch(path, { method, headers, body: body === undefined || isText ? body : JSON.stringify(body), signal });
+      text = await res.text();
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      throw Object.assign(new Error(t('error.offline')), { status: 0 });
+    }
+    let data = null;
+    try {
+      if (text) data = JSON.parse(text);
+    } catch {
+      // an error page instead of JSON: res.ok below decides
+    }
     if (!res.ok) {
       // A 401 on a request that carried a token means that token is no
       // longer valid (most likely: the server restarted, which invalidates
@@ -496,7 +499,8 @@
         clearAdminToken();
         updateAdminUI();
       }
-      throw Object.assign(new Error(data?.error || `${method} ${path} failed (${res.status})`), { status: res.status });
+      const message = (data?.code && t(data.code)) || data?.error || `${method} ${path} failed (${res.status})`;
+      throw Object.assign(new Error(message), { status: res.status });
     }
     return data;
   }
@@ -1030,7 +1034,9 @@
     empty.hidden = songs.length > 0 && !canOfferYoutube;
     emptyText.hidden = showRecommendations || libraryEmpty || songs.length > 0;
     emptyText.textContent =
-      showRecommendations || libraryEmpty || songs.length > 0 ? '' : t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
+      showRecommendations || libraryEmpty || songs.length > 0
+        ? ''
+        : (hasQuery && state.searchError) || t(hasQuery ? 'search.empty.noResults' : 'search.empty.initial');
 
     youtubePrompt.hidden = !canOfferYoutube;
     if (!canOfferYoutube) {
@@ -1044,14 +1050,10 @@
     }
   }
 
-  // One-shot library-size check (see state.librarySize) — GET /api/songs with
-  // no query already returns the whole library (src/songIndex.js), the
-  // frontend just never called it that way since initSearch() skips the
-  // fetch entirely for an empty search box.
+  // See state.librarySize.
   async function refreshLibrarySize() {
     try {
-      const songs = await api('GET', '/api/songs');
-      state.librarySize = songs.length;
+      state.librarySize = (await api('GET', '/api/songs/count')).count;
     } catch {
       return; // best-effort — worst case the no-library fallback just never shows
     }
@@ -1156,6 +1158,14 @@
     state.browseResultsPending = [];
   }
 
+  // Another scan or a renamed song: ids in the lists shown may no longer exist.
+  function onLibraryChanged() {
+    searchFilterChannels = null;
+    invalidateLibraryBrowse();
+    refreshLibrarySize();
+    if (document.getElementById('search-input').value.trim()) document.getElementById('search-input').dispatchEvent(new Event('search'));
+  }
+
   function initLibraryBrowse() {
     attachAddToQueueHandler('search-browse-list');
     attachLongPressFavorite('search-browse-list');
@@ -1177,6 +1187,7 @@
     async function runSearch() {
       const q = input.value.trim();
       const requestId = ++searchRequestId;
+      state.searchError = null;
       if (!q) {
         renderSearchResults([]);
         return;
@@ -1187,7 +1198,8 @@
         renderSearchResults(songs);
       } catch (err) {
         if (requestId !== searchRequestId) return;
-        showToast(err.message);
+        state.searchError = err.message;
+        renderSearchResults([]);
       }
     }
 
@@ -1238,7 +1250,7 @@
       return false;
     }
     const alreadyQueued = state.queue.some((item) => item.songId === songId);
-    if (alreadyQueued && state.settings.confirmDuplicateQueueAdd && !window.confirm(t('queue.confirmDuplicateAdd'))) {
+    if (alreadyQueued && state.settings.confirmDuplicateQueueAdd && !(await confirmDialog(t('queue.confirmDuplicateAdd')))) {
       return false;
     }
     const profile = loadAccountProfile();
@@ -1296,9 +1308,10 @@
       <li class="song-item duplicate-picker-item" data-id="${escapeHtml(candidate.id)}">
         ${songThumbHtml(candidate)}
         <div class="song-info">
-          <div class="song-title duplicate-picker-filename"><span>${escapeHtml(deriveFileDisplayName(candidate.filePath))}</span></div>
+          <div class="song-title duplicate-picker-filename"><span>${escapeHtml(candidate.fileName || candidate.title)}</span></div>
           <div class="song-artist">${escapeHtml(candidate.channel || candidate.artist || '')}${showDurationDetail(candidate) ? `<span aria-hidden="true"> · </span><span class="song-details-duration">${formatDuration(candidate.duration)}</span>` : ''}</div>
         </div>
+        <button type="button" class="song-action add" aria-label="${escapeHtml(t('action.addToQueue'))}">${ICONS.add}</button>
       </li>`,
       )
       .join('');
@@ -1325,6 +1338,10 @@
     const stop = () => { dragging = false; };
     el.addEventListener('pointerup', stop);
     el.addEventListener('pointercancel', stop);
+    // The click that ends a drag must not also queue the song.
+    el.addEventListener('click', (e) => {
+      if (Math.abs(e.clientX - startX) > LONG_PRESS_MOVE_TOLERANCE_PX) e.stopPropagation();
+    });
   }
 
   function initDuplicatePicker() {
@@ -1397,6 +1414,7 @@
           <div class="song-title">${escapeHtml(r.title)}</div>
           <div class="song-artist">${escapeHtml(r.channel || '')}</div>
         </div>
+        <button type="button" class="song-action add" aria-label="${escapeHtml(t('youtube.confirmTitle'))}">${ICONS.download}</button>
       </li>`,
       )
       .join('');
@@ -1435,6 +1453,7 @@
         // mostly surfaces original music videos instead.
         const ytQuery = `${q} Karaoke`;
         const { results, ytDlpAvailable } = await api('GET', `/api/youtube/search?q=${encodeURIComponent(ytQuery)}`);
+        if (document.getElementById('search-input').value.trim() !== q) return; // another search by now
         renderYoutubeResults(results, ytDlpAvailable);
       } catch (err) {
         showToast(err.message);
@@ -1481,7 +1500,8 @@
     let activeDownloadController = null;
 
     const guess = splitYoutubeTitle(result.title);
-    thumb.src = result.thumbnailUrl || '';
+    thumb.hidden = !result.thumbnailUrl;
+    if (result.thumbnailUrl) thumb.src = result.thumbnailUrl;
     artistInput.value = guess.artist;
     titleInput.value = guess.title;
     error.hidden = true;
@@ -1591,9 +1611,9 @@
         // obvious next step (the edit action, docs/feedback.md 5.4) instead
         // of looking like this app just didn't try.
         showToast(t(downloadResponse.metadataFound === false ? 'toast.downloadSuccessNoMetadata' : 'toast.downloadSuccess'));
-        if (state.librarySize !== null) state.librarySize += 1;
+        searchFilterChannels = null;
         invalidateLibraryBrowse();
-        renderSearchResults(state.lastSongs);
+        refreshLibrarySize();
       } catch (err) {
         if (err.name === 'AbortError') return; // user canceled — modal is already closed
         error.textContent = err.message;
@@ -1669,12 +1689,8 @@
         modal.hidden = true;
         showToast(t(editResponse.metadataFound === false ? 'toast.metadataUpdatedNoMatch' : 'toast.metadataUpdated'));
         // The song's id changed server-side (a renamed file gets a new id,
-        // see the route's own comment) — re-running the current search is
-        // simpler and more correct than trying to patch state.lastSongs in
-        // place. Reuses the input's own 'search' handler (bypasses the
-        // debounce, same as pressing Enter) rather than duplicating its logic.
-        invalidateLibraryBrowse();
-        document.getElementById('search-input').dispatchEvent(new Event('search'));
+        // see the route's own comment); the server's 'library' message makes
+        // every client reload its lists, this one included.
       } catch (err) {
         error.textContent = err.message;
         error.hidden = false;
@@ -1740,6 +1756,23 @@
       </li>`;
   }
 
+  // The queue names each guest only by a key derived from their device id (the
+  // id itself would let anyone remove their songs), so ask the server for ours.
+  async function loadOwnerKey() {
+    const deviceId = getDeviceId();
+    if (!deviceId) return;
+    try {
+      state.ownerKey = (await api('GET', `/api/queue/owner-key?deviceId=${encodeURIComponent(deviceId)}`)).ownerKey;
+      renderQueue();
+    } catch {
+      // the remove button on own songs stays hidden until the next connect
+    }
+  }
+
+  function isOwnQueueItem(item) {
+    return Boolean(state.settings.allowRemoveOwnSong && state.ownerKey && item?.ownerKey === state.ownerKey);
+  }
+
   function renderQueue() {
     const list = document.getElementById('queue-list');
     const empty = document.getElementById('queue-empty');
@@ -1756,7 +1789,7 @@
         // this button drops the queue-controls-only class (which is what
         // restrictQueueControlsToAdmin actually hides via CSS) rather than
         // being gated by it, for this one row only.
-        const isOwnSong = Boolean(state.settings.allowRemoveOwnSong && item.deviceId && item.deviceId === getDeviceId());
+        const isOwnSong = isOwnQueueItem(item);
         const removeButtonClass = isOwnSong ? 'song-action remove' : 'song-action remove queue-controls-only';
         return `
       <li class="song-item" data-id="${escapeHtml(item.id)}">
@@ -1850,10 +1883,10 @@
         openNowPlayingFullscreen(fullscreenButton);
         return;
       }
-      const removeId = e.target?.dataset?.remove;
+      const removeId = e.target?.closest?.('[data-remove]')?.dataset.remove;
       if (removeId) {
         const item = state.queue.find((i) => i.id === removeId);
-        const isOwnSong = Boolean(state.settings.allowRemoveOwnSong && item?.deviceId && item.deviceId === getDeviceId());
+        const isOwnSong = isOwnQueueItem(item);
         if (!queueControlsVisible() && !isOwnSong) return;
         try {
           await api('DELETE', `/api/queue/${encodeURIComponent(removeId)}`, { deviceId: getDeviceId() });
@@ -1917,22 +1950,26 @@
   // ---- Now playing (bottom bar) ----
 
   // Desktop-only seek readout (see index.html/styles.css — "there is no
-  // room for [this] on a phone"). Ticks from state.nowPlaying.startedAt
-  // (already broadcast for every platform) rather than trusting a single
-  // snapshot, so the elapsed time keeps advancing between WS messages.
+  // room for [this] on a phone").
   // Degrades to elapsed-only, no fill/total, when the song's probed
   // duration is unknown (src/songIndex.js — not every file has one) —
   // never fakes a fraction it doesn't actually know.
   let nowPlayingSeekInterval = null;
 
-  // Wall-clock elapsed alone over-counts any time spent paused (it never
-  // stops advancing just because mpv did) — especially visible when another
-  // device paused it, since this client sees only the resulting `paused`
-  // broadcast, not a real position feed. Tracked per-song: reset whenever
-  // the playing song changes, accumulated across every pause/resume
-  // transition seen via the 'nowPlaying' WS message (see below).
-  let pausedAccumMs = 0;
-  let pauseStartedAt = null; // Date.now() while currently paused, else null
+  // The last position known for the current song and when that was. Counted on
+  // from there at the current speed, and corrected by the server's 'position'
+  // message. Call setSeekPosition() before anything that changes the pace
+  // (pause, resume, speed), so the time until then is counted at the old one.
+  let seekBase = { position: 0, at: Date.now() };
+
+  function seekPosition() {
+    if (state.paused) return seekBase.position;
+    return seekBase.position + ((Date.now() - seekBase.at) / 1000) * state.playback.speed;
+  }
+
+  function setSeekPosition(position = seekPosition()) {
+    seekBase = { position, at: Date.now() };
+  }
 
   // Also drives the full-screen view's own seek readout (elapsed/fill/total,
   // #np-fs-*) whenever it's open — same computation, second set of DOM
@@ -1945,8 +1982,7 @@
       return;
     }
     seek.hidden = false;
-    const now = pauseStartedAt ?? Date.now();
-    const elapsedSeconds = Math.max(0, (now - song.startedAt - pausedAccumMs) / 1000);
+    const elapsedSeconds = seekPosition();
     const elapsedText = formatDuration(elapsedSeconds);
     document.getElementById('now-playing-elapsed').textContent = elapsedText;
     const fill = document.getElementById('now-playing-seek-fill');
@@ -2365,9 +2401,6 @@
     document.getElementById('np-fs-playpause-button').addEventListener('click', togglePause);
     document.getElementById('np-fs-skip-button').addEventListener('click', skipSong);
     document.getElementById('np-fs-lyrics-button').addEventListener('click', openLyricsPanel);
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && npFsOpen) closeNowPlayingFullscreen();
-    });
     initNowPlayingCoverTilt();
   }
 
@@ -2713,12 +2746,6 @@
 
     attachAddToQueueHandler('catalogue-song-list');
     attachLongPressFavorite('catalogue-song-list');
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !catalogueState.open) return;
-      if (document.querySelector('.modal-overlay:not([hidden])')) return; // let the open modal take Escape
-      closeCatalogue();
-    });
   }
 
   // ---- Playback controls ----
@@ -2900,6 +2927,8 @@
       reconnectDelayMs = RECONNECT_BASE_DELAY_MS;
       lastMessageAt = Date.now();
       updateConnectionDot();
+      if (!state.ownerKey) loadOwnerKey();
+      if (state.searchError) document.getElementById('search-input').dispatchEvent(new Event('search'));
     });
 
     ws.addEventListener('message', (event) => {
@@ -2914,6 +2943,7 @@
         // 'nowPlaying' broadcast (see src/playbackOrchestrator.js's
         // getState(), the source of those two fields) and must survive a
         // speed/key-only update landing here in between.
+        setSeekPosition();
         state.playback = { ...state.playback, speed: msg.speed, keySemitones: msg.keySemitones };
         renderPlayback();
       } else if (msg.type === 'settings') {
@@ -2946,15 +2976,7 @@
         accountModalController.forceOpenIfRequired?.();
       } else if (msg.type === 'nowPlaying') {
         const songChanged = msg.nowPlaying?.songId !== state.nowPlaying?.songId;
-        if (songChanged) {
-          pausedAccumMs = 0;
-          pauseStartedAt = msg.paused ? Date.now() : null;
-        } else if (msg.paused && pauseStartedAt === null) {
-          pauseStartedAt = Date.now();
-        } else if (!msg.paused && pauseStartedAt !== null) {
-          pausedAccumMs += Date.now() - pauseStartedAt;
-          pauseStartedAt = null;
-        }
+        setSeekPosition(msg.nowPlaying?.id === state.nowPlaying?.id ? undefined : 0);
         state.nowPlaying = msg.nowPlaying;
         if (songChanged) {
           nowPlayingSongMetaRequestToken++; // invalidate any in-flight fetch for the previous song
@@ -2981,6 +3003,12 @@
         renderQueue(); // the highlighted queue row (see renderNowPlayingQueueRow) depends on this too
         updateQueueEtaUi();
         if (songChanged && msg.nowPlaying) refreshRecommendationsIfVisible();
+      } else if (msg.type === 'position') {
+        setSeekPosition(msg.position);
+        updateNowPlayingSeek();
+        updateQueueEtaUi();
+      } else if (msg.type === 'library') {
+        onLibraryChanged();
       } else if (msg.type === 'jobProgress') {
         if (activeProgressHandler && msg.progressId === activeProgressId) activeProgressHandler(msg);
       }
@@ -3100,14 +3128,13 @@
     const intermission = state.settings.intermissionSeconds || 0;
     let wait = 0;
     if (state.nowPlaying) {
-      const elapsed = (Date.now() - state.nowPlaying.startedAt) / 1000;
-      const remaining = (state.nowPlaying.duration ?? DEFAULT_SONG_SECONDS) - elapsed;
-      wait = Math.max(0, remaining) + intermission;
+      const remaining = (state.nowPlaying.duration ?? DEFAULT_SONG_SECONDS) - seekPosition();
+      wait = Math.max(0, remaining) / state.playback.speed + intermission;
     }
     const mine = [];
     state.queue.forEach((item, index) => {
       if (item.addedBy === name) mine.push({ position: index + 1, waitSeconds: withEta ? wait : null });
-      wait += (item.duration ?? DEFAULT_SONG_SECONDS) + intermission;
+      wait += (item.duration ?? DEFAULT_SONG_SECONDS) / state.playback.speed + intermission;
     });
     return mine;
   }
@@ -3238,10 +3265,15 @@
   // used for mode-change-sized "are you sure?" moments: switching party
   // mode, turning stats logging off, and logging out of admin (a single
   // tap on the settings-sheet pill used to log out instantly). Resolves
-  // true/false, never rejects.
-  function confirmDialog(message) {
+  // true/false, never rejects. With askForText it shows a text field instead
+  // of only a question, and resolves to the typed text (or false).
+  function confirmDialog(message, { askForText = false } = {}) {
     return new Promise((resolve) => {
       const modal = document.getElementById('confirm-modal');
+      const input = document.getElementById('confirm-modal-input');
+      input.hidden = !askForText;
+      input.value = '';
+      document.getElementById('confirm-modal-heading').hidden = askForText;
       document.getElementById('confirm-modal-message').textContent = message;
       const okButton = document.getElementById('confirm-modal-ok');
       const cancelButton = document.getElementById('confirm-modal-cancel');
@@ -3250,11 +3282,15 @@
         okButton.removeEventListener('click', onOk);
         cancelButton.removeEventListener('click', onCancel);
         modal.removeEventListener('click', onOverlay);
+        input.onkeydown = null;
         resolve(result);
       }
       function onOk() {
-        finish(true);
+        finish(askForText ? input.value.trim() : true);
       }
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') onOk();
+      };
       function onCancel() {
         finish(false);
       }
@@ -3265,6 +3301,7 @@
       cancelButton.addEventListener('click', onCancel);
       modal.addEventListener('click', onOverlay);
       modal.hidden = false;
+      if (askForText) input.focus();
     });
   }
 
@@ -3403,14 +3440,8 @@
       fileInput.value = ''; // lets the same file be picked again
       if (!file) return;
       try {
-        // Raw text, not api()'s JSON body — a long history exceeds the server's JSON body limit.
-        const res = await fetch('/api/stats/import', {
-          method: 'POST',
-          headers: { 'content-type': 'text/plain', ...(state.adminToken ? { authorization: `Bearer ${state.adminToken}` } : {}) },
-          body: await file.text(),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
+        // Raw text, not JSON — a long history exceeds the server's JSON body limit.
+        const data = await api('POST', '/api/stats/import', await file.text());
         showToast(t('statsManage.importedToast').replace('{imported}', String(data.imported)).replace('{skipped}', String(data.duplicates + data.invalid)));
         refreshStatsSongSelect();
       } catch (err) {
@@ -3509,7 +3540,7 @@
       el.textContent = t('modes.customized.name');
     } else {
       const mode = state.modes.find((m) => m.id === id);
-      el.textContent = mode ? t(mode.nameKey) : '';
+      el.textContent = mode ? modeName(mode) : '';
     }
   }
 
@@ -3569,9 +3600,13 @@
   // Built-in presets (src/modes.js) carry i18n keys; a custom preset
   // (mode.custom === true, see src/modePresets.js) carries a raw admin-typed
   // `name` instead — it has no translations to look up.
+  function modeName(mode) {
+    return mode.custom ? mode.name : t(mode.nameKey);
+  }
+
   function renderModeCard(mode) {
     const isActive = state.modeState.selectedModeId === mode.id;
-    const name = mode.custom ? mode.name : t(mode.nameKey);
+    const name = modeName(mode);
     const description = mode.custom ? '' : t(mode.descriptionKey);
     const rows = mode.settings
       ? MODE_SUMMARY_ROWS.filter(([key]) => key in mode.settings)
@@ -3600,7 +3635,7 @@
     const cards = allModeCards();
     document.getElementById('modes-carousel').innerHTML = cards.map(renderModeCard).join('');
     document.getElementById('modes-dots').innerHTML = cards
-      .map((mode, i) => `<button type="button" data-dot-index="${i}" aria-label="${escapeHtml(t(mode.nameKey))}"></button>`)
+      .map((mode, i) => `<button type="button" data-dot-index="${i}" aria-label="${escapeHtml(modeName(mode))}"></button>`)
       .join('');
     updateModesDots();
   }
@@ -3681,14 +3716,11 @@
   // settings.getState() — see POST /api/modes in src/server.js) as a new
   // named preset, not whatever's in `state.settings` client-side, so this
   // works the same whether the current mode is a preset or "Customized".
-  // Native prompt() for the name, same lightweight-native-dialog convention
-  // as the window.confirm() used for the duplicate-queue-add check above —
-  // a single text field doesn't warrant a new custom modal.
   async function saveCurrentAsNewMode() {
-    const name = window.prompt(t('modes.saveNamePrompt'));
-    if (!name || !name.trim()) return;
+    const name = await confirmDialog(t('modes.saveNamePrompt'), { askForText: true });
+    if (!name) return;
     try {
-      await api('POST', '/api/modes', { name: name.trim() });
+      await api('POST', '/api/modes', { name });
     } catch (err) {
       showToast(err.message);
       return;
@@ -3766,8 +3798,7 @@
         const modeId = selectBtn.dataset.modeSelect;
         if (modeId === state.modeState.selectedModeId) return; // already active, nothing to confirm
         const mode = allModeCards().find((m) => m.id === modeId);
-        const modeName = mode ? (mode.custom ? mode.name : t(mode.nameKey)) : '';
-        const ok = await confirmDialog(t('confirm.modeChangeMessage').replace('{mode}', modeName));
+        const ok = await confirmDialog(t('confirm.modeChangeMessage').replace('{mode}', mode ? modeName(mode) : ''));
         if (ok) applyMode(modeId);
       } else if (resetBtn) {
         resetCustomized();
@@ -3877,7 +3908,8 @@
         // were (now showing "Party rules") instead of the home screen. See
         // docs/feedback.md 1.9.
         openSettingsSheet();
-      } catch {
+      } catch (err) {
+        pinError.textContent = err.status === 401 ? t('admin.incorrectPin') : err.message;
         pinError.hidden = false;
       }
     }
@@ -4295,7 +4327,10 @@
 
     function markSelected() {
       grid.querySelectorAll('.avatar-option').forEach((btn) => {
-        btn.classList.toggle('selected', btn.dataset.avatar === selectedAvatar);
+        const selected = btn.dataset.avatar === selectedAvatar;
+        btn.classList.toggle('selected', selected);
+        btn.setAttribute('aria-pressed', String(selected));
+        btn.setAttribute('aria-label', `${t('account.avatar')} ${AVATAR_FILES.indexOf(btn.dataset.avatar) + 1}`);
       });
     }
 
@@ -4447,7 +4482,7 @@
       .replace('{hour}', `${String(busiestHour.hour).padStart(2, '0')}:00`)
       .replace('{count}', String(busiestHour.count));
     const inner = `<div class="stats-chart-bars">${bars}</div>
-      <div class="stats-chart-ticks"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span></div>
+      <div class="stats-chart-ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
       <p class="stats-chart-caption">${escapeHtml(caption)}</p>`;
     return statsCardHtml(t('stats.busiestHoursTitle'), inner);
   }
@@ -4800,6 +4835,72 @@
     });
   }
 
+  // ---- Dialogs ----
+  //
+  // Everything that covers the page (the .modal-overlay dialogs, the catalogue,
+  // the full-screen player and its lyrics) is shown and hidden through the
+  // `hidden` attribute from many places. Watching that attribute gives all of
+  // them the same keyboard behaviour: focus moves in and back out, the page
+  // behind can't be reached, and Esc does what the dialog's own close or cancel
+  // button does. That last part matters: only the dialog itself knows what
+  // cancelling means (stop a download, or refuse while a nickname is required).
+
+  const DIALOG_SELECTOR = '.modal-overlay, .catalogue, .np-fs';
+
+  function topDialog() {
+    return [...document.querySelectorAll(DIALOG_SELECTOR)]
+      .filter((el) => !el.hidden)
+      .reduce((top, el) => (top && Number(getComputedStyle(top).zIndex) > Number(getComputedStyle(el).zIndex) ? top : el), null);
+  }
+
+  function initDialogs() {
+    const dialogs = [...document.querySelectorAll(DIALOG_SELECTOR)];
+    const returnFocusTo = new Map(); // open dialog -> what had focus before it
+
+    for (const el of dialogs) {
+      const heading = el.querySelector('h1, h2');
+      heading.id ||= `${el.id}-heading`;
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-modal', 'true');
+      el.setAttribute('aria-labelledby', heading.id);
+      el.tabIndex = -1;
+    }
+
+    function sync() {
+      let previous = null;
+      for (const el of dialogs) {
+        if (el.hidden && returnFocusTo.has(el)) {
+          previous = returnFocusTo.get(el);
+          returnFocusTo.delete(el);
+        }
+      }
+      for (const el of dialogs) {
+        if (!el.hidden && !returnFocusTo.has(el)) returnFocusTo.set(el, previous || document.activeElement);
+      }
+      const top = topDialog();
+      for (const child of document.body.children) {
+        if (child.id !== 'toast' && child.tagName !== 'SCRIPT') child.inert = Boolean(top) && child !== top;
+      }
+      if (top?.contains(document.activeElement)) return;
+      const target = previous?.isConnected && (!top || top.contains(previous)) ? previous : top;
+      // The dialog itself, not its first field: that would open a phone's keyboard.
+      target?.focus({ preventScroll: true });
+    }
+
+    const observer = new MutationObserver(sync);
+    for (const el of dialogs) observer.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    sync();
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const button = topDialog()?.querySelector('[id$="-cancel"]:not([hidden]), [id$="-close"]:not([hidden]), [id$="-close-button"]:not([hidden])');
+      if (!button) return;
+      // One Esc closes one thing: without this the search field behind would be cleared too.
+      e.stopImmediatePropagation();
+      button.click();
+    });
+  }
+
   // ---- Desktop keyboard shortcuts ----
   //
   // Per the desktop layout spec's "Keyboard, desktop only" list. Every
@@ -4808,18 +4909,22 @@
   // leave stale behavior either way — and so this is provably a no-op on
   // mobile at every point in time, not just at page load.
 
-  function closeTopmostOverlay() {
-    const openOverlay = document.querySelector('.modal-overlay:not([hidden])');
-    if (openOverlay) openOverlay.hidden = true;
+  // True while a button or menu is focused from the keyboard: Space belongs to
+  // it then, not to play/pause.
+  function isKeyboardFocused(target) {
+    return Boolean(target?.closest?.('button, select, a, summary')) && target.matches(':focus-visible');
   }
 
   function initDesktopShortcuts() {
     document.addEventListener('keydown', (e) => {
       if (!isDesktopLayout()) return;
       const target = e.target;
+      // The full-screen player keeps its shortcuts; any other dialog turns them off.
+      const dialog = topDialog();
+      if (dialog && dialog.id !== 'now-playing-fullscreen') return;
       const isTyping = Boolean(target) && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
 
-      if (e.key === '/' && !isTyping) {
+      if (e.key === '/' && !isTyping && !dialog) {
         e.preventDefault(); // also Firefox's own quick-find shortcut otherwise
         document.getElementById('search-input').focus();
         return;
@@ -4830,13 +4935,11 @@
         if (document.activeElement === searchInput && searchInput.value) {
           searchInput.value = '';
           searchInput.dispatchEvent(new Event('input'));
-          return;
         }
-        closeTopmostOverlay();
         return;
       }
 
-      if (e.code === 'Space' && !isTyping && playbackControlsVisible()) {
+      if (e.code === 'Space' && !isTyping && !isKeyboardFocused(target) && playbackControlsVisible()) {
         e.preventDefault(); // default is page-scroll
         togglePause();
       }
@@ -4849,6 +4952,9 @@
     state.modeState = loadModeState();
     updateCurrentModeLabel();
     window.i18n.applyTranslations();
+    // Stops iOS from zooming in on every small text field. iOS still lets people
+    // pinch to zoom with this set; other browsers don't, so they don't get it.
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1';
     initTheme();
     initHideThumbnailsToggle();
     initLanguage();
@@ -4875,6 +4981,7 @@
     initStatsModal();
     initQrModal();
     initInstallBanner();
+    initDialogs();
     initDesktopShortcuts();
     document.getElementById('app-brand-reload').addEventListener('click', () => location.reload());
     renderSearchResults([]);

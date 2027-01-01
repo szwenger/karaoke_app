@@ -133,7 +133,7 @@ function stripYoutubeNoiseSuffix(text) {
 // this has to be defensive, not just a nicety.
 function sanitizeFilenameComponent(str) {
   return String(str)
-    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -172,7 +172,7 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile, signa
         '-f', '137+bestaudio/248+bestaudio/247+bestaudio/136+bestaudio/best',
         '--merge-output-format', 'mp4',
         '--no-warnings',
-        '-o', outPath,
+        '-o', outPath.replace(/%/g, '%%'), // -o is a template: "100% Love" would be read as a field
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
       { timeout: 10 * 60_000, signal },
@@ -194,15 +194,25 @@ function downloadYoutubeVideo(videoId, outPath, { execFileImpl = execFile, signa
   });
 }
 
-// Cleans up every file a download attempt may have left behind under
-// `filenameStem` (the sanitized "Artist - Title" filename, minus extension):
-// the final merged file, or — if canceled mid-download via the `signal`
-// above — whatever fragment/part files yt-dlp had written so far. Matched by
-// filename prefix rather than an exact name since yt-dlp's own in-progress
-// suffixes (`.part`, `.fNNN.<ext>`, etc.) vary by format and aren't worth
-// enumerating up front. Never throws — used for a canceled or otherwise
-// abandoned download, so a cleanup failure just leaves an orphaned file
-// rather than compounding the original problem.
+// Sorts yt-dlp's error text into the few causes a guest can make sense of.
+function downloadFailureKind(reason) {
+  const text = String(reason ?? '');
+  if (/not a bot|cookies|\b429\b|too many requests/i.test(text)) return 'blocked';
+  if (/confirm your age|age.restricted/i.test(text)) return 'age';
+  if (/unavailable|private video|removed|not available|members.only|requested format/i.test(text)) return 'unavailable';
+  if (/getaddrinfo|resolve host|name resolution|timed? ?out|network|connection/i.test(text)) return 'offline';
+  if (/ENOENT|not recognized/i.test(text)) return 'missing';
+  return 'other';
+}
+
+// What yt-dlp, the tagging step and the cover download put after the
+// "Artist - Title" stem: ".mp4", ".f137.mp4.part", ".temp.mp4",
+// ".mp4.tagged.tmp.mp4", ".mp4.cover.tmp.jpg".
+const DOWNLOAD_SUFFIX_RE = /^(\.f\d[\w-]*)?(\.temp)?\.(mp4|m4a|webm|mkv|part|ytdl)(\.(part|ytdl|tagged|cover)\b.*)?$/;
+
+// Removes what a cancelled download left behind. Only the exact stem counts:
+// matching by prefix also deleted "Artist - Hello World" when "Artist - Hello"
+// was cancelled. Never throws; a failure just leaves an orphaned file.
 async function cleanupPartialDownload(downloadDir, filenameStem) {
   let entries;
   try {
@@ -212,7 +222,7 @@ async function cleanupPartialDownload(downloadDir, filenameStem) {
   }
   await Promise.all(
     entries
-      .filter((name) => name.startsWith(filenameStem))
+      .filter((name) => name.startsWith(filenameStem) && DOWNLOAD_SUFFIX_RE.test(name.slice(filenameStem.length)))
       .map((name) => fs.rm(path.join(downloadDir, name), { force: true }).catch(() => {})),
   );
 }
@@ -269,6 +279,7 @@ async function applyMetadataTags(filePath, tags, { execFileImpl = execFile, cove
 }
 
 module.exports = {
+  downloadFailureKind,
   DOWNLOADS_DIRNAME,
   APP_LOCAL_MEDIA_ROOT,
   getDownloadsDir,
