@@ -311,13 +311,15 @@ test('every queue row stays fully visible in every QR layout, even with long tit
     const long = { title: 'I Would Do Anything for Love (But I Won\'t Do That) (Extended Version)', artist: 'Meat Loaf feat. Lorraine Crosby', addedBy: 'Maximiliane Alexandra' };
     for (const upcoming of [Array(6).fill(long), Array(6).fill({ ...long, artist: 'Queen', title: 'Innuendo' })]) {
       for (const [hasAppQr, hasWifiQr] of [[true, false], [false, true], [true, true]]) {
-        for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
+        const loading = (o) => renderRichOverlayHtml({ ...o, status: 'loading' });
+        const failed = (o) => renderRichOverlayHtml({ ...o, status: 'failed' });
+        for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml, loading, failed]) {
           fs.writeFileSync(file, render({ connectedCount: 3, upcoming, qr: { hasAppQr, hasWifiQr, ssid: 'Party' } }));
           await page.goto(pathToFileURL(file).href);
           await page.evaluate(() => document.fonts.ready);
           const cut = await page.evaluate(() => {
             const captionTop = Math.min(...[...document.querySelectorAll('.qr-caption')].map((c) => c.getBoundingClientRect().top));
-            return [...document.querySelectorAll('li, .headline, .subline')]
+            return [...document.querySelectorAll('li, .headline, .subline, .bar, .note')]
               .filter((el) => {
                 const bottom = el.getBoundingClientRect().bottom;
                 const panel = el.closest('.panel, .side-panel');
@@ -332,4 +334,16 @@ test('every queue row stays fully visible in every QR layout, even with long tit
   } finally {
     await browser.close();
   }
+});
+
+test('the loading and failed screens name the song, bring their own QR codes, and only announce a next song if there is one', () => {
+  const song = { title: 'Midnight Tram', artist: 'The Paper Lanterns', addedBy: 'Mia' };
+  const qr = { hasAppQr: true, hasWifiQr: true, url: 'http://192.168.1.50:3000', ssid: 'Party', password: 'secret' };
+  const render = (options) => renderRichOverlayHtml({ connectedCount: 1, upcoming: [song, song], qr, ...options });
+  assert.match(render({ status: 'loading' }), /Getting ready[\s\S]*Midnight Tram[\s\S]*The song starts in a moment/);
+  assert.equal(render({ status: 'loading' }).match(/class="qr-card"/g).length, 2);
+  assert.match(render({ status: 'failed' }), /The next one starts/);
+  assert.doesNotMatch(render({ status: 'failed', upcoming: [song] }), /The next one starts/);
+  assert.doesNotMatch(render({ status: 'failed', nextFollows: false }), /The next one starts/);
+  assert.doesNotMatch(render({}), /class="qr-card"|class="note"/);
 });
