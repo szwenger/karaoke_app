@@ -100,7 +100,7 @@ test('reconnects after the connection drops', async () => {
 test('reconnect delay backs off exponentially, caps, and resets after a successful connect', async () => {
   // Regression: a real run against this codebase produced dozens of
   // "mpv IPC disconnected, retrying..." lines within a couple of minutes at
-  // a fixed 2s retry (see plan.md Phase 5 notes) — mpv isn't auto-launched
+  // a fixed 2s retry — mpv isn't auto-launched
   // yet, so this floods the console for anyone running the server without
   // it. No fake server listening here, so every attempt fails immediately.
   const path = pipePath();

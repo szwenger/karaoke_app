@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // One shared file for all three triggers (boot, rescan, optimize) — only one
 // is ever active at a time in this single-server app, so a fixed well-known
-// path is enough. See docs/superpowers/specs/2026-09-15-boot-scan-splash-design.md.
+// path is enough.
 const DEFAULT_STATUS_PATH = path.join(os.tmpdir(), 'karaoke-scan-status.json');
 const DEFAULT_CANCEL_PATH = path.join(os.tmpdir(), 'karaoke-scan-cancel.flag');
 

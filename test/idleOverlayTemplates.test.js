@@ -108,7 +108,7 @@ test('both templates reference the local committed font files, not a network fon
 // The old separate "Karaoke Queue" title (baked via ffmpeg drawtext, a
 // different font than everything else) is gone entirely — the kicker below
 // is this screen's only title text now, in the same Manrope/Unbounded
-// family as the rest of the panel. See CLAUDE.md's idle-screen entry.
+// family as the rest of the panel.
 test('neither template renders the old separate baked title text', () => {
   for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
     const html = render({ connectedCount: 0, upcoming: [] });

@@ -1,6 +1,6 @@
 //
 // Cross-file "is this the same song, ripped by a different karaoke channel"
-// detection — see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md.
+// detection.
 // Duration is deliberately NOT a correctness gate: channel intro/outro
 // bumpers vary rip-to-rip, so a tight duration-equality check would miss real
 // duplicates. The sole correctness signal is order-independent token overlap

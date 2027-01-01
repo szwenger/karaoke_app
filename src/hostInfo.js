@@ -70,12 +70,12 @@ function buildWifiQrPayload(ssid, password) {
   return `WIFI:T:WPA;S:${escapeWifiField(ssid)};P:${escapeWifiField(password)};;`;
 }
 
-// Computed once at boot, not per-request — matches "PIN generated at boot"
-// in plan.md, and the IP isn't expected to change mid-session. Restarting
+// Computed once at boot, not per-request: the PIN is too,
+// and the IP isn't expected to change mid-session. Restarting
 // the server (which also regenerates the PIN) is how you refresh this.
 //
 // ssid/password come from launch.bat's one-time WIFI_SSID/WIFI_PASSWORD
-// prompt (see CLAUDE.md) — there's no clean scriptable way to read Windows
+// prompt — there's no clean scriptable way to read Windows
 // Mobile Hotspot's actual credentials back out, so this is manual input
 // rather than autodetected the way the IP above is.
 async function buildHostInfo(platform, port, adminAuth, { ssid, password, ...opts } = {}) {

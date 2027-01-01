@@ -1,8 +1,7 @@
 # Karaoke App — Product Spec
 
 *A self-hosted karaoke system for house parties. This document is a product-level
-overview meant for sharing with people outside the codebase — for engineering detail,
-see `plan.md` (design/decision log) and `CLAUDE.md` (implementation reference).*
+overview — for engineering detail, see the other files in `docs/`.*
 
 ## 1. One-liner
 
@@ -163,7 +162,5 @@ These are genuinely undecided — good material for outside input:
 ## 11. Further reading
 
 - `README.md` — setup/installation instructions.
-- `plan.md` — full design document: architecture decisions, phase-by-phase build log,
-  and the reasoning behind each one.
-- `CLAUDE.md` — terse technical reference (also used to brief AI coding assistants
-  working on this codebase).
+- The other files in `docs/` — technical notes on playback, the idle screen, the launchers,
+  the frontend and testing.

@@ -7,8 +7,7 @@
 #
 # Every step logs to %TEMP%\karaoke-tray.log - added after a real first
 # launch got node/mpv running but produced no tray icon and no browser open,
-# with nothing to diagnose it by (see CLAUDE.md's launch.bat entry for the
-# full story).
+# with nothing to diagnose it by.
 #
 # Second real bug, found via that log on the very next test: the server
 # process was actually CRASHING about 108 seconds into boot, well before the
@@ -221,9 +220,7 @@ $script:startedAt = Get-Date
 # feature *still* didn't work for the user on a real launch, for a reason
 # never pinned down. Rather than keep guessing blind at a real Windows
 # GUI/z-order issue that can't be reproduced from this sandboxed environment,
-# this is shelved - see docs/feedback.md's medium-priority backlog for
-# revisiting this, most likely gated behind an explicit debug-mode flag
-# rather than a plain menu item every user sees. $ServerStdoutLog/
+# this is shelved. $ServerStdoutLog/
 # $ServerStderrLog (see the second-real-bug redirection fix above) still
 # exist and are still pointed at directly in the crash/timeout messages
 # below - a real user just has to open them by hand (e.g. in Notepad) rather
@@ -259,8 +256,8 @@ function Show-AdminPin {
 function Invoke-RescanLibrary {
     # No admin token needed: this request comes from the tray process itself,
     # over loopback (localhost) - same trustLoopback path AdminAuth already
-    # grants the host's own control-center tab, see src/auth.js/CLAUDE.md's
-    # Admin auth entry. The route itself does the real work (see
+    # grants the host's own control-center tab, see src/auth.js.
+    # The route itself does the real work (see
     # POST /api/library/rescan in src/server.js): walks the media folder
     # again and re-probes only files whose size/mtime actually changed
     # (src/scanCache.js), so a rescan after a handful of edits is fast, not a
@@ -306,8 +303,7 @@ function Invoke-OptimizeLibrary {
     # POST /api/library/optimize (src/server.js) runs the same lazy
     # thumbnail extraction GET /api/songs/:id/thumbnail already does on
     # first view, but as one batch pass over every song — a one-time prep
-    # run so party-time doesn't hit that extraction latency live
-    # (docs/feedback.md 9.4). Long-running on a large, never-optimized
+    # run so party-time doesn't hit that extraction latency live. Long-running on a large, never-optimized
     # library (real ffmpeg work per song) - generous timeout, matches the
     # rescan action's own 300s budget times a rough safety margin.
     $splash = Start-Splash -Mode 'Optimize'
@@ -362,7 +358,7 @@ function Invoke-Quit {
         # Posting WM_CLOSE to the server's own console window is exactly
         # what closing that window by hand already did before this tray
         # existed - src/server.js's SIGHUP handler is what turns that into
-        # a clean stopMpv()+server.close() shutdown (see CLAUDE.md). Only
+        # a clean stopMpv()+server.close() shutdown. Only
         # force-kill if that somehow doesn't finish in time, or if no
         # console handle was ever found to close in the first place.
         if ($script:serverHwnd -ne [IntPtr]::Zero) {

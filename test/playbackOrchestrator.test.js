@@ -49,7 +49,7 @@ const SONGS = [
 // these tests only care whether/when the orchestrator asks for a render,
 // not what IdleOverlay itself does with it (that's covered separately by
 // test/idleOverlay.test.js's pure pngBufferToBgra coverage plus real-mpv
-// verification, see CLAUDE.md).
+// verification).
 function fakeIdleOverlay() {
   const overlay = { renderCalls: [], clearCalls: 0 };
   overlay.render = async (mpv, html) => {
@@ -113,8 +113,8 @@ test('adding to an empty queue auto-loads it when auto-advance is on (default)',
   assert.equal(events.at(-1).nowPlaying.songId, 'song-a');
 });
 
-// Root-cause reproduction for a reported bug (docs/superpowers/sdd
-// post-ship-round2-findings.md §3, fixed in src/server.js's queue.on('change')
+// Root-cause reproduction for a reported bug (fixed in
+// src/server.js's queue.on('change')
 // broadcast listener): a queue row for the now-playing song stayed visibly
 // rendered even with the now-playing bar shown, because a WS broadcast
 // listener trusting the *argument* an EventEmitter 'change' listener
@@ -595,7 +595,7 @@ test('a render already in flight when a song starts does not leave the overlay s
   );
 });
 
-// Live-test feedback (docs/feedback.md, 2026-09-20): a small "scan to join"
+// Live-test feedback: a small "scan to join"
 // corner QR while a real song is playing, gated by
 // settings.showJoinQrDuringPlayback (default off).
 test('a song starting renders a small corner join QR when showJoinQrDuringPlayback is on', async () => {

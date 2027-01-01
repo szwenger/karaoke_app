@@ -20,9 +20,7 @@ function roundedBoxSdf(x, y, halfWidth, halfHeight, radius) {
 // background video. No drop shadow by design: flat, borderless framing
 // reads as more minimalist than a skeuomorphic shadow would, and this still
 // has to bake reliably via plain pixel math with no headless-browser
-// dependency — the QR path can never depend on Chromium being available
-// (see CLAUDE.md's idle-screen entry on why the QR/background layer is kept
-// entirely separate from the Playwright-rendered "up next" overlay).
+// dependency — the QR path can never depend on Chromium being available.
 function renderQrCardBuffer({ size, radius, color = [244, 242, 250] }) {
   const png = new PNG({ width: size, height: size });
   const half = size / 2;

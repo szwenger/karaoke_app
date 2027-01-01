@@ -1,6 +1,6 @@
 # mpv control / process / orchestrator — detailed history
 
-Moved out of CLAUDE.md. Read before touching `src/mpv.js`, `src/mpvProcess.js`,
+Read before touching `src/mpv.js`, `src/mpvProcess.js`,
 `src/playback.js`, or `src/playbackOrchestrator.js`.
 
 ## src/mpv.js (IPC client)

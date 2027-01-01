@@ -102,7 +102,7 @@ function resolveOrder(rules, filePath) {
 // with no cover art (see thumbnails.js). `metadata` is the complete raw tags
 // object as ffprobe returns it, unfiltered — not consumed by search/display
 // today, just carried through onto the song record for a future song-info
-// view (see CLAUDE.md). Resolves to null (never rejects) on any failure so
+// view. Resolves to null (never rejects) on any failure so
 // callers can fall back to filename parsing uniformly, whether ffprobe is
 // missing, errors, or the file just has no tags.
 function ffprobe(filePath) {
@@ -148,8 +148,7 @@ function makeId(relativePath) {
 }
 
 // The song's nearest containing folder under mediaDir — used as the
-// "channel" label for duplicate-version detection (see
-// docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md).
+// "channel" label for duplicate-version detection.
 // A file directly in mediaDir's root (no subfolder) has no channel. Known
 // limitation: a provider folder nested more than one level deep (e.g.
 // "Sing King/2020/Song.mp4") resolves to "2020", not "Sing King" — not
