@@ -1474,6 +1474,16 @@ test('GET /api/admin/display-info omits the PIN once showAdminPinInQrModal is tu
   }
 });
 
+test('GET /api/version reports the version from package.json', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const res = await request(baseUrl, 'GET', '/api/version');
+    assert.deepEqual(res.json(), { version: require('../package.json').version });
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test('GET /api/admin/pin requires admin and ignores showAdminPinInQrModal — the tray menu must still see the real PIN', async () => {
   const adminAuth = new AdminAuth('4242');
   const token = adminAuth.login('4242');

@@ -537,6 +537,13 @@ body.queue-controls-visible .queue-controls-only {
   color: var(--text-dim);
 }
 
+.app-version {
+  margin: 1.25rem 0 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+}
+
 .settings-group {
   background: var(--bg);
   border-radius: var(--radius-row);

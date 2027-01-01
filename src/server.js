@@ -355,6 +355,10 @@ function createApp(
     res.json(showPin ? hostInfo : { ...hostInfo, pin: null });
   });
 
+  app.get('/api/version', (req, res) => {
+    res.json({ version: require('../package.json').version });
+  });
+
   // Admin-only PIN lookup for the tray's "Show admin PIN" menu item — kept
   // separate from the public display-info above, which display-info's
   // showAdminPinInQrModal gate is about hiding the PIN from *guests* in the
