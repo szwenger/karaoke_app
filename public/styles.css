@@ -2927,7 +2927,8 @@ body.now-playing-bar-visible .back-to-top {
   bottom: 1rem;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 9;
+  z-index: 50; /* above every panel, so a message from the settings is readable */
+  pointer-events: none;
   background: var(--surface-2);
   color: var(--text);
   padding: 0.65rem 1.1rem;
@@ -3517,7 +3518,7 @@ body.now-playing-bar-visible .back-to-top {
 /* ---- Artist catalogue (settings.catalogueEnabled) ----
    Fixed full-page overlay, app-themed. z-index 8: above the now-playing bar
    (5), below .modal-overlay (10) so the version picker / account modal still
-   open over it; the toast (9) stays visible above it too. */
+   open over it; the toast (50) stays visible above it too. */
 
 .catalogue {
   position: fixed;

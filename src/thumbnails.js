@@ -38,26 +38,51 @@ async function readThumbnailMeta(metaPath) {
 // files with no cover art, a real frame from the video stream a few seconds in
 // (`seekSeconds` set). Never rejects — resolves false on any failure so callers can treat
 // "no thumbnail" and "extraction failed" the same way.
-function extractThumbnail(filePath, streamIndex, outPath, { seekSeconds } = {}) {
+//
+// The jpg comes through stdout and ffmpeg is stopped as soon as it is complete: ffmpeg 9
+// has the cover at once but then reads the rest of the song before it exits, which on a
+// network drive took longer than the timeout.
+function extractThumbnail(filePath, streamIndex, outPath, { seekSeconds, run = execFile } = {}) {
   return new Promise((resolve) => {
     // -ss before -i is a fast (input-side) seek — fine here since we just want
     // *a* representative frame, not an exact one.
     const seekArgs = seekSeconds != null ? ['-ss', String(seekSeconds)] : [];
     const startedAt = Date.now();
-    execFile(
+    const chunks = [];
+    let tail = Buffer.alloc(0);
+    let complete = false;
+    const child = run(
       'ffmpeg',
-      ['-y', ...seekArgs, '-i', filePath, '-map', `0:${streamIndex}`, '-frames:v', '1', outPath],
-      { timeout: 10_000 },
-      (err) => {
+      [...seekArgs, '-i', filePath, '-map', `0:${streamIndex}`, '-frames:v', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1'],
+      { timeout: 10_000, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 },
+      async (err) => {
+        if (complete) {
+          try {
+            await fs.writeFile(outPath, Buffer.concat(chunks));
+            return resolve(true);
+          } catch (writeErr) {
+            err = writeErr;
+          }
+        }
+        err ??= new Error('ffmpeg wrote no complete picture');
         // Previously swallowed entirely — logged now because a silent failure here (e.g.
         // ffmpeg timing out under disk contention from another process touching the same
         // file) looks identical from the outside to "extraction never ran at all". See the
         // failure-cooldown in ensureThumbnailExtracted for why this no longer retries (and
         // re-logs) on every single subsequent view of the same song.
-        if (err) log.warn(`[thumbnails] extraction failed for ${filePath} after ${Date.now() - startedAt}ms: ${err.message}`);
-        resolve(!err);
+        log.warn(`[thumbnails] extraction failed for ${filePath} after ${Date.now() - startedAt}ms: ${err.message}`);
+        resolve(false);
       },
     );
+    child.stdout?.on('data', (chunk) => {
+      chunks.push(chunk);
+      tail = Buffer.concat([tail, chunk]).subarray(-2);
+      // FF D9 ends a jpg and can't occur inside its picture data.
+      if (!complete && tail.length === 2 && tail[0] === 0xff && tail[1] === 0xd9) {
+        complete = true;
+        child.kill();
+      }
+    });
   });
 }
 

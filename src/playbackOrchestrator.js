@@ -170,10 +170,14 @@ class PlaybackOrchestrator extends EventEmitter {
 
   // The Wi-Fi details changed (see onWifiChange in src/server.js): show the
   // rebuilt idle screen now, or after the current song. A null path blanks the TV.
+  // The small codes shown during a song are redrawn right away.
   async setIdleScreen(idleScreenPath, qrInfo) {
     this.#idleScreenPath = idleScreenPath;
     this.#qrInfo = qrInfo;
-    if (this.#nowPlaying) return;
+    if (this.#nowPlaying) {
+      this.#scheduleOverlayRefresh();
+      return;
+    }
     const wasShowing = this.#idleScreenShowing;
     this.#idleScreenShowing = false;
     if (idleScreenPath) await this.#refreshIdleScreen();
@@ -213,7 +217,10 @@ class PlaybackOrchestrator extends EventEmitter {
         password: this.#qrInfo?.password,
         windowSize: dims ? { w: dims.w, h: dims.h } : null,
       });
-      if (!html) return; // no join URL and no WiFi to share — nothing to show
+      if (!html) {
+        await this.#idleOverlay.clear(this.#mpv); // no join URL and no WiFi to share (any more)
+        return;
+      }
     } else {
       const template = this.#settings.getState().idleOverlayTemplate === 'minimal' ? renderMinimalOverlayHtml : renderRichOverlayHtml;
       const upcoming = this.#queue

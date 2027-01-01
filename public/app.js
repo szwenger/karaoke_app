@@ -604,14 +604,36 @@
     // extraction) and the server already caps concurrent ffmpeg extractions
     // (withThumbnailConcurrencyLimit in src/server.js), so eager loading has no
     // real downside here — just images that reliably show up.
-    // onload/onerror add .loaded to stop the CSS pulse (styles.css) — plain
-    // inline handlers rather than a JS listener since there's nothing to
-    // clean up per-element and this is the one shared render path for every
-    // thumbnail in the app (search/queue/recommendations/picker).
+    // onload adds .loaded to stop the CSS pulse (styles.css) — a plain
+    // inline handler since there's nothing to clean up per-element and this is
+    // the one shared render path for every thumbnail in the app
+    // (search/queue/recommendations/picker). A failed one: see onImageError.
     return song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally()
-      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" onerror="this.classList.add('loaded')" />`
+      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" />`
       : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
   }
+
+  const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const THUMB_RETRY_MS = 65_000; // the server tries a failed thumbnail again after a minute
+  const THUMB_RETRIES = 3;
+
+  // The striped placeholder instead of the browser's broken-image icon.
+  function onImageError({ target: img }) {
+    if (img.id === 'now-playing-thumb') {
+      img.hidden = true;
+      document.getElementById('now-playing-thumb-placeholder').hidden = false;
+    } else if (img.id === 'np-fs-cover-img') {
+      document.getElementById('np-fs-cover-front').classList.add('no-thumb');
+    } else if (img.classList?.contains('song-thumb')) {
+      const url = img.src;
+      const tries = Number(img.dataset.tries || 0);
+      img.dataset.tries = tries + 1;
+      img.classList.add('song-thumb-placeholder');
+      img.src = BLANK_IMAGE;
+      if (tries < THUMB_RETRIES) setTimeout(() => { if (img.isConnected) img.src = url; }, THUMB_RETRY_MS);
+    }
+  }
+  document.addEventListener('error', onImageError, true); // image errors don't bubble
 
   // Parent + Length child both on — shared by search rows and the duplicate
   // picker, which always shows the channel regardless and only adds length.
@@ -4135,7 +4157,10 @@
     if (ssid && password.length < 8) problem = t('hostSetup.wifiPasswordShort');
     else if (!ssid && password) problem = t('hostSetup.wifiNameMissing');
     if (problem) showWifiResult({ problem });
-    else await storeWifi(ssid, password);
+    else if (await storeWifi(ssid, password)) {
+      closeHostSetup();
+      showToast(t(ssid ? 'hostSetup.wifiSaved' : 'hostSetup.wifiOff'));
+    }
   }
 
   async function storeWifi(ssid, password) {
