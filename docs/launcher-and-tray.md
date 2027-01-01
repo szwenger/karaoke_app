@@ -1,7 +1,7 @@
 # Launcher / tray details
 
-Background for `launch.bat`, `scripts/launch-tray-hidden.vbs`, `scripts/tray.ps1`. Moved
-out of CLAUDE.md to save tokens — read this before touching any of those three files.
+Background for `launch.bat`, `scripts/launch-tray-hidden.vbs`, `scripts/tray.ps1`. Read
+this before touching any of those three files.
 
 ## launch.bat
 
@@ -87,8 +87,7 @@ a clean `stopMpv()` + `server.close()` shutdown. Force-killing outright would or
    identical decoy setup started working within one tick once this line was added. This was
    very likely what earlier pre-`AttachConsole` reports were also hitting.
 
-**Console/log-viewer menu item tried and abandoned three times** — shelved as a backlog item
-(see `docs/feedback.md`) rather than re-attempted blind, since this class of real Windows
+**Console/log-viewer menu item tried and abandoned three times** — shelved as a backlog item rather than re-attempted blind, since this class of real Windows
 GUI z-order/focus bug against a real fullscreen mpv window can't be reproduced from a
 sandboxed environment:
 1. "Show console" (reveal the real hwnd) — closing it silently killed the whole app (that
@@ -109,7 +108,7 @@ fix #2 above.
 
 **Verified this round** (real decoy processes through the exact real `wscript` → hidden
 `powershell.exe` → `Start-Process node -WindowStyle Hidden` chain, never real `src/server.js`
-— see the mpv process entry in CLAUDE.md for why): icon appears in <1s and stays responsive;
+— it would open a fullscreen player): icon appears in <1s and stays responsive;
 simulated mid-boot crash detected/logged/balloon-reported within one tick; real listening
 decoy HTTP server detected as ready, browser opened, "Running" balloon shown. **Not
 re-verified this round** (already confirmed live earlier): `AttachConsole`/`ShowWindow`/

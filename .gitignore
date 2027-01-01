@@ -50,5 +50,16 @@ desktop.ini
 # Test coverage
 coverage/
 
-# Isolated git worktrees for subagent-driven plan execution (superpowers)
+# Isolated git worktrees
 .worktrees/
+
+# Local working notes
+/CLAUDE.md
+/HANDOFF.md
+/plan.md
+/.claude/
+/.superpowers/
+/.impeccable/
+/docs/superpowers/
+/docs/feedback.md
+/docs/stats-redesign-brief.*

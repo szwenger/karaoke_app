@@ -2,7 +2,7 @@
 // src/server.js's POST /api/youtube/download) — src/musicbrainz.js is tried
 // first; this is only consulted when that genuinely finds nothing, which is
 // common for Russian/CIS artists since MusicBrainz's own catalog skews
-// Western/English (see CLAUDE.md's Song index notes on this). Same
+// Western/English. Same
 // enrichment-only scope as musicbrainz.js: never touches the confirmed
 // Artist/Songname or the actual filename, only the file's embedded tags.
 

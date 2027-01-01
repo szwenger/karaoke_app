@@ -72,9 +72,7 @@ const FALLBACK_FRAME_SEEK_SECONDS = 30;
 // automatically retried once the underlying cause clears rather than staying broken until a
 // mtime change or a manual cache clear. But without a cooldown, every single request for
 // that song (a page of search results can render a dozen thumbnails at once) would each
-// independently spawn ffmpeg and independently re-hit the same failure. This in-memory map
-// (per CLAUDE.md: no database, in-memory state; resets on restart, which is fine — a fresh
-// process deserves a fresh attempt) makes "retry, just not immediately" cheap: a request
+// independently spawn ffmpeg and independently re-hit the same failure. This in-memory map makes "retry, just not immediately" cheap: a request
 // within the cooldown window returns null straight away, no ffmpeg, no repeat log line.
 const FAILURE_COOLDOWN_MS = 60_000;
 const recentFailures = new Map(); // song.id -> Date.now() it last failed

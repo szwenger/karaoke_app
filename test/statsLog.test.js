@@ -102,7 +102,7 @@ test('getTopSongs with weighted:true lets one recent play outrank several plays 
   const statsLog = new StatsLog([
     // 4 repeats, but all 3 days ago — a real live-party session's worth of
     // one-off songs used to be permanently unable to beat this under a flat
-    // count (docs/feedback.md live-party feedback, 2026-09-20).
+    // count.
     entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY }),
     entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY + 1000 }),
     entry({ songId: 'stale-favorite', startedAt: now - 3 * DAY + 2000 }),

@@ -1,5 +1,4 @@
-// The one sanctioned process.platform branch in the codebase (see CLAUDE.md
-// "Core architectural rule"). Everything else imports this module and calls
+// The one sanctioned process.platform branch in the codebase. Everything else imports this module and calls
 // the adapter interface — never process.platform directly.
 function loadAdapter() {
   switch (process.platform) {

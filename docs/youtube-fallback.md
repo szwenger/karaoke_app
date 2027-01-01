@@ -1,6 +1,6 @@
 # YouTube download fallback — detailed history
 
-Moved out of CLAUDE.md. Read before touching `src/youtube.js`, `src/musicbrainz.js`,
+Read before touching `src/youtube.js`, `src/musicbrainz.js`,
 `src/yandexMusic.js`, or the `/api/youtube/*` routes in `src/server.js`.
 
 If a search finds nothing locally, "Search YouTube" (unless restricted) lets anyone find and
@@ -27,7 +27,7 @@ Downloads land in `MEDIA_DIR/karaoke_app-downloads/`.
 
 `lookupRecording(artist, title)` enriches embedded tags only — never overrides the
 confirmed Artist/Songname or filename (this app's song index already treats filename as
-authoritative over tags, see the Song index entry in CLAUDE.md, and that doesn't change for
+authoritative over tags, and that doesn't change for
 a downloaded file). Requires a real identifying `User-Agent` (API policy) and
 Lucene-escapes query values. Never throws — resolves `null` on any failure.
 
@@ -225,8 +225,6 @@ archive file in would need knowing where each one lives per channel, and this ap
 YouTube — so there's no existing per-channel concept to hang that on.
 
 ## Duplicate-version detection + picker (2026-09-15)
-
-Full design: `docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md`.
 Distinct from the "Duplicate detection" section above (that one is exact-match, this one is
 fuzzy cross-file grouping of different rips of the same song). `src/duplicateDetection.js`
 groups songs via order-independent Jaccard token overlap on `artist + title` (handles the

@@ -9,8 +9,7 @@ function semitonesToPitchScale(semitones) {
   return 2 ** (semitones / 12);
 }
 
-// Confirmed empirically against a real mpv+rubberband instance (see plan.md
-// Phase 3 and the Interim section documenting this fix): "speed" is mpv's
+// Confirmed empirically against a real mpv+rubberband instance: "speed" is mpv's
 // standard property (tempo change; pitch stays constant automatically
 // because mpv's audio-pitch-correction, on by default, uses the
 // already-loaded rubberband filter for it). Independent key/pitch change is

@@ -207,7 +207,10 @@ cd karaoke_app
 5. **Sing.** Guests search and add songs. If a song is missing, **Search YouTube** can download
    it into your library and queue it. An admin can restrict or disable this.
 
-Only download content that you have the right to use.
+> **Song rights:** The app comes without songs, downloads or lyrics. You are responsible for having
+> the right to use what you play, and what you or your guests download with the YouTube search. The
+> same goes for lyrics, which the app looks up on public websites when a song is downloaded. For
+> events outside your home you may also need a public performance license.
 
 ## Configuration
 
@@ -229,7 +232,7 @@ apply on the next start.
 
 The launcher creates this file from [`config.example.json`](config.example.json) on first
 start. In a source checkout it sits in the project folder and is ignored by Git; an installed
-package keeps it in `~/.config/karaoke-app/`.
+package keeps it in `%APPDATA%\karaoke-app\` on Windows and `~/.config/karaoke-app/` on Linux.
 
 | Key | Purpose |
 |---|---|
@@ -314,8 +317,7 @@ python3 -m unittest discover -s scripts/linux   # Linux tray host
 
 Further reading:
 
-- [`plan.md`](plan.md): design document covering architecture and decisions
-- [`CLAUDE.md`](CLAUDE.md): concise technical reference and working notes
+- [`docs/product-spec.md`](docs/product-spec.md): what the app does and for whom
 - [`docs/`](docs/): detailed notes on playback, the launchers, the frontend and testing
 
 ## License

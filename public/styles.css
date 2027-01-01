@@ -1,6 +1,4 @@
-/* "Warm Room" — organic redesign (1a), from a Claude Design canvas handoff.
-   See docs/feedback.md 1.6 and plan.md's dated Interim section for the
-   request this answers. Same token names as before so nothing downstream
+/* "Warm Room" — organic redesign (1a), from a Claude Design canvas handoff. Same token names as before so nothing downstream
    needed renaming; --accent-2 is new (the slider/warm-highlight color). */
 
 @font-face { font-family: 'Unbounded'; src: url('/assets/fonts/Unbounded.ttf'); font-weight: 200 900; font-display: swap; }
@@ -288,7 +286,7 @@ code, .mono {
 }
 
 /* The header's settings entry point — replaces the old inline admin-settings
-   block in the Queue tab (see docs/feedback.md 1.6). Opens #settings-modal,
+   block in the Queue tab. Opens #settings-modal,
    which now also holds language/appearance/scan-to-join, previously
    separate header buttons. */
 #settings-toggle svg {
@@ -451,7 +449,7 @@ body.queue-controls-visible .queue-controls-only {
   background: var(--surface-2);
   margin: 0 auto 1rem;
   /* Real swipe-to-close now lives on this element (see app.js
-     initSheetSwipeToClose, docs/feedback.md 1.8) — touch-action:none stops
+     initSheetSwipeToClose) — touch-action:none stops
      the browser from also treating the drag as a page scroll/pull-to-refresh
      gesture. */
   touch-action: none;
@@ -546,8 +544,7 @@ body.queue-controls-visible .queue-controls-only {
   margin-bottom: 1.1rem;
 }
 
-/* Mode is pinned first and marked as the "most important" setting (see
-   CLAUDE.md's Settings entry) — same .settings-eyebrow/.settings-group
+/* Mode is pinned first and marked as the "most important" setting — same .settings-eyebrow/.settings-group
    components as every other group, just an accent tint/border modifier. */
 .mode-eyebrow {
   color: var(--accent);
@@ -810,7 +807,7 @@ button.settings-row-value {
 
 /* Secondary explanatory copy under a row's main label — smaller and dimmer
    than .option-label so a row's name and its explanation are never confused
-   at a glance. See docs/feedback.md's settings redesign. */
+   at a glance. */
 .option-copy {
   display: flex;
   flex-direction: column;
@@ -1073,7 +1070,7 @@ button.settings-row-value {
 }
 
 /* "Multiple versions" badge (search results) + the duplicate-picker modal's
-   own candidate list — see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md. */
+   own candidate list. */
 .version-badge {
   display: inline-block;
   margin-top: 0.15rem;
@@ -1136,8 +1133,7 @@ button.settings-row-value {
 }
 
 /* Informational, unlike .modal-error above — a duplicate found in the
-   library isn't a failure, just something worth flagging (docs/feedback.md
-   5.3). */
+   library isn't a failure, just something worth flagging. */
 .modal-notice {
   background: var(--surface-2);
   border-radius: 12px;
@@ -1302,7 +1298,7 @@ button.settings-row-value {
 
 /* Inverse of .admin-only (see styles.css line ~339) — shown only to guests,
    who have no authority to apply a mode (Settings is one shared,
-   admin-gated state, see CLAUDE.md); an admin sees the Select/Reset buttons
+   admin-gated state); an admin sees the Select/Reset buttons
    instead, via .admin-only on those. */
 .admin-only-hint {
   display: revert;
@@ -1525,7 +1521,7 @@ main {
    sized a touch smaller since an X reads bigger than a glyph of the same
    box size. Same [hidden]-override pattern as #search-filter-toggle[hidden]
    below — a class setting its own `display` beats the UA [hidden] rule, see
-   CLAUDE.md's frontend-notes entry. */
+   docs/frontend-notes.md. */
 .search-clear {
   display: inline-flex;
   flex-shrink: 0;
@@ -1662,7 +1658,7 @@ main {
 
 /* #youtube-results/#youtube-empty otherwise sit flush against #search-empty
    above them — .song-list's own gap only spaces items within the list, not
-   before it. See docs/feedback.md 5.5. Margin, not padding, so it collapses
+   before it. Margin, not padding, so it collapses
    away with [hidden] the same as everything else here (no [hidden]-vs-
    own-display gotcha, since neither rule touches display). */
 #youtube-results,
@@ -1707,7 +1703,7 @@ main {
   animation: spinner-spin 0.7s linear infinite;
 }
 
-/* CLAUDE.md's frontend gotcha: .spinner declares its own `display`, so it
+/* .spinner declares its own `display`, so it
    needs this explicit [hidden] override too - author CSS otherwise beats the
    UA's [hidden] rule and the spinner stays visible (and animating) even with
    the hidden attribute set. Real bug found this way: it never actually
@@ -2222,7 +2218,7 @@ body.downloads-visible .downloads-only {
    thumb box-shadow needs to clear the settings-group's own rounded bottom
    edge, which read as the slider crowding whatever's below it. This
    3-class-selector override always wins regardless of source order, so it
-   isn't fragile to future reordering. See docs/feedback.md 1.7. */
+   isn't fragile to future reordering. */
 .settings-group .control-row:last-of-type {
   margin-bottom: 0.6rem;
 }
@@ -2409,7 +2405,7 @@ body.downloads-visible .downloads-only {
    the shared .admin-only rule (both single-class selectors) and comes later
    in the file, so it silently wins the cascade and shows this to guests too
    — confirmed live with a real headless-browser check, not just reasoned
-   about (same class of bug as CLAUDE.md's [hidden]-vs-own-display note).
+   about (same class of bug as the [hidden]-vs-own-display note in docs/frontend-notes.md).
    This 3-class combo selector outranks both, so it's the one actually in
    effect regardless of source order. */
 .song-action.edit.admin-only {
@@ -2437,7 +2433,7 @@ body.is-admin .song-action.edit.admin-only {
   color: var(--accent);
 }
 
-/* Row star is desktop-only (see CLAUDE.md's 900px breakpoint) — mobile
+/* Row star is desktop-only — mobile
    favorites go through the long-press confirm modal instead (see
    attachLongPressFavorite() in app.js). Not rendered at all when
    settings.favoritesEnabled is off (songItemHtml), so this only ever hides
@@ -2548,7 +2544,7 @@ body.is-admin .song-action.edit.admin-only {
   display: none;
 }
 
-/* See CLAUDE.md's frontend gotcha: a class with its own `display` needs an
+/* A class with its own `display` needs an
    explicit [hidden] override, since author CSS beats the UA's [hidden] rule. */
 #search-recommendations[hidden] {
   display: none;
@@ -3021,8 +3017,8 @@ body.now-playing-bar-visible .back-to-top {
 
 /* [hidden] is UA-origin CSS; an author rule that redeclares `display`
    (the desktop override below does, to turn this into a flex row) always
-   wins over it regardless of specificity — see this file's/CLAUDE.md's
-   documented [hidden]-vs-own-display gotcha. Stated unconditionally, not
+   wins over it regardless of specificity — the
+   [hidden]-vs-own-display gotcha in docs/frontend-notes.md. Stated unconditionally, not
    inside the media query, so it holds however this is reached. */
 .now-playing-seek[hidden] {
   display: none;
@@ -3874,7 +3870,7 @@ body.np-fs-open {
    between these — not [hidden] on the placeholder, since el.hidden=true
    never reflects to the hidden attribute for an inline <svg> in
    Chromium/Firefox, so a [hidden] CSS rule would never fire for it
-   regardless (see CLAUDE.md). */
+   regardless. */
 .np-fs-cover-front.no-thumb .np-fs-cover-img {
   display: none;
 }
@@ -4108,7 +4104,7 @@ body.np-fs-open {
 }
 
 /* .np-fs-lyrics-button sets its own `display: flex` — same
-   [hidden]-vs-own-display gotcha noted in CLAUDE.md (author CSS beats the
+   [hidden]-vs-own-display gotcha noted in docs/frontend-notes.md (author CSS beats the
    UA [hidden] rule unless we override it back here). */
 #np-fs-lyrics-button[hidden] {
   display: none;

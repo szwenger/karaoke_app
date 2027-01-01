@@ -1,6 +1,6 @@
 # Reliability hardening (2026-09-13) — detail
 
-Moved out of CLAUDE.md. A focused pass (code-reading audit, not a live incident) after
+A focused pass (code-reading audit, not a live incident) after
 several ways a single bad request/connection/mpv hiccup could take down the whole party —
 inconsistent with this app's graceful-degradation convention everywhere else.
 

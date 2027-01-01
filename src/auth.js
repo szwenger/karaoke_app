@@ -13,22 +13,22 @@ function isSameOrigin(req) {
 // courtesy gate against random party guests messing with the queue, not a
 // defense against a determined attacker; only people already on the host's
 // LAN/hotspot (i.e. people already invited) can even reach it. No rate
-// limiting on login attempts either, for the same reason — out of scope
-// per plan.md ("no real security requirement" beyond the PIN scheme).
+// limiting on login attempts either, for the same reason — the PIN
+// is a courtesy gate, not real security.
 function generatePin() {
   return String(crypto.randomInt(0, 10_000)).padStart(4, '0');
 }
 
 // Tokens are in-memory only, same as the PIN itself — a server restart
 // regenerates both and invalidates every previously-issued token, which is
-// fine (no persistent accounts, see plan.md Explicitly Out of Scope).
+// fine (there are no persistent accounts).
 class AdminAuth {
   #pin;
   #tokens = new Set();
   #trustLoopback;
 
-  // trustLoopback (default off) is what implements docs/feedback.md
-  // 1.10/6.1's "the host laptop's own browser tab should open
+  // trustLoopback (default off) is what implements
+  // "the host laptop's own browser tab should open
   // pre-authenticated as admin" — that machine running the server is
   // inherently trusted, and a request arriving over the loopback interface
   // can only originate from a process already running on this same
@@ -36,7 +36,7 @@ class AdminAuth {
   // another host). Only main() in server.js turns this on for a real boot;
   // it defaults to off so every existing/future test that constructs an
   // AdminAuth directly (bypassing main(), same convention as never calling
-  // startMpv() from a test — see CLAUDE.md's mpv-process entry) keeps
+  // startMpv() from a test) keeps
   // getting a plain token check, since test requests are themselves made
   // from loopback and would otherwise all silently become "admin".
   constructor(pin = generatePin(), { trustLoopback = false } = {}) {

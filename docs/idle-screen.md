@@ -1,6 +1,6 @@
 # Idle screen / QR / live overlay — detailed history
 
-Moved out of CLAUDE.md. Read before touching `src/hostInfo.js`, `src/idleScreen.js`,
+Read before touching `src/hostInfo.js`, `src/idleScreen.js`,
 `src/idleOverlay.js`, `src/idleOverlayTemplates.js`, `src/qrCard.js`.
 
 ## src/hostInfo.js
@@ -119,8 +119,8 @@ silently degrade with no internet, undetectable on a dev machine that happens to
 `idleOverlayTemplate` setting (`'rich'` default). Both only show genuinely-available data:
 `connectedCount` (real open-WS count, labeled "connected" not "singers" — a connection is a
 device, not necessarily a person), song title/artist, `addedBy` (an existing but
-unpopulated `Queue.add(songId, addedBy)` field — no guest-identity feature exists yet, see
-`docs/feedback.md` 1.1; rich template shows it when present, minimal never shows it).
+unpopulated `Queue.add(songId, addedBy)` field — no guest-identity feature exists yet;
+rich template shows it when present, minimal never shows it).
 Deliberately no ETA/countdown — nothing is playing yet on the idle screen so "starts in Xs"
 isn't a real number here.
 

@@ -8,9 +8,8 @@
 ' standard, well-documented way to launch a process with genuinely no
 ' window/flash at all, which is why this one extra hop exists.
 '
-' NOT VERIFIED END-TO-END - same class of GUI/launcher code CLAUDE.md already
-' flags elsewhere as unable to be exercised from a sandboxed tool environment
-' with no interactive window station. Confirm on a real double-click.
+' Can't be tested without an interactive desktop session: confirm changes with a
+' real double-click.
 
 Dim shell, fso, scriptDir, psScript, cmd
 

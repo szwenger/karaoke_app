@@ -4,7 +4,7 @@ const { log } = require('./log');
 const { paths } = require('./paths');
 const { writeJsonAtomic } = require('./atomicWrite');
 
-// Global (no accounts — see CLAUDE.md's "Explicitly out of scope") set of
+// Global (no accounts) set of
 // favorited song ids, keyed by addedAt timestamp so the Browse tab's
 // "Favorites only" sort (src/server.js's sortSongs) can show most-recently-
 // favorited first. Lives in /data, same not-disposable convention as

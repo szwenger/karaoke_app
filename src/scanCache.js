@@ -48,8 +48,7 @@ function cacheKeyFor(relativePath, stat) {
 // Wraps a probe function (see src/songIndex.js's ffprobe) so repeated scans
 // of the same files skip the actual ffprobe subprocess entirely. Caches
 // `null` results too (a file with no tags), not just truthy ones — that's
-// the majority case for this app's real-world libraries (see plan.md Phase
-// 2), so skipping that case would defeat most of the benefit.
+// the majority case for this app's real-world libraries, so skipping that case would defeat most of the benefit.
 function wrapProbeWithCache(probe, cache, mediaDir) {
   return async function cachedProbe(filePath) {
     let stat;

@@ -368,8 +368,7 @@ test('mapWithConcurrency stops starting new items once isCancelled() returns tru
 
 test('scanMediaFolder reports progress via onProgress as files complete', async () => {
   // Regression: a real multi-minute scan produced zero console output until
-  // it finished, which is indistinguishable from a hang (see plan.md Phase
-  // 5). onProgress is what server.js hooks to log a heartbeat during that.
+  // it finished, which is indistinguishable from a hang. onProgress is what server.js hooks to log a heartbeat during that.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-songindex-progress-'));
   try {
     const fileCount = 5;

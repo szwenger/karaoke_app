@@ -19,8 +19,7 @@ const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
 // there. Real bug this fixes: a flat play-count total meant a single live
 // party where every song was sung once could never outrank songs repeated
 // on earlier days that week, so "Hot" looked permanently frozen even though
-// it was genuinely recomputing every time (docs/feedback.md live-party
-// feedback, 2026-09-20). Tuned so repeats within one session (minutes to a
+// it was genuinely recomputing every time. Tuned so repeats within one session (minutes to a
 // couple hours apart) barely decay relative to each other, while a repeat
 // from a previous day fades hard — one song from tonight can outrank a
 // handful of repeats from three nights ago.

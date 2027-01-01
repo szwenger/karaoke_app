@@ -1,6 +1,6 @@
 const { cyrillicToLatin } = require('./transliterate');
 
-// Artist catalogue index (docs/superpowers/specs/2026-09-17-catalogue-design.md).
+// Artist catalogue index.
 // Pure: built once per SongIndex.setSongs() — boot and every rescan — never
 // per request.
 

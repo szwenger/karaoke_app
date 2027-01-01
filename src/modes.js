@@ -11,7 +11,7 @@ function pick(obj, keys) {
 }
 
 // Presets are configuration data, not code — adding a future mode (Party
-// mode / Family mode / whatever, see docs/feedback.md section 6) means
+// mode / Family mode / whatever) means
 // appending another object here, nothing else in the app needs to change.
 // `nameKey`/`descriptionKey` are i18n keys (see public/i18n.js's `modes.*`
 // entries), not raw strings — same convention as every other user-facing
@@ -22,9 +22,7 @@ const MODE_PRESETS = [
     nameKey: 'modes.nonStopKaraoke.name',
     descriptionKey: 'modes.nonStopKaraoke.description',
     // Literally the app's real defaults — this preset IS "current/classic
-    // behavior" by construction (see CLAUDE.md's Settings entry and
-    // docs/feedback.md section 6, which already named intermissionSeconds: 0
-    // "Non-stop Karaoke" before this feature existed).
+    // behavior" by construction.
     settings: pick(DEFAULTS, MODE_SETTINGS_KEYS),
   },
 ];

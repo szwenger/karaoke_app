@@ -9,7 +9,7 @@ const { paths } = require('./paths');
 // and src/idleScreen.js). Replaced an earlier
 // launch.bat prompt that persisted these via `setx` env vars: a plain JSON
 // file the user can hand-edit is simpler than a two-prompt cmd.exe flow (and
-// ran into real cmd.exe bugs doing it that way — see CLAUDE.md), and this is
+// ran into real cmd.exe bugs doing it that way), and this is
 // a hotspot password, not a secret worth more ceremony than that.
 const CONFIG_PATH = paths.configPath;
 

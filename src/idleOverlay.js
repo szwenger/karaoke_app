@@ -22,8 +22,7 @@ const OVERLAY_ID = 1;
 // transparent background (it needs to know the final opaque pixel color to
 // do that) — it falls back to grayscale-only AA, which measurably softens
 // text edges compared to ffmpeg's drawtext rendering straight onto opaque
-// pixels. Confirmed side by side against a real composited screenshot (see
-// CLAUDE.md's idle-screen entry) — a real user report of the overlay
+// pixels. Confirmed side by side against a real composited screenshot — a real user report of the overlay
 // looking "washed out" next to the baked title turned out to be exactly
 // this, not a compositing bug. Rendering at this many times the CSS pixel
 // density (Playwright's `deviceScaleFactor`) and box-filtering back down in
@@ -35,8 +34,7 @@ const SUPERSAMPLE = 2;
 // Real headless-Chromium render of a full HTML/CSS page → transparent PNG →
 // raw BGRA → pushed onto mpv as a single overlay-add bitmap, confirmed
 // against a real mpv instance in an exploratory spike before this file
-// existed (see CLAUDE.md's idle-screen entry for the numbers/gotchas found
-// there). Deliberately NOT `osd-overlay`/ASS: ASS text styling can't do the
+// existed. Deliberately NOT `osd-overlay`/ASS: ASS text styling can't do the
 // pill/queue-list/layout this needs, and this one mechanism (HTML → bitmap)
 // already covers everything ASS would have, so there's no reason to carry
 // both.
@@ -46,7 +44,7 @@ const SUPERSAMPLE = 2;
 // than launched per render — the spike's cold-launch run measured ~5.5s just
 // for Chromium startup + first font load; reusing one warm page instead
 // should make every render after the first one much cheaper (not yet
-// benchmarked warm, at time of writing — see CLAUDE.md).
+// benchmarked warm, at time of writing).
 class IdleOverlay {
   #browser;
   #page;
