@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=1920"><style>
+  @font-face{ font-family:'Unbounded'; src:url('Unbounded.ttf'); font-weight:200 900; }
+  @font-face{ font-family:'Space Mono'; src:url('SpaceMono-Regular.ttf'); }
+  @font-face{ font-family:'Manrope'; src:url('Manrope.ttf'); font-weight:200 800; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; width:1920px; height:1080px; overflow:hidden; }
+  body{ font-family:'Manrope',sans-serif; color:#f4f2fa; background:radial-gradient(circle at 180px 130px, #4b3b99 110px, #4b3b9900 370px), radial-gradient(circle at 690px 780px, #943a44 70px, #943a4400 255px), radial-gradient(circle at 1880px 1060px, #28824f 90px, #28824f00 370px), #111318; }
+  .panel{ position:absolute; left:96px; top:140px; max-width:1180px; }
+  .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:#d0cddd; }
+  h1{ margin:24px 0 0; font-family:'Unbounded',sans-serif; font-weight:800; font-size:64px; line-height:1.05; }
+  p{ margin:28px 0 0; font-size:30px; line-height:1.45; font-weight:500; }
+  .btn{ display:inline-block; margin-top:44px; padding:20px 40px; border-radius:999px; border:3px solid #d0cddd; background:none; color:#f4f2fa; font:700 30px 'Manrope',sans-serif; }
+  .btn.on, .btn:focus{ background:#f4f2fa; border-color:#f4f2fa; color:#20222b; outline:none; }
+  input{ display:block; margin-top:36px; width:760px; padding:22px 30px; border-radius:20px; border:4px solid #8d89a3; background:#20222b; color:#f4f2fa; font:38px 'Space Mono',monospace; }
+  input:focus{ border-color:#f4f2fa; outline:none; }
+</style></head><body><div class="panel">
+  <div class="kicker">🎤 Karaoke Night</div>
+  {{body}}
+</div></body></html>

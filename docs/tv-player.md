@@ -1,6 +1,10 @@
 # TV player
 
-`KARAOKE_PLAYER=tv` makes the server play on a TV app instead of mpv. Default is mpv. The TV app itself isn't part of the repository yet.
+`KARAOKE_PLAYER=tv` makes the server play on a TV app instead of mpv. Default is mpv. The TV app is in `tv/`. Build it with JDK 17 and the Android SDK: `gradle assembleDebug` in that folder.
+
+The app finds the server by asking every address in the home network for `/tv/info` on port 3000, and remembers it. Another address or port can be typed in on the TV.
+
+The queue is kept in `data/queue.json` (`src/queuePersistence.js`), so it is still there after a server restart. The song that was playing starts again from the beginning. With mpv nothing is saved.
 
 - **`src/tvPlayer.js`** offers the part of `MpvClient` that `PlaybackOrchestrator` and `PlaybackController` use. It remembers what the TV should show, so a TV that reconnects is simply told again. The messages are listed at the top of the file.
 - **`src/tvMedia.js`** checks a song's formats and converts only the track the TV has no decoder for. Converted copies go to `tv/` in the cache folder, up to `KARAOKE_TV_CACHE_GB` (default 10), the ones used longest ago are deleted first. The next two songs in the queue are prepared ahead.

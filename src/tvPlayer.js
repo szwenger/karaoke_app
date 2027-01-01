@@ -348,7 +348,9 @@ class TvPlayer extends EventEmitter {
 // Stands in for IdleOverlay: the same pages, shown by the TV app's web view instead of drawn by Chromium here.
 const tvOverlay = {
   async render(player, html) {
-    player.showScreen(html.replace(/file:\/\/\/[^']*\/fonts\//g, '/assets/fonts/'));
+    player.showScreen(html
+      .replace(/file:\/\/\/[^']*\/fonts\//g, '/assets/fonts/')
+      .replace('<head>', '<head><meta name="viewport" content="width=1920">')); // fills the TV at any pixel density
     return true;
   },
   async clear(player) {

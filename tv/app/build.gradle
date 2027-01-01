@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+// One version for the server and the app.
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def (major, minor, patch) = appVersion.tokenize('.')*.toInteger()
+
+android {
+    namespace 'io.github.szwenger.karaoke'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.szwenger.karaoke'
+        minSdk 25
+        targetSdk 28
+        versionCode major * 10000 + minor * 100 + patch
+        versionName appVersion
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { checkReleaseBuilds false }
+    sourceSets.main.assets.srcDirs += '../../assets/fonts' // the built-in screens use the same fonts
+}
+
+dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

@@ -23,6 +23,7 @@ const { loadConfig, resolveChannelParserRules, CONFIG_PATH } = require('./config
 const { UpdateChecker } = require('./updateCheck');
 const { requireHost, folderStatus, wifiProblem, saveWifi } = require('./hostSetup');
 const { MODE_PRESETS, MODE_SETTINGS_KEYS, pick } = require('./modes');
+const { keepQueue } = require('./queuePersistence');
 const { loadPersistedSettings, savePersistedSettings } = require('./settingsPersistence');
 const { CustomModePresets } = require('./modePresets');
 const { DownloadedVideoIds } = require('./downloadedVideoIds');
@@ -345,6 +346,7 @@ function createApp(
   app.use('/assets', express.static(path.join(__dirname, '..', 'assets')));
 
   if (tvPlayer) { // the TV app, see src/tvPlayer.js
+    app.get('/tv/info', (req, res) => res.json({ karaokeTv: true })); // how the app recognises the server
     app.get('/tv/screen', (req, res) => {
       const html = tvPlayer.screenHtml();
       if (html === null) return res.status(404).end();
@@ -1863,6 +1865,7 @@ async function main() {
   };
 
   const orchestrator = new PlaybackOrchestrator(mpv, queue, songIndex, settings, idleScreenPath, idleOverlay, qrInfo, statsLog);
+  if (tvPlayer) await keepQueue(queue, orchestrator, songIndex);
   // Established on every (re)connect, not just once at boot, so the idle
   // screen also comes back if mpv's IPC connection ever drops and
   // reconnects later (see MpvClient's own backoff/reconnect in src/mpv.js).
