@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
 const { paths } = require('./paths');
+const { writeJsonAtomic } = require('./atomicWrite');
 
 // Global (no accounts — see CLAUDE.md's "Explicitly out of scope") set of
 // favorited song ids, keyed by addedAt timestamp so the Browse tab's
@@ -21,8 +22,7 @@ async function loadFavorites(favoritesPath = DEFAULT_FAVORITES_PATH) {
 }
 
 async function saveFavorites(favorites, favoritesPath = DEFAULT_FAVORITES_PATH) {
-  await fs.mkdir(path.dirname(favoritesPath), { recursive: true });
-  await fs.writeFile(favoritesPath, JSON.stringify(favorites, null, 2), 'utf8');
+  await writeJsonAtomic(favoritesPath, favorites);
 }
 
 // Same in-memory-object-plus-fs-backing shape as src/modePresets.js's
@@ -55,6 +55,14 @@ class Favorites {
   async add(songId) {
     if (this.has(songId)) return;
     this.#favorites = { ...this.#favorites, [songId]: Date.now() };
+    await saveFavorites(this.#favorites, this.#path);
+  }
+
+  // A song whose file was renamed has a new id.
+  async replaceSong(oldId, newId) {
+    if (oldId === newId || !this.has(oldId)) return;
+    const { [oldId]: addedAt, ...rest } = this.#favorites;
+    this.#favorites = { ...rest, [newId]: addedAt };
     await saveFavorites(this.#favorites, this.#path);
   }
 

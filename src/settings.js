@@ -193,9 +193,9 @@ const DEFAULTS = {
   // already in the room can read it off without walking up to the TV. off
   // hides that block client-side *and* omits the pin field server-side (see
   // GET /api/admin/display-info) — an admin opting out of guests being able
-  // to self-promote via that modal. Default on: unchanged from the
-  // behavior before this flag existed.
-  showAdminPinInQrModal: true,
+  // to self-promote via that modal. Default off: with it on, every guest can
+  // become admin, which defeats all the admin-only settings.
+  showAdminPinInQrModal: false,
   // Lets a Latin-letter query match a Cyrillic title/artist via a
   // precomputed transliterated field (src/transliterate.js, e.g. "Lazarev"
   // finds "Лазарев") — default ON, same shape as duplicateVersionPicker: it

@@ -4,16 +4,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-
-// Loopback alone isn't enough: any website open in the host's browser can send
-// requests to localhost. Checking Host stops DNS rebinding, Origin stops forged posts.
 function requireHost(adminAuth) {
   return (req, res, next) => {
-    const host = req.headers.host || '';
-    const { origin } = req.headers;
-    const isLocal = LOCAL_HOSTS.includes(host.replace(/:\d+$/, '')) && (!origin || origin === `http://${host}`);
-    if (isLocal && adminAuth.isLoopbackRequest(req)) return next();
+    if (adminAuth.isLoopbackRequest(req)) return next();
     res.status(403).json({ error: 'only available on the host computer' });
   };
 }

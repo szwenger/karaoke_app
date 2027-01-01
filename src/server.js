@@ -1,8 +1,10 @@
 const http = require('node:http');
+const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const express = require('express');
+const compression = require('compression');
 const { WebSocketServer } = require('ws');
 const { Queue, ConflictError } = require('./queue');
 const { MpvClient } = require('./mpv');
@@ -10,7 +12,7 @@ const { spawnMpv } = require('./mpvProcess');
 const { scanMediaFolder, SongIndex, buildSongRecord, ffprobe, mapWithConcurrency, DEFAULT_PROBE_CONCURRENCY } = require('./songIndex');
 const { PlaybackController } = require('./playback');
 const { PlaybackOrchestrator } = require('./playbackOrchestrator');
-const { AdminAuth } = require('./auth');
+const { AdminAuth, isSameOrigin } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
@@ -34,6 +36,7 @@ const {
   searchYoutube,
   downloadYoutubeVideo,
   cleanupPartialDownload,
+  downloadFailureKind,
   applyMetadataTags,
   getDownloadsDir,
   resolveDownloadsRoot,
@@ -91,12 +94,38 @@ function resolveMediaRootForDownloadedPath(filePath, mediaDir) {
   return mediaDir || APP_LOCAL_MEDIA_ROOT; // not expected for a real downloaded song; safe fallback
 }
 
+// A guest's device id is what lets them remove their own songs, so it must not
+// be sent to everyone. Clients get this key instead and compare it with their
+// own (GET /api/queue/owner-key).
+function ownerKey(deviceId) {
+  return deviceId ? createHash('sha256').update(String(deviceId)).digest('hex').slice(0, 16) : null;
+}
+
+function withOwnerKey({ deviceId, ...item }) {
+  return { ...item, ownerKey: ownerKey(deviceId) };
+}
+
+function publicPlaybackState({ nowPlaying, ...state }) {
+  return { ...state, nowPlaying: nowPlaying && withOwnerKey(nowPlaying) };
+}
+
+// Who added a song, as sent by the client. All optional; anything that isn't
+// plain short text is dropped rather than refused.
+function singerFromRequest({ addedBy, avatar, deviceId } = {}) {
+  const text = (value, maxLength) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, maxLength) : null);
+  return {
+    addedBy: text(addedBy, 24),
+    avatar: /^[\w-]+\.\w+$/.test(avatar ?? '') ? avatar : null, // a file name in assets/avatars
+    deviceId: text(deviceId, 64),
+  };
+}
+
 // Queue items only store an opaque songId (see src/queue.js — it doesn't
 // know about songs on purpose). Clients need title/artist to display
 // anything meaningful, so the server resolves it here before responding,
 // rather than making every client fetch each song individually.
 function enrichQueueSnapshot(snapshot, songIndex) {
-  return snapshot.map((item) => {
+  return snapshot.map(withOwnerKey).map((item) => {
     const song = songIndex.getById(item.songId);
     // hasThumbnail lets the frontend decide whether to bother requesting
     // GET /api/songs/:id/thumbnail for this row at all, same convention as
@@ -298,6 +327,12 @@ function createApp(
     if (!settings.getState().youtubeDownloadsEnabled) return res.status(404).json({ error: 'not found' });
     next();
   }
+  // No other website may change anything here, not even what a guest may change.
+  app.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || isSameOrigin(req)) return next();
+    res.status(403).json({ error: 'cross-site request refused' });
+  });
+  app.use(compression());
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
   // Serves assets/fonts/*.ttf (self-hosted Manrope/Unbounded/Space Mono,
@@ -455,7 +490,7 @@ function createApp(
   });
 
   app.get('/api/playback', (req, res) => {
-    res.json({ ...playback.getState(), ...orchestrator.getState() });
+    res.json({ ...playback.getState(), ...publicPlaybackState(orchestrator.getState()) });
   });
 
   // Open to everyone by default, admin-restrictable via restrictPlaybackControlsToAdmin
@@ -463,12 +498,12 @@ function createApp(
   // admin-only (that setting doesn't apply to them, wasn't part of the request).
   app.post('/api/playback/next', requireAdminForPlaybackControls, asyncRoute(async (req, res) => {
     await orchestrator.next();
-    res.json(orchestrator.getState());
+    res.json(publicPlaybackState(orchestrator.getState()));
   }));
 
   app.post('/api/playback/pause', requireAdminForPlaybackControls, asyncRoute(async (req, res) => {
     try {
-      res.json(await orchestrator.setPaused(req.body?.paused));
+      res.json(publicPlaybackState(await orchestrator.setPaused(req.body?.paused)));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
@@ -500,7 +535,7 @@ function createApp(
   // of what's currently loaded. Same admin gating as speed/key above.
   app.post('/api/playback/volume', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
     try {
-      res.json(await orchestrator.setVolume(Number(req.body?.volume)));
+      res.json(publicPlaybackState(await orchestrator.setVolume(Number(req.body?.volume))));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
@@ -509,7 +544,7 @@ function createApp(
 
   app.post('/api/playback/mute', requireAdminForPlaybackSliders, asyncRoute(async (req, res) => {
     try {
-      res.json(await orchestrator.setMuted(req.body?.muted));
+      res.json(publicPlaybackState(await orchestrator.setMuted(req.body?.muted)));
     } catch (err) {
       if (err instanceof RangeError) return res.status(400).json({ error: err.message });
       res.status(503).json({ error: err.message });
@@ -542,30 +577,27 @@ function createApp(
     return songs;
   }
 
-  // isFavorite lets the frontend show every row's star as filled without a
-  // separate round trip (settings.favoritesEnabled gates the star UI itself,
-  // not this field — same "just send it, the flag gates the frontend"
-  // convention as isDownloaded below).
-  function withIsFavorite(songs) {
-    return songs.map((song) => ({ ...song, isFavorite: favorites.has(song.id) }));
-  }
-
-  // hasLyrics rides alongside isDownloaded/hasThumbnail on every song record —
-  // same "just send it, the flag gates the frontend" convention (settings.lyricsEnabled
-  // gates whether the fullscreen button renders, not this field).
-  function withHasLyrics(songs) {
-    return songs.map((song) => ({ ...song, hasLyrics: lyrics.has(song.id) }));
+  // What a client gets to see of a song: no folder names of the host computer
+  // and no raw file tags. The extra flags are always sent; settings decide
+  // whether the frontend shows them (favorites, lyrics, the edit button).
+  function publicSongs(songs) {
+    return songs.map(({ filePath, metadata, ...song }) => ({
+      ...song,
+      fileName: filePath ? path.parse(filePath).name : null, // tells versions apart in the duplicate picker
+      isFavorite: favorites.has(song.id),
+      hasLyrics: lyrics.has(song.id),
+      isDownloaded: isDownloadedSongPath(filePath),
+    }));
   }
 
   app.get('/api/songs', (req, res) => {
     const results = sortSongs(songIndex.search(req.query.q, settings.getState().russianTransliterationSearch), req.query.sort);
-    // isDownloaded lets the frontend show the metadata-edit action only on
-    // songs this app itself downloaded (see POST
-    // /api/library/downloaded-songs/:id/metadata below) — not sensitive, so
-    // sent to every client the same as hasThumbnail/isCompilation already are.
-    res.json(
-      withHasLyrics(withIsFavorite(results)).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })),
-    );
+    res.json(publicSongs(results));
+  });
+
+  // Before /api/songs/:id, which would take "count" for an id.
+  app.get('/api/songs/count', (req, res) => {
+    res.json({ count: songIndex.getAll().length });
   });
 
   // Favorites (settings.favoritesEnabled) — global, no accounts (see
@@ -574,7 +606,7 @@ function createApp(
   // frontend shows the star UI at all, same convention as searchFiltersEnabled.
   app.get('/api/favorites', (req, res) => {
     const songs = favorites.ids().map((id) => songIndex.getById(id)).filter(Boolean);
-    res.json(withIsFavorite(songs).map((song) => ({ ...song, isDownloaded: isDownloadedSongPath(song.filePath) })));
+    res.json(publicSongs(songs));
   });
 
   app.post('/api/favorites/:songId', asyncRoute(async (req, res) => {
@@ -631,20 +663,19 @@ function createApp(
     const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
     res.json({
-      hot: withHasLyrics(withIsFavorite(hot)),
-      bestOfAllTime: withHasLyrics(withIsFavorite(bestOfAllTime)),
-      random: withHasLyrics(withIsFavorite(random)),
+      hot: publicSongs(hot),
+      bestOfAllTime: publicSongs(bestOfAllTime),
+      random: publicSongs(random),
     });
   });
 
   // isFavorite lets the now-playing bar star bootstrap its correct state for
   // a song that arrived via the 'nowPlaying' WS broadcast rather than a
-  // rendered list (see loadNowPlayingFavoriteState() in public/app.js) —
-  // same withIsFavorite()/isDownloadedSongPath() pair as GET /api/songs.
+  // rendered list (see loadNowPlayingFavoriteState() in public/app.js).
   app.get('/api/songs/:id', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
-    res.json({ ...withHasLyrics(withIsFavorite([song]))[0], isDownloaded: isDownloadedSongPath(song.filePath) });
+    res.json(publicSongs([song])[0]);
   });
 
   // Caps concurrent lazy thumbnail extractions across simultaneous requests
@@ -702,7 +733,7 @@ function createApp(
   app.get('/api/songs/:id/duplicates', (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song?.duplicateGroupId) return res.json([]);
-    res.json(songIndex.getAll().filter((s) => s.duplicateGroupId === song.duplicateGroupId));
+    res.json(publicSongs(songIndex.getAll().filter((s) => s.duplicateGroupId === song.duplicateGroupId)));
   });
 
   // Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md).
@@ -717,7 +748,7 @@ function createApp(
   app.get('/api/artists/:key/songs', (req, res) => {
     const songs = songIndex.getArtistSongs(req.params.key);
     if (!songs) return res.status(404).json({ error: 'not found' });
-    res.json(withHasLyrics(withIsFavorite(songs)));
+    res.json(publicSongs(songs));
   });
 
   // Admin-only, unconditionally (not gated by a restrict* setting — this is
@@ -806,6 +837,7 @@ function createApp(
     const removed = [...previousIds].filter((id) => !newIds.has(id)).length;
     songIndex.setSongs(songs);
     queue.pruneMissingSongs(newIds);
+    jobProgress.emit('library');
     scanStatus.writeStatus({ phase: 'Rescan complete', finished: true });
     res.json({ songCount: songs.length, added, removed });
   }));
@@ -956,7 +988,12 @@ function createApp(
       searchYoutubeImpl(req.query.q),
       checkYtDlpAvailableImpl(),
     ]);
-    res.json({ results: results.filter((r) => !downloadedVideos.has(r.videoId)), ytDlpAvailable });
+    // A download that has since been deleted from the library is offered again.
+    const isInLibrary = (videoId) => {
+      const songId = downloadedVideos.songId(videoId);
+      return downloadedVideos.has(videoId) && (songId === null || Boolean(songIndex.getById(songId)));
+    };
+    res.json({ results: results.filter((r) => !isInLibrary(r.videoId)), ytDlpAvailable });
   }));
 
   // Backend correction of the frontend's synchronous naive "Artist - Title"
@@ -991,11 +1028,14 @@ function createApp(
   // other test finishing. Confirmed by reproducing it directly: a real
   // dev-machine MEDIA_DIR pointing at a drive letter that isn't currently
   // mounted, isolated down to this exact fs.mkdir call.
+  const activeDownloads = new Set(); // output paths, so two guests can't write the same file
   app.post('/api/youtube/download', requireYoutubeEnabled, requireAdminForDownloads, asyncRoute(async (req, res) => {
-    const { videoId, artist, title, channel, addedBy, avatar, deviceId, progressId } = req.body || {};
+    const { videoId, artist, title, channel, progressId } = req.body || {};
+    const { addedBy, avatar, deviceId } = singerFromRequest(req.body);
     if (!videoId || !artist || !title) {
       return res.status(400).json({ error: 'videoId, artist, and title are required' });
     }
+    if (!/^[\w-]+$/.test(videoId)) return res.status(400).json({ error: 'invalid videoId' });
     const reportProgress = (step, status) => {
       if (progressId) jobProgress.emit('progress', { progressId, step, status });
     };
@@ -1028,30 +1068,36 @@ function createApp(
       // see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md.
       // Falls back to a generic "YouTube" bucket when no channel was sent
       // (e.g. an older/API-only caller).
-      const channelFolder = sanitizeFilenameComponent(channel || '') || 'YouTube';
+      const channelName = sanitizeFilenameComponent(channel || '');
+      const channelFolder = /^\.*$/.test(channelName) ? 'YouTube' : channelName; // "" or ".." is not a folder name
       const downloadDir = path.join(downloadsDir, channelFolder);
       await fs.mkdir(downloadDir, { recursive: true });
       const filenameStem = `${sanitizeFilenameComponent(artist)} - ${sanitizeFilenameComponent(title)}`;
       const outPath = path.join(downloadDir, `${filenameStem}.mp4`);
+      if (activeDownloads.has(outPath)) return res.status(409).json({ error: 'this song is already being downloaded' });
+      activeDownloads.add(outPath);
+      res.on('close', () => activeDownloads.delete(outPath));
+      // Already downloaded earlier: use that file, and never delete it on cancel.
+      const alreadyThere = await fs.access(outPath).then(() => true, () => false);
+      const discardDownload = () => (alreadyThere ? undefined : cleanupPartialDownloadImpl(downloadDir, filenameStem));
 
       reportProgress('downloading', 'active');
-      const { ok: downloaded, reason: downloadFailureReason } = await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
+      const { ok: downloaded, reason: downloadFailureReason } = alreadyThere
+        ? { ok: true }
+        : await downloadYoutubeVideoImpl(videoId, outPath, { signal: controller.signal });
       reportProgress('downloading', 'done');
       // Canceled mid-download: yt-dlp was killed (downloaded resolves false
       // either way), and whatever it had written so far — the finished file,
       // or in-progress fragments — must not linger. The client is already
       // gone, so there's nothing to respond to.
       if (controller.signal.aborted) {
-        await cleanupPartialDownloadImpl(downloadDir, filenameStem);
+        await discardDownload();
         return;
       }
       if (!downloaded) {
-        // downloadFailureReason is yt-dlp's own last stderr line (see
-        // src/youtube.js) — an admin seeing "download failed" with no reason
-        // was a real complaint (docs/feedback.md/live-party feedback):
-        // bot-check, age/region block, and no-PATH-match all looked
-        // identical from the UI, forcing a dig through logs every time.
-        return res.status(502).json({ error: downloadFailureReason || 'download failed' });
+        // The client shows its own short text for the code; yt-dlp's full
+        // message is in the log.
+        return res.status(502).json({ error: 'download failed', code: `youtube.failed.${downloadFailureKind(downloadFailureReason)}` });
       }
 
       // Both best-effort — a tagging or metadata-lookup failure must not fail
@@ -1128,7 +1174,7 @@ function createApp(
       // completed file must still not survive, and must never reach the song
       // index or the queue.
       if (controller.signal.aborted) {
-        await cleanupPartialDownloadImpl(downloadDir, filenameStem);
+        await discardDownload();
         return;
       }
 
@@ -1138,19 +1184,19 @@ function createApp(
       reportProgress('queuing', 'active');
       const record = await buildSongRecord(effectiveMediaDir, outPath, probe);
       if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
-      songIndex.setSongs([...songIndex.getAll(), record]);
+      songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== record.id), record]);
       const queueItem = queue.add(record.id, addedBy, avatar, deviceId, settings.getState().queueOrderMode);
       // Best-effort, same as every other persistence write in this app — a
       // failure to record it just means this exact video could show up in a
       // future search again, not a failed download.
-      await downloadedVideos.add(videoId).catch((err) => log.warn('Failed to record downloaded YouTube video id:', err.message));
+      await downloadedVideos.add(videoId, record.id).catch((err) => log.warn('Failed to record downloaded YouTube video id:', err.message));
       reportProgress('queuing', 'done');
       // Surfaced to the frontend so a guest/admin sees *why* an artist/title
       // guess wasn't enriched further, instead of a silently plain-looking
       // result indistinguishable from a real MusicBrainz/Yandex miss vs this
       // app just not trying — see docs/feedback.md's "make imported metadata
       // editable" entry for the fix-it-afterward path this points at.
-      res.status(201).json({ song: record, queueItem, metadataFound: Boolean(enrichment) });
+      res.status(201).json({ song: publicSongs([record])[0], queueItem: withOwnerKey(queueItem), metadataFound: Boolean(enrichment) });
     } catch (err) {
       if (!controller.signal.aborted) res.status(502).json({ error: err.message });
     }
@@ -1172,9 +1218,8 @@ function createApp(
   // right back. A renamed file gets a new id (ids are a hash of the path
   // relative to mediaDir, see CLAUDE.md's Song index entry) — handled the
   // same way a rescan already handles any file appearing/disappearing:
-  // replace the record wholesale and prune any queue entry pointing at the
-  // old id (Queue#pruneMissingSongs, the same call POST /api/library/rescan
-  // makes).
+  // replace the record wholesale. Queue entries, favorites and play history
+  // that point at the old id are moved to the new one.
   app.post('/api/library/downloaded-songs/:id/metadata', adminAuth.middleware(), asyncRoute(async (req, res) => {
     const song = songIndex.getById(req.params.id);
     if (!song) return res.status(404).json({ error: 'not found' });
@@ -1263,9 +1308,15 @@ function createApp(
     const record = await buildSongRecord(effectiveMediaDir, newPath, probe);
     if (lyricsResult) await lyrics.set(record.id, lyricsResult).catch((err) => log.warn(`Failed to save lyrics for ${record.id}:`, err.message));
     songIndex.setSongs([...songIndex.getAll().filter((s) => s.id !== song.id), record]);
-    queue.pruneMissingSongs(new Set(songIndex.getAll().map((s) => s.id)));
+    queue.replaceSong(song.id, record.id);
+    await Promise.all([
+      favorites.replaceSong(song.id, record.id),
+      statsLog.replaceSong(song.id, record),
+      downloadedVideos.replaceSong(song.id, record.id),
+    ]).catch((err) => log.warn(`Failed to carry over the history of ${record.title}:`, err.message));
+    jobProgress.emit('library');
     reportProgress('finishing', 'done');
-    res.json({ song: record, metadataFound: Boolean(enrichment) });
+    res.json({ song: publicSongs([record])[0], metadataFound: Boolean(enrichment) });
   }));
 
   app.get('/api/queue', (req, res) => {
@@ -1273,14 +1324,15 @@ function createApp(
   });
 
   app.post('/api/queue', (req, res) => {
-    // addedBy/avatar/deviceId are all optional — no guest-identity feature
-    // exists yet (see CLAUDE.md/docs/feedback.md 1.1), so a request with none
-    // of them is still a perfectly valid queue add, not a validation error.
-    // deviceId (see public/app.js's getDeviceId()) is only used for stats
-    // attribution (src/statsLog.js), not displayed anywhere.
-    const { songId, addedBy, avatar, deviceId } = req.body || {};
+    const { songId } = req.body || {};
     if (!songId) return res.status(400).json({ error: 'songId is required' });
-    res.status(201).json(queue.add(songId, addedBy, avatar, deviceId, settings.getState().queueOrderMode));
+    if (!songIndex.getById(songId)) return res.status(404).json({ error: 'this song is not in the library' });
+    const { addedBy, avatar, deviceId } = singerFromRequest(req.body);
+    res.status(201).json(withOwnerKey(queue.add(songId, addedBy, avatar, deviceId, settings.getState().queueOrderMode)));
+  });
+
+  app.get('/api/queue/owner-key', (req, res) => {
+    res.json({ ownerKey: ownerKey(singerFromRequest(req.query).deviceId) });
   });
 
   // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md 1.1):
@@ -1307,7 +1359,7 @@ function createApp(
     const { orderedIds } = req.body || {};
     if (!Array.isArray(orderedIds)) return res.status(400).json({ error: 'orderedIds must be an array' });
     try {
-      res.json(queue.reorder(orderedIds));
+      res.json(queue.reorder(orderedIds).map(withOwnerKey));
     } catch (err) {
       if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
       throw err;
@@ -1341,13 +1393,24 @@ function attachWebSocketServer(
   // instead of waiting out the real 15s cadence.
   { heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS } = {},
 ) {
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({ server, verifyClient: ({ req }) => isSameOrigin(req) });
 
   const broadcast = (payload) => {
     const message = JSON.stringify(payload);
     for (const client of wss.clients) {
       if (client.readyState === client.OPEN) client.send(message);
     }
+  };
+
+  // Where the current song really is, asked from mpv. Clients count on from there
+  // themselves, so this only has to correct them now and then. Counting alone
+  // would go wrong: a phone's clock can be off, and it can't know about pauses
+  // from before the page was opened.
+  const sendPosition = async (client) => {
+    const payload = { type: 'position', position: await orchestrator.getPosition() };
+    if (payload.position === null) return;
+    if (!client) broadcast(payload);
+    else if (client.readyState === client.OPEN) client.send(JSON.stringify(payload));
   };
 
   // Reads queue.snapshot() fresh instead of trusting the emitted argument —
@@ -1369,12 +1432,14 @@ function attachWebSocketServer(
   queue.on('change', () => broadcast({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
   playback.on('change', (state) => broadcast({ type: 'playback', ...state }));
   settings.on('change', (state) => broadcast({ type: 'settings', ...state }));
-  orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...state }));
+  orchestrator.on('change', (state) => broadcast({ type: 'nowPlaying', ...publicPlaybackState(state) }));
   // Ephemeral, per-request signal (no persistent "model" to emit a change on)
   // — routes in createApp() emit on this shared EventEmitter instead of
   // calling broadcast() directly, since broadcast() is private to this
   // closure. See docs/superpowers/specs/2026-09-20-lyrics-design.md.
   jobProgress.on('progress', (payload) => broadcast({ type: 'jobProgress', ...payload }));
+  // The library was rescanned or a song was renamed: lists already shown are out of date.
+  jobProgress.on('library', () => broadcast({ type: 'library' }));
 
   // Real open-connection count, feeding the idle overlay's "N connected"
   // line (see PlaybackOrchestrator#setConnectedCount /
@@ -1407,7 +1472,8 @@ function attachWebSocketServer(
     ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
     ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
     ws.send(JSON.stringify({ type: 'settings', ...settings.getState() }));
-    ws.send(JSON.stringify({ type: 'nowPlaying', ...orchestrator.getState() }));
+    ws.send(JSON.stringify({ type: 'nowPlaying', ...publicPlaybackState(orchestrator.getState()) }));
+    sendPosition(ws);
     notifyConnectedCount();
     ws.on('close', notifyConnectedCount);
   });
@@ -1429,6 +1495,7 @@ function attachWebSocketServer(
       client.ping();
     }
     broadcast({ type: 'heartbeat', t: Date.now() });
+    sendPosition();
   }, heartbeatIntervalMs);
   heartbeatTimer.unref();
   server.on('close', () => clearInterval(heartbeatTimer));
@@ -1693,16 +1760,8 @@ async function main() {
   // previously nothing ever persisted them (see CLAUDE.md's Settings entry).
   const persistedSettings = await loadPersistedSettings();
   const settings = new Settings({ ...config.defaultSettings, ...persistedSettings });
-  // Chained rather than fired independently per change: two 'change' events
-  // in quick succession (e.g. a preset applying several keys right after a
-  // manual edit) would otherwise race two concurrent writes to the same
-  // file with no guarantee the temporally later state wins on disk.
-  // Chaining off the previous save forces write order to match change order.
-  let settingsSaveChain = Promise.resolve();
   settings.on('change', (state) => {
-    settingsSaveChain = settingsSaveChain
-      .then(() => savePersistedSettings(state))
-      .catch((err) => log.warn('Failed to persist settings:', err.message));
+    savePersistedSettings(state).catch((err) => log.warn('Failed to persist settings:', err.message));
   });
   const modePresets = await CustomModePresets.load();
   const downloadedVideos = await DownloadedVideoIds.load();
@@ -1801,6 +1860,17 @@ async function main() {
   const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress);
 
   scanStatus.writeStatus({ phase: 'Starting web server...', progress: BOOT_PROGRESS.mpvEnd });
+  // On wss, not server: ws passes the server's errors on and throws if nobody listens there.
+  wss.on('error', async (err) => {
+    const message = err.code === 'EADDRINUSE'
+      ? `Port ${PORT} is already in use. Is the app already running?`
+      : `The web server could not start: ${err.message}`;
+    log.error(message);
+    scanStatus.writeStatus({ phase: message, finished: true, error: message });
+    await stopMpv();
+    await idleOverlay?.close();
+    process.exit(1);
+  });
   server.listen(PORT, () => {
     console.log(`karaoke server listening on http://localhost:${PORT}`);
     console.log(`Admin PIN: ${hostInfo.pin}${hostInfo.url ? ` — join/host display: ${hostInfo.url}` : ''}`);
