@@ -27,10 +27,10 @@ const FONT_FACES = `
 // separate render pipeline from the webapp's own CSS.
 const COLORS = {
   accent: '#7c5cff',
+  name: '#cfc4ff', // the accent, lightened: plain #7c5cff is too dark to read on the TV
   ok: '#3ddc84',
   text: '#f4f2fa',
-  textDim: '#a9a5bd',
-  textFaint: '#6c6880',
+  textDim: '#d0cddd', // at least 4.5 to 1 on the brightest part of the background video
 };
 
 function escapeHtml(str) {
@@ -86,14 +86,17 @@ function panelHeightCapStyle(qr = {}) {
   const panelTop = 140; // must match .panel{top} below
   const gap = 24;
   const maxHeight = qrCaptionTop(layout.app, layout) - panelTop - gap;
-  return `.panel{ max-height:${maxHeight}px; overflow:hidden; }`;
+  // The limits on name, title and artist keep "up next" inside that height.
+  return `.panel{ max-height:${maxHeight}px; overflow:hidden; }
+    .headline .who, .subline{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .headline .song{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }`;
 }
 
 // Caps the right-side "coming up" list (see renderRichOverlayHtml's
 // `.side-panel`, added so the panel's own next-up headline no longer has to
 // share space with the rest of the queue).
 // It shares the QR column's own x-range in the single-QR layout (the QR sits
-// vertically centered there — see QR_COLUMN_X below), so unlike
+// low in it — see QR_COLUMN_X below), so unlike
 // panelHeightCapStyle above (which only ever worries about a dual-QR's
 // bottom-left corner), this list needs a height cap in EVERY qr
 // configuration: whichever single QR is present sits right in this same
@@ -150,17 +153,17 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:${COLORS.textDim}; display:flex; align-items:center; gap:10px; }
     .pill{ position:absolute; top:40px; right:96px; display:flex; align-items:center; gap:10px; background:rgba(27,30,38,.72); border:1px solid rgba(255,255,255,.09); padding:10px 20px; border-radius:999px; font-size:18px; color:${COLORS.textDim}; }
     .dot{ width:10px; height:10px; border-radius:50%; background:${COLORS.ok}; }
-    .eyebrow{ margin:0 0 6px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.accent}; }
+    .eyebrow{ margin:0 0 6px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.text}; }
     .headline{ margin:0; font-family:'Unbounded',sans-serif; font-weight:800; font-size:64px; line-height:1.05; color:${COLORS.text}; }
-    .headline .who{ color:${COLORS.accent}; }
+    .headline .who{ display:block; color:${COLORS.name}; }
     .subline{ margin:8px 0 0; font-family:'Unbounded',sans-serif; font-weight:500; font-size:28px; color:${COLORS.textDim}; }
     .side-panel{ position:absolute; top:140px; right:96px; width:520px; }
-    .side-label{ margin:0 0 14px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.accent}; }
+    .side-label{ margin:0 0 14px; font-family:'Space Mono',monospace; font-weight:700; font-size:20px; letter-spacing:.18em; text-transform:uppercase; color:${COLORS.text}; }
     .queue{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:12px; }
-    .queue li{ display:flex; align-items:baseline; gap:16px; font-size:20px; color:${COLORS.textDim}; }
-    .queue .pos{ font-family:'Space Mono',monospace; font-size:16px; color:${COLORS.textFaint}; width:28px; flex-shrink:0; }
-    .queue .who{ font-weight:700; color:${COLORS.text}; }
-    .queue .what{ color:${COLORS.textFaint}; }
+    .queue li{ display:flex; align-items:baseline; gap:16px; font-size:24px; color:${COLORS.textDim}; white-space:nowrap; }
+    .queue .pos{ font-family:'Space Mono',monospace; font-size:16px; color:${COLORS.textDim}; width:28px; flex-shrink:0; }
+    .queue .who{ font-weight:700; color:${COLORS.text}; max-width:200px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; }
+    .queue .what{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
     .empty{ font-family:'Unbounded',sans-serif; font-weight:600; font-size:34px; color:${COLORS.textDim}; }
     ${panelHeightCapStyle(qr)}
     ${sideListHeightCapStyle(qr)}
@@ -186,7 +189,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
   // right side of the screen to itself instead of fighting the headline for
   // vertical space.
   const [next, ...rest] = upcoming;
-  const nextWho = next.addedBy ? `<span class="who">${escapeHtml(next.addedBy)}</span><br>` : '';
+  const nextWho = next.addedBy ? `<span class="who">${escapeHtml(next.addedBy)}</span>` : '';
   const restHtml = rest
     .map(
       (item, i) => `<li><span class="pos">${String(i + 2).padStart(2, '0')}</span>${
@@ -200,7 +203,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     `<div class="panel">
       ${kicker}
       <p class="eyebrow" style="margin-top:24px;">Up next</p>
-      <h1 class="headline">${nextWho}${escapeHtml(next.title)}</h1>
+      <h1 class="headline">${nextWho}<span class="song">${escapeHtml(next.title)}</span></h1>
       ${next.artist ? `<p class="subline">${escapeHtml(next.artist)}</p>` : ''}
     </div>${sidePanel}${pill}${qrCaptions}`,
     style,
@@ -214,13 +217,13 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
 // row depending on whether that field happens to be populated).
 function renderMinimalOverlayHtml({ connectedCount, upcoming, qr }) {
   const style = `
-    .label{ font-family:'Space Mono',monospace; font-weight:700; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:${COLORS.textFaint}; }
+    .label{ font-family:'Space Mono',monospace; font-weight:700; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:${COLORS.textDim}; }
     .list{ list-style:none; margin:16px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
-    .list li{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.text}; }
-    .list li .artist{ color:${COLORS.textFaint}; font-size:20px; }
+    .list li{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.text}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .list li .artist{ color:${COLORS.textDim}; font-size:20px; }
     .list li:first-child{ font-size:34px; font-weight:700; }
-    .count{ position:absolute; top:40px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textFaint}; }
-    .empty{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.textFaint}; }
+    .count{ position:absolute; top:40px; right:96px; font-family:'Space Mono',monospace; font-size:18px; color:${COLORS.textDim}; }
+    .empty{ font-family:'Manrope',sans-serif; font-size:26px; color:${COLORS.textDim}; }
     ${panelHeightCapStyle(qr)}
   `;
 

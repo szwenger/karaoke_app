@@ -1,5 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const QRCode = require('qrcode');
 const {
   renderRichOverlayHtml,
@@ -286,6 +290,45 @@ test('renderPlaybackJoinQrHtml\'s join badge actually decodes back to the join U
     const result = jsQR(new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.length), png.width, png.height);
     assert.ok(result, 'a real QR decoder could not read the rendered join badge at all — the center logo is too large again');
     assert.equal(result.data, url);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('every queue row stays fully visible in every QR layout, even with long titles and names', async (t) => {
+  let browser;
+  try {
+    browser = await require('playwright').chromium.launch();
+  } catch (err) {
+    t.skip(`could not launch headless Chromium (${err.message})`);
+    return;
+  }
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'karaoke-idle-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'page.html'); // a real file, so the local fonts load
+    const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    const long = { title: 'I Would Do Anything for Love (But I Won\'t Do That) (Extended Version)', artist: 'Meat Loaf feat. Lorraine Crosby', addedBy: 'Maximiliane Alexandra' };
+    for (const upcoming of [Array(6).fill(long), Array(6).fill({ ...long, artist: 'Queen', title: 'Innuendo' })]) {
+      for (const [hasAppQr, hasWifiQr] of [[true, false], [false, true], [true, true]]) {
+        for (const render of [renderRichOverlayHtml, renderMinimalOverlayHtml]) {
+          fs.writeFileSync(file, render({ connectedCount: 3, upcoming, qr: { hasAppQr, hasWifiQr, ssid: 'Party' } }));
+          await page.goto(pathToFileURL(file).href);
+          await page.evaluate(() => document.fonts.ready);
+          const cut = await page.evaluate(() => {
+            const captionTop = Math.min(...[...document.querySelectorAll('.qr-caption')].map((c) => c.getBoundingClientRect().top));
+            return [...document.querySelectorAll('li, .headline, .subline')]
+              .filter((el) => {
+                const bottom = el.getBoundingClientRect().bottom;
+                const panel = el.closest('.panel, .side-panel');
+                return bottom > panel.getBoundingClientRect().bottom + 1 || (panel.matches('.side-panel') && bottom > captionTop);
+              })
+              .map((el) => el.textContent);
+          });
+          assert.deepEqual(cut, [], `${render.name} app=${hasAppQr} wifi=${hasWifiQr}`);
+        }
+      }
+    }
   } finally {
     await browser.close();
   }

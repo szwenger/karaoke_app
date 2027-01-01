@@ -132,7 +132,7 @@ few rows in, since the headline/subline left little vertical room. Moved to its 
 of fighting the headline for space. Height-capped the same way the left panel already caps
 itself against a dual-QR's bottom-left corner (`sideListHeightCapStyle`, mirroring
 `panelHeightCapStyle`) — but unlike that one, this cap applies in *every* QR configuration,
-not just dual-QR: a single QR sits vertically centered in this same right-hand column, so the
+not just dual-QR: a single QR sits low in this same right-hand column, so the
 list needs clearance from it regardless. Minimal template intentionally left alone (still one
 flat, `slice(0, 5)`-capped list) — it's meant to stay the plain, no-decoration option.
 
