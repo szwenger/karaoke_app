@@ -1,9 +1,12 @@
 package io.github.szwenger.karaoke;
 
+import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,11 +43,11 @@ final class ServerFinder {
     /** "address:port" of the first one that answers, or null. Takes a few seconds. */
     String search() {
         AtomicReference<String> found = new AtomicReference<>();
-        ExecutorService pool = Executors.newFixedThreadPool(32);
+        ExecutorService pool = Executors.newFixedThreadPool(64);
         for (String host : neighbours()) {
             pool.execute(() -> {
                 String address = host + ":" + PORT;
-                if (found.get() == null && isServer(address)) found.compareAndSet(null, address);
+                if (found.get() == null && isOpen(host) && isServer(address)) found.compareAndSet(null, address);
             });
         }
         pool.shutdown();
@@ -55,6 +58,16 @@ final class ServerFinder {
         }
         pool.shutdownNow();
         return found.get();
+    }
+
+    /** Much cheaper than a whole request, which takes a stick 12 seconds for all addresses. */
+    private static boolean isOpen(String host) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, PORT), 700);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** The 254 addresses around this TV's own, which is the whole network in nearly every home. */

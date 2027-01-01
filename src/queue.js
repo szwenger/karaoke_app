@@ -63,6 +63,12 @@ class Queue extends EventEmitter {
     return insertIndex;
   }
 
+  // Puts back what src/queuePersistence.js saved before a restart.
+  restore(items) {
+    this.#items = [...items];
+    this.#emitChange();
+  }
+
   // Read-only lookup by id — used by the "remove my own song" permission
   // check (see src/server.js's DELETE /api/queue/:id), which needs to see an
   // item's deviceId before deciding whether to bypass the admin gate.

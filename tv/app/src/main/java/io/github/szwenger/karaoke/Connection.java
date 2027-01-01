@@ -61,6 +61,27 @@ final class Connection {
         if (connected) socket.send(message.toString());
     }
 
+    /** Takes playback back from another TV. */
+    void takeOver() {
+        send(json("type", "hello", "id", id, "resume", false));
+    }
+
+    /** Uses an address somebody typed in. wrong runs if no karaoke server answers there. */
+    void useAddress(String typed, Runnable wrong) {
+        String host = typed.trim().replaceFirst("^https?://", "").replaceFirst("/.*$", "");
+        String address = host.contains(":") ? host : host + ":" + ServerFinder.PORT;
+        int mine = session;
+        new Thread(() -> {
+            boolean ok = finder.isServer(address);
+            ui.post(() -> {
+                if (mine != session) return;
+                if (!ok) { wrong.run(); return; }
+                prefs.edit().putString("server", address).apply();
+                start();
+            });
+        }).start();
+    }
+
     private void connect(int mine) {
         new Thread(() -> {
             String address = prefs.getString("server", null);
