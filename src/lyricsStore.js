@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
 const { paths } = require('./paths');
+const { writeJsonAtomic } = require('./atomicWrite');
 
 // { [songId]: { lyrics: string, source: 'lrclib' | 'akkordov' | 'mychords' | 'amdm', fetchedAt: number } }
 // Same load-at-boot/save-on-every-change, /data (not disposable) convention
@@ -19,15 +20,12 @@ async function loadLyrics(lyricsPath = DEFAULT_LYRICS_PATH) {
 }
 
 async function saveLyrics(lyrics, lyricsPath = DEFAULT_LYRICS_PATH) {
-  await fs.mkdir(path.dirname(lyricsPath), { recursive: true });
-  await fs.writeFile(lyricsPath, JSON.stringify(lyrics, null, 2), 'utf8');
+  await writeJsonAtomic(lyricsPath, lyrics);
 }
 
 class LyricsStore {
   #lyrics;
   #path;
-
-  #writeChain = Promise.resolve();
 
   constructor(lyrics = {}, lyricsPath = DEFAULT_LYRICS_PATH) {
     this.#lyrics = lyrics;
@@ -48,16 +46,7 @@ class LyricsStore {
 
   async set(songId, { lyrics, source }) {
     this.#lyrics = { ...this.#lyrics, [songId]: { lyrics, source, fetchedAt: Date.now() } };
-    // Chained, not fire-and-forget (same convention as StatsLog/settings
-    // persistence) — two concurrent set()s (e.g. two overlapping downloads)
-    // each write a full-snapshot JSON.stringify of #lyrics, and unchained
-    // writes can resolve out of order: a slower write started from an
-    // earlier snapshot can finish last and silently overwrite a newer one
-    // on disk, permanently losing an entry that's still fine in memory
-    // until the next restart reloads from disk.
-    const snapshot = this.#lyrics;
-    this.#writeChain = this.#writeChain.then(() => saveLyrics(snapshot, this.#path));
-    await this.#writeChain;
+    await saveLyrics(this.#lyrics, this.#path);
   }
 }
 

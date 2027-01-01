@@ -40,7 +40,7 @@ async function startServer({ queue, songIndex, playback, adminAuth, hostInfo, se
   // through one (e.g. POST /api/settings, routed through createApp's
   // instance) would never reach the other's WS broadcast listener. Share
   // explicitly instead of relying on each function's own default.
-  const sharedSongIndex = songIndex ?? new SongIndex();
+  const sharedSongIndex = songIndex ?? new SongIndex([{ id: 'song-a', title: 'Song A', artist: 'Artist A' }, { id: 'song-b', title: 'Song B', artist: 'Artist B' }]);
   const sharedPlayback = playback ?? new PlaybackController(null);
   const sharedSettings = settings ?? new Settings();
   const sharedOrchestrator = orchestrator ?? new PlaybackOrchestrator(null, queue, sharedSongIndex, sharedSettings);
@@ -326,10 +326,10 @@ test('POST /api/queue adds an item, GET reflects it', async () => {
 
 test('GET /api/queue resolves each item to its song title/artist, not just the raw songId', async () => {
   const songIndex = new SongIndex([{ id: 'song-a', title: 'Bohemian Rhapsody', artist: 'Queen' }]);
-  const { server, baseUrl } = await startServer({ songIndex });
+  const { server, baseUrl, queue } = await startServer({ songIndex });
   try {
     await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a' });
-    await request(baseUrl, 'POST', '/api/queue', { songId: 'song-not-in-index' });
+    queue.add('song-not-in-index');
 
     const snapshot = (await request(baseUrl, 'GET', '/api/queue')).json();
     assert.equal(snapshot[0].title, 'Bohemian Rhapsody');
@@ -416,7 +416,7 @@ test('WebSocket clients get the initial queue and playback snapshots, then live 
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
-      showAdminPinInQrModal: true,
+      showAdminPinInQrModal: false,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -490,7 +490,7 @@ test('WebSocket clients receive live settings broadcasts', async () => {
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
-      showAdminPinInQrModal: true,
+      showAdminPinInQrModal: false,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -1062,7 +1062,7 @@ test('an admin can restrict queue reorder/remove to admins only via POST /api/se
       showModeSelector: false,
       confirmDuplicateQueueAdd: false,
       allowHideThumbnailsToggle: false,
-      showAdminPinInQrModal: true,
+      showAdminPinInQrModal: false,
       logServerStats: true,
       showPartyStats: false,
       showRecommendations: false,
@@ -1445,11 +1445,14 @@ test('GET /api/songs/recommendations always returns random, and hot/bestOfAllTim
   }
 });
 
-test('GET /api/admin/display-info is public and returns the PIN', async () => {
+test('GET /api/admin/display-info is public and returns the PIN only when showAdminPinInQrModal is on', async () => {
   const adminAuth = new AdminAuth('4242');
   const hostInfo = { pin: adminAuth.getPin(), url: 'http://192.168.137.1:3000', qrDataUrl: 'data:image/png;base64,xyz' };
-  const { server, baseUrl } = await startServer({ adminAuth, hostInfo });
+  const settings = new Settings();
+  const { server, baseUrl } = await startServer({ adminAuth, hostInfo, settings });
   try {
+    assert.equal((await request(baseUrl, 'GET', '/api/admin/display-info')).json().pin, null); // off by default
+    settings.update({ showAdminPinInQrModal: true });
     const res = await request(baseUrl, 'GET', '/api/admin/display-info');
     assert.equal(res.status, 200);
     assert.deepEqual(res.json(), hostInfo);
@@ -1536,7 +1539,7 @@ test('GET /api/youtube/search filters out videos already downloaded through this
     ],
     checkYtDlpAvailable: async () => true,
   };
-  const downloadedVideos = new DownloadedVideoIds(['already-downloaded']);
+  const downloadedVideos = new DownloadedVideoIds({ 'already-downloaded': null });
   const { server, baseUrl } = await startServer({ youtubeDeps, downloadedVideos });
   try {
     const res = await request(baseUrl, 'GET', '/api/youtube/search?q=x');
@@ -1550,7 +1553,7 @@ test('POST /api/youtube/download records the video id, so a later search filters
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-archive-'));
   try {
     const idsPath = path.join(dir, 'ids.json');
-    const downloadedVideos = new DownloadedVideoIds([], idsPath);
+    const downloadedVideos = new DownloadedVideoIds({}, idsPath);
     const youtubeDeps = {
       mediaDir: dir,
       searchYoutube: async () => [{ videoId: 'abc', title: 'Take on Me', channel: 'a-ha', duration: 225, thumbnailUrl: null }],
@@ -1813,16 +1816,16 @@ test('POST /api/library/downloaded-songs/:id/metadata reports metadataFound: fal
   }
 });
 
-test('POST /api/library/downloaded-songs/:id/metadata prunes a queued reference to the old id', async () => {
+test('POST /api/library/downloaded-songs/:id/metadata keeps the song queued and favorited under its new id', async () => {
   const { dir, server, baseUrl, token, song } = await downloadFixture();
   try {
     const queueRes = await request(baseUrl, 'POST', '/api/queue', { songId: song.id });
     assert.equal(queueRes.status, 201);
-
-    await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Fixed)' }, { token });
+    const edited = (await request(baseUrl, 'POST', `/api/library/downloaded-songs/${song.id}/metadata`, { artist: 'a-ha', title: 'Take On Me (Fixed)' }, { token })).json().song;
+    assert.notEqual(edited.id, song.id);
 
     const queueAfter = (await request(baseUrl, 'GET', '/api/queue')).json();
-    assert.equal(queueAfter.length, 0);
+    assert.ok(queueAfter.length > 0 && queueAfter.every((i) => i.songId === edited.id));
   } finally {
     closeServer(server);
     await fs.rm(dir, { recursive: true, force: true });
@@ -2155,12 +2158,14 @@ test('POST /api/youtube/download: on success, indexes the song immediately and a
       assert.equal(queue.snapshot()[0].songId, body.song.id);
 
       // MusicBrainz enrichment ran against the confirmed artist/title, tagging the downloaded file.
-      assert.equal(taggedPath, body.song.filePath);
+      const { filePath } = songIndex.getById(body.song.id);
+      assert.equal(taggedPath, filePath);
       assert.deepEqual(taggedWith, { artist: 'a-ha', title: 'Take on Me', album: 'Hunting High and Low', date: '1985', comment: null });
 
       // Filename comes from the sanitized confirmed artist/title, inside karaoke_app-downloads.
-      assert.ok(body.song.filePath.includes('karaoke_app-downloads'));
-      assert.ok(body.song.filePath.includes('a-ha - Take on Me'));
+      assert.ok(filePath.includes('karaoke_app-downloads'));
+      assert.ok(filePath.includes('a-ha - Take on Me'));
+      assert.equal(body.song.filePath, undefined, 'guests must not see folder names of the host');
     } finally {
       closeServer(server);
     }
@@ -2775,5 +2780,80 @@ test('buildSongIndex(): with a real MEDIA_DIR, writes scan progress reaching don
     if (previousMediaDir === undefined) delete process.env.MEDIA_DIR; else process.env.MEDIA_DIR = previousMediaDir;
     await fs.rm(statusPath, { force: true });
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/queue refuses unknown songs and cuts names, avatars and ids to plain short text', async () => {
+  const { server, baseUrl, queue } = await startServer();
+  try {
+    assert.equal((await request(baseUrl, 'POST', '/api/queue', { songId: 'nope' })).status, 404);
+    await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a', addedBy: 'x'.repeat(500), avatar: '../../secret', deviceId: { a: 1 } });
+    const [item] = queue.snapshot();
+    assert.equal(item.addedBy.length, 24);
+    assert.equal(item.avatar, null);
+    assert.equal(item.deviceId, null);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('device ids never leave the server, a guest recognizes their songs by owner key', async () => {
+  const { server, baseUrl } = await startServer();
+  try {
+    const added = (await request(baseUrl, 'POST', '/api/queue', { songId: 'song-a', deviceId: 'device-123' })).json();
+    const listed = (await request(baseUrl, 'GET', '/api/queue')).json()[0];
+    const { ownerKey } = (await request(baseUrl, 'GET', '/api/queue/owner-key?deviceId=device-123')).json();
+    assert.ok(ownerKey);
+    assert.equal(added.ownerKey, ownerKey);
+    assert.equal(listed.ownerKey, ownerKey);
+    assert.doesNotMatch(JSON.stringify([added, listed]), /device-123/);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('song lists leave out file paths and raw tags; /api/songs/count counts the library', async () => {
+  const songIndex = new SongIndex([{ id: 'a', title: 'A', artist: 'X', filePath: path.join('home', 'me', 'X - A.mp4'), metadata: { secret: 1 } }]);
+  const { server, baseUrl } = await startServer({ songIndex });
+  try {
+    for (const song of [(await request(baseUrl, 'GET', '/api/songs')).json()[0], (await request(baseUrl, 'GET', '/api/songs/a')).json()]) {
+      assert.equal(song.filePath, undefined);
+      assert.equal(song.metadata, undefined);
+      assert.equal(song.fileName, 'X - A');
+    }
+    assert.deepEqual((await request(baseUrl, 'GET', '/api/songs/count')).json(), { count: 1 });
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('a downloaded song that is no longer in the library is offered again', async () => {
+  const youtubeDeps = {
+    searchYoutube: async () => [{ videoId: 'kept', title: 'K' }, { videoId: 'deleted', title: 'D' }],
+    checkYtDlpAvailable: async () => true,
+  };
+  const downloadedVideos = new DownloadedVideoIds({ kept: 'song-a', deleted: 'song-gone' });
+  const { server, baseUrl } = await startServer({ youtubeDeps, downloadedVideos });
+  try {
+    const res = await request(baseUrl, 'GET', '/api/youtube/search?q=x');
+    assert.deepEqual(res.json().results.map((r) => r.videoId), ['deleted']);
+  } finally {
+    closeServer(server);
+  }
+});
+
+test('requests from another website are refused, for the API and the WebSocket', async () => {
+  const { server, baseUrl, wsUrl } = await startServer();
+  try {
+    const res = await new Promise((resolve, reject) => {
+      http.request(`${baseUrl}/api/queue`, { method: 'POST', headers: { origin: 'http://evil.example', 'content-type': 'application/json', connection: 'close' } }, resolve).on('error', reject).end('{"songId":"song-a"}');
+    });
+    res.resume();
+    assert.equal(res.statusCode, 403);
+    const ws = new WebSocket(wsUrl, { origin: 'http://evil.example' });
+    const [err] = await once(ws, 'error');
+    assert.match(err.message, /401|403/);
+  } finally {
+    closeServer(server);
   }
 });

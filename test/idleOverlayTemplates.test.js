@@ -88,11 +88,11 @@ test('minimal template: empty queue shows a plain empty state', () => {
 test('minimal template: lists song/artist but never a singer name, even when addedBy is set', () => {
   const html = renderMinimalOverlayHtml({
     connectedCount: 2,
-    upcoming: [{ title: 'Mr. Brightside', artist: 'The Killers', addedBy: 'Simon' }],
+    upcoming: [{ title: 'Mr. Brightside', artist: 'The Killers', addedBy: 'Zaphod' }],
   });
   assert.match(html, /Mr\. Brightside/);
   assert.match(html, /The Killers/);
-  assert.doesNotMatch(html, /Simon/);
+  assert.doesNotMatch(html, /Zaphod/); // a name that can't be part of the font path in the html
   assert.match(html, /2 connected/);
 });
 

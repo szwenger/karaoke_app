@@ -69,8 +69,8 @@ test('middleware() rejects missing/invalid tokens with 401 and allows valid ones
 // should be pre-authenticated as admin, since a request over loopback can
 // only come from a process already running on that same trusted machine.
 test('middleware() bypasses the token check for loopback requests only when trustLoopback is enabled', () => {
-  function run(middleware, remoteAddress) {
-    const req = { headers: {}, socket: { remoteAddress } };
+  function run(middleware, remoteAddress, headers = {}) {
+    const req = { headers: { host: 'localhost:3000', ...headers }, socket: { remoteAddress } };
     let nextCalled = false;
     const res = { status: () => res, json: () => {} };
     middleware(req, res, () => {
@@ -91,4 +91,8 @@ test('middleware() bypasses the token check for loopback requests only when trus
   // A real LAN/hotspot phone still needs a real token, even with
   // trustLoopback on — this only ever recognizes the host machine itself.
   assert.equal(run(trustingMiddleware, '192.168.137.42'), false);
+  // Another website in the host's browser also arrives over loopback.
+  assert.equal(run(trustingMiddleware, '127.0.0.1', { origin: 'http://localhost:3000' }), true);
+  assert.equal(run(trustingMiddleware, '127.0.0.1', { origin: 'http://evil.example' }), false);
+  assert.equal(run(trustingMiddleware, '127.0.0.1', { host: 'evil.example', origin: 'http://evil.example' }), false);
 });

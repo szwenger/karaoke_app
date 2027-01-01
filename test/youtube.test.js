@@ -167,3 +167,28 @@ test('stripYoutubeNoiseSuffix strips a noise bracket even when it is not the las
     'Umbrella (Orange Version) ft. JAŸ-Z',
   );
 });
+
+test('cancelling a download leaves other songs that start with the same name alone', async () => {
+  const { cleanupPartialDownload } = require('../src/youtube');
+  const os = require('node:os');
+  const fsp = require('node:fs/promises');
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'karaoke-yt-cleanup-'));
+  try {
+    const keep = ['Artist - Hello World.mp4', 'Artist - Hello (Live).mp4'];
+    for (const name of [...keep, 'Artist - Hello.mp4', 'Artist - Hello.f137.mp4.part', 'Artist - Hello.temp.mp4']) await fsp.writeFile(path.join(dir, name), '');
+    await cleanupPartialDownload(dir, 'Artist - Hello');
+    assert.deepEqual((await fsp.readdir(dir)).sort(), keep.sort());
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('downloadFailureKind sorts yt-dlp errors', () => {
+  const { downloadFailureKind } = require('../src/youtube');
+  assert.equal(downloadFailureKind("ERROR: Sign in to confirm you're not a bot"), 'blocked');
+  assert.equal(downloadFailureKind('ERROR: Sign in to confirm your age'), 'age');
+  assert.equal(downloadFailureKind('ERROR: Video unavailable'), 'unavailable');
+  assert.equal(downloadFailureKind('<urlopen error [Errno 11001] getaddrinfo failed>'), 'offline');
+  assert.equal(downloadFailureKind('spawn yt-dlp ENOENT'), 'missing');
+  assert.equal(downloadFailureKind(null), 'other');
+});

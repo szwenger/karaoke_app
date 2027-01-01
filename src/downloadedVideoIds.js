@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
 const { paths } = require('./paths');
+const { writeJsonAtomic } = require('./atomicWrite');
 
 // Tracks every YouTube video ID this app's own download fallback has ever
 // downloaded (see src/server.js's POST /api/youtube/download) so a later
@@ -19,16 +20,16 @@ const DEFAULT_IDS_PATH = path.join(paths.dataDir, 'youtube-downloaded-ids.json')
 async function loadDownloadedVideoIds(idsPath = DEFAULT_IDS_PATH) {
   try {
     const parsed = JSON.parse(await fs.readFile(idsPath, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
+    if (Array.isArray(parsed)) return Object.fromEntries(parsed.map((id) => [id, null])); // written before song ids were kept
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch (err) {
     if (err.code !== 'ENOENT') log.warn(`Failed to read ${idsPath} — already-downloaded YouTube videos may be re-offered in search:`, err.message);
-    return []; // missing/corrupt file — first boot, or hand-edited away — start empty
+    return {}; // missing/corrupt file — first boot, or hand-edited away — start empty
   }
 }
 
 async function saveDownloadedVideoIds(ids, idsPath = DEFAULT_IDS_PATH) {
-  await fs.mkdir(path.dirname(idsPath), { recursive: true });
-  await fs.writeFile(idsPath, JSON.stringify(ids, null, 2), 'utf8');
+  await writeJsonAtomic(idsPath, ids);
 }
 
 // Same in-memory-plus-fs-backing shape as src/modePresets.js's
@@ -38,8 +39,9 @@ class DownloadedVideoIds {
   #ids;
   #path;
 
-  constructor(ids = [], idsPath = DEFAULT_IDS_PATH) {
-    this.#ids = new Set(ids);
+  // { [videoId]: id of the song it became, or null if that wasn't recorded }
+  constructor(ids = {}, idsPath = DEFAULT_IDS_PATH) {
+    this.#ids = { ...ids };
     this.#path = idsPath;
   }
 
@@ -48,13 +50,23 @@ class DownloadedVideoIds {
   }
 
   has(videoId) {
-    return this.#ids.has(videoId);
+    return Object.hasOwn(this.#ids, videoId);
   }
 
-  async add(videoId) {
-    if (this.#ids.has(videoId)) return;
-    this.#ids.add(videoId);
-    await saveDownloadedVideoIds([...this.#ids], this.#path);
+  songId(videoId) {
+    return this.has(videoId) ? this.#ids[videoId] : null;
+  }
+
+  async add(videoId, songId = null) {
+    if (this.has(videoId) && this.#ids[videoId] === songId) return;
+    this.#ids[videoId] = songId;
+    await saveDownloadedVideoIds(this.#ids, this.#path);
+  }
+
+  // A song whose file was renamed has a new id.
+  async replaceSong(oldId, newId) {
+    const videoId = Object.keys(this.#ids).find((id) => this.#ids[id] === oldId);
+    if (videoId) await this.add(videoId, newId);
   }
 }
 

@@ -97,3 +97,15 @@ test('Favorites.load() seeds from an existing file', async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a renamed song stays a favorite with its original date', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-favorites-rename-'));
+  try {
+    const favoritesPath = path.join(dir, 'favorites.json');
+    const store = new Favorites({ old: 100 }, favoritesPath);
+    await store.replaceSong('old', 'new');
+    assert.deepEqual(await loadFavorites(favoritesPath), { new: 100 });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

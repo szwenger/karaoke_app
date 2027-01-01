@@ -266,8 +266,8 @@ The older `channelFilenameOrder` key still works.
 ## Admin controls and security
 
 There are no user accounts. A random 4-digit PIN is generated at every start. You can read it
-from the tray menu, the console or the join QR dialog. The control center on the host computer
-is signed in automatically.
+from the tray menu or the console. The join QR dialog can show it too, if you turn that on in the
+settings. The control center on the host computer is signed in automatically.
 
 > **Important:** The PIN is a courtesy gate for people already in the room, not real access
 > control. The app uses plain HTTP and is designed for a private network or hotspot. Do not

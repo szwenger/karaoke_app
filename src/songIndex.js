@@ -335,8 +335,15 @@ async function scanMediaFolder(
   return songs.filter((song) => song !== null);
 }
 
+// Lowercase words without accents or punctuation, for matching "oasis wonderwall"
+// across the separate artist and title fields.
+function toWords(text) {
+  return String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
 class SongIndex {
   #songs = [];
+  #words = []; // per song, same order as #songs: { plain, translit }
   #fuse;
   #fuseWithTranslit;
   #catalog = { artists: [], songsByKey: new Map() };
@@ -358,6 +365,10 @@ class SongIndex {
       titleTranslit: cyrillicToLatin(song.title),
       artistTranslit: cyrillicToLatin(song.artist),
     }));
+    this.#words = this.#songs.map((song) => {
+      const plain = toWords(`${song.artist ?? ''} ${song.title ?? ''}`).join(' ');
+      return { plain, translit: `${plain} ${toWords(`${song.artistTranslit ?? ''} ${song.titleTranslit ?? ''}`).join(' ')}` };
+    });
     this.#fuse = new Fuse(this.#songs, { keys: ['title', 'artist'], threshold: 0.35 });
     this.#fuseWithTranslit = new Fuse(this.#songs, { keys: ['title', 'artist', 'titleTranslit', 'artistTranslit'], threshold: 0.35 });
     // Artist catalogue (src/artistCatalog.js) — rebuilt with everything else
@@ -386,9 +397,21 @@ class SongIndex {
   // default) lets a Latin-letter query like "Lazarev" fuzzy-match a Cyrillic
   // title/artist ("Лазарев") via the precomputed translit fields above.
   search(query, useTranslit = true) {
-    if (!query || !query.trim()) return this.#songs;
+    if (typeof query !== 'string' || !query.trim()) return this.#songs;
     const fuse = useTranslit ? this.#fuseWithTranslit : this.#fuse;
-    return fuse.search(query).map((result) => result.item);
+    const fuzzy = fuse.search(query).map((result) => result.item);
+    // Fuse compares the whole query with one field at a time, so it can't find
+    // "artist title" on its own. Songs containing every word come from here.
+    const words = toWords(query);
+    const field = useTranslit ? 'translit' : 'plain';
+    const exact = new Set(words.length ? this.#songs.filter((_, i) => words.every((w) => this.#words[i][field].includes(w))) : []);
+    if (words.length > 1 && !exact.size && !fuzzy.length) {
+      // A typo in an "artist title" query: every word has to match some field.
+      const matches = words.map((w) => new Set(fuse.search(w).map((result) => result.item)));
+      return [...matches[0]].filter((song) => matches.every((m) => m.has(song)));
+    }
+    if (words.length < 2) return [...new Set([...fuzzy, ...exact])];
+    return [...new Set([...fuzzy.filter((s) => exact.has(s)), ...exact, ...fuzzy])];
   }
 }
 

@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { log } = require('./log');
 const { paths } = require('./paths');
+const { writeJsonAtomic } = require('./atomicWrite');
 
 // User-created mode presets — saved via the "Save current as new mode"
 // action in the Modes modal (public/app.js), distinct from the hardcoded
@@ -21,8 +22,7 @@ async function loadCustomPresets(presetsPath = DEFAULT_PRESETS_PATH) {
 }
 
 async function saveCustomPresets(presets, presetsPath = DEFAULT_PRESETS_PATH) {
-  await fs.mkdir(path.dirname(presetsPath), { recursive: true });
-  await fs.writeFile(presetsPath, JSON.stringify(presets, null, 2), 'utf8');
+  await writeJsonAtomic(presetsPath, presets);
 }
 
 // Slugifies the name for a stable, readable id and de-dupes against existing

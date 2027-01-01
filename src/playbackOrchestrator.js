@@ -260,6 +260,14 @@ class PlaybackOrchestrator extends EventEmitter {
     return { nowPlaying: this.#nowPlaying, paused: this.#paused, volume: this.#userVolume, muted: this.#userMuted };
   }
 
+  // Seconds into the current song, or null when nothing plays or mpv can't say.
+  async getPosition() {
+    const song = this.#nowPlaying;
+    if (!song || !this.#mpv?.getProperty) return null;
+    const position = await this.#mpv.getProperty('time-pos').catch(() => null);
+    return song === this.#nowPlaying && typeof position === 'number' ? position : null;
+  }
+
   // Applies immediately regardless of what's currently loaded — unlike
   // setPaused() above, there's no "disabled while idle" case: a volume/mute
   // change should be heard right away whether a real song, an intermission,
@@ -407,6 +415,11 @@ class PlaybackOrchestrator extends EventEmitter {
   // screen's normal empty-queue/auto-advance-off behavior.
   async #startIntermission(seconds) {
     const generation = ++this.#intermissionGeneration;
+    const endsAt = Date.now() + seconds * 1000;
+    // Set before the first await: #tryAdvance() checks it, and a queue change
+    // while the idle screen was still loading used to start the next song and
+    // then fade it to silence.
+    this.#intermissionTimer = setTimeout(() => this.#endIntermission(generation), seconds * 1000);
     await this.#refreshIdleScreen();
     if (generation !== this.#intermissionGeneration) return; // cancelled while the loadfile was in flight
 
@@ -424,15 +437,13 @@ class PlaybackOrchestrator extends EventEmitter {
       this.#fadeVolume(0, this.#userVolume, fadeMs, generation); // fire-and-forget fade in
       setTimeout(() => {
         if (generation === this.#intermissionGeneration) this.#fadeVolume(this.#userVolume, 0, fadeMs, generation);
-      }, seconds * 1000 - fadeMs);
+      }, endsAt - fadeMs - Date.now());
     }
-
-    this.#intermissionTimer = setTimeout(() => this.#endIntermission(generation), seconds * 1000);
   }
 
   #endIntermission(generation) {
     if (generation !== this.#intermissionGeneration) return; // superseded by a skip/cancel
-    this.#intermissionTimer = null;
+    this.#cancelIntermission(); // also stops a fade that runs a moment too long
     this.#tryAdvance();
   }
 
