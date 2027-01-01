@@ -6,6 +6,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish_test_image:
+        description: 'Publish the container image as "edge", to try it on a server'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -117,8 +122,33 @@ jobs:
         env:
           CI: 'true'
 
+  container:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t "$IMAGE:build" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
+      - run: scripts/packaging/test-container.sh "$IMAGE:build"
+      - name: Publish the image
+        if: github.ref_type == 'tag' || inputs.publish_test_image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ github.ref_type == 'tag' && format('{0} latest', github.ref_name) || 'edge' }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in $TAGS; do
+            docker tag "$IMAGE:build" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+
   release:
-    needs: [smoke, smoke-windows]
+    needs: [smoke, smoke-windows, container]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
