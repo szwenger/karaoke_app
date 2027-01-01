@@ -4170,7 +4170,40 @@ body.np-fs-open {
 
 /* ---- Host setup (song folder, Wi-Fi) and the update banner ---- */
 #host-setup {
-  margin-bottom: 1.1rem;
+  margin-top: 1.1rem;
+}
+
+#host-setup-open {
+  flex-wrap: nowrap;
+}
+
+.host-setup-problem {
+  color: var(--danger);
+}
+
+.modal.host-setup-window {
+  max-width: 36rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  text-align: left;
+}
+
+.confirm-explained .modal {
+  max-width: 25rem;
+  text-align: left;
+}
+
+.confirm-explained .modal-subtitle {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.confirm-modal-detail {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .host-setup-path {
@@ -4213,9 +4246,54 @@ body.np-fs-open {
   background: var(--surface);
 }
 
-.wifi-form .modal-button {
-  width: 100%;
+.wifi-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  column-gap: 0.9rem;
+}
+
+.wifi-password-field {
+  position: relative;
+}
+
+.wifi-password-field .text-input {
+  padding-inline-end: 6.5rem;
+}
+
+#wifi-password-show {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.25rem;
+  padding-inline: 0.6rem;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.wifi-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
   margin-top: 0.8rem;
+}
+
+#wifi-clear {
+  flex-shrink: 0;
+  margin-block: 0;
+  padding-inline: 0;
+}
+
+#wifi-clear[hidden] {
+  display: none;
+}
+
+#wifi-save {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline: 2rem;
 }
 
 /* A plain card, not the accent pill: white on the dark theme's light violet

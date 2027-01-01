@@ -422,8 +422,10 @@ function createApp(
   }));
 
   // Opens the system's folder picker on the host's screen and answers once it
-  // is closed. The client then calls POST /api/library/rescan to load the songs.
+  // is closed. Nothing changes yet, so the client can ask first when songs are
+  // waiting in the queue. Then it calls use-folder and POST /api/library/rescan.
   let pickerOpen = false;
+  let pickedFolder = null;
   app.post('/api/host/choose-folder', hostOnly, asyncRoute(async (req, res) => {
     if (pickerOpen) return res.status(409).json({ error: 'the folder window is already open' });
     pickerOpen = true;
@@ -431,16 +433,31 @@ function createApp(
       const picked = await pickFolder(mediaDir);
       if (!picked) return res.json({ cancelled: true });
       await fs.readdir(picked);
-      await saveMediaDir(picked);
-      mediaDir = picked;
-      needsScan = true;
-      res.json({ mediaDir });
+      pickedFolder = picked;
+      res.json({ mediaDir: picked });
     } catch (err) {
-      log.warn('Changing the song folder failed:', err.message);
+      log.warn('Choosing the song folder failed:', err.message);
       res.status(500).json({ error: err.message });
     } finally {
       pickerOpen = false;
     }
+  }));
+
+  // Takes no path from the client: only the folder that was just picked.
+  app.post('/api/host/use-folder', hostOnly, asyncRoute(async (req, res) => {
+    const folder = pickedFolder;
+    if (!folder) return res.status(409).json({ error: 'choose a folder first' });
+    try {
+      await fs.readdir(folder); // the drive may have been unplugged since
+      await saveMediaDir(folder);
+    } catch (err) {
+      log.warn('Changing the song folder failed:', err.message);
+      return res.status(500).json({ error: err.message });
+    }
+    pickedFolder = null;
+    mediaDir = folder;
+    needsScan = true;
+    res.json({ mediaDir });
   }));
 
   app.post('/api/host/wifi', hostOnly, asyncRoute(async (req, res) => {

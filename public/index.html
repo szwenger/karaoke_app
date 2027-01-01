@@ -228,6 +228,7 @@
   <div id="confirm-modal" class="modal-overlay" hidden>
     <div class="modal">
       <h2 id="confirm-modal-heading" data-i18n="confirm.title">Are you sure?</h2>
+      <p id="confirm-modal-detail" class="confirm-modal-detail" hidden></p>
       <p id="confirm-modal-message" class="modal-subtitle"></p>
       <input id="confirm-modal-input" type="text" class="text-input" maxlength="60" autocomplete="off" aria-labelledby="confirm-modal-message" hidden />
       <div class="modal-actions">
@@ -314,35 +315,6 @@
           <span data-i18n="settings.hideThumbnailsPersonal">Hide song thumbnails on this device</span>
           <input type="checkbox" id="hide-thumbnails-checkbox" />
         </label>
-      </div>
-
-      <!-- Song folder and Wi-Fi (src/hostSetup.js). Only the browser on the
-           host computer gets this data, so only it shows the group. -->
-      <div id="host-setup" hidden>
-        <p class="settings-eyebrow" data-i18n="hostSetup.group">This computer</p>
-        <div class="settings-group">
-          <div class="settings-row" id="song-folder-row">
-            <div class="option-copy">
-              <span data-i18n="hostSetup.songFolder">Song folder</span>
-              <span id="song-folder-path" class="option-hint host-setup-path"></span>
-              <span id="song-folder-status" class="option-hint" role="status"></span>
-              <button type="button" id="song-folder-scan" class="settings-row-value accent" data-i18n="hostSetup.loadSongs" hidden>Load songs</button>
-            </div>
-            <button type="button" id="song-folder-change" class="settings-row-value accent" data-i18n="hostSetup.change">Change…</button>
-          </div>
-          <form id="wifi-form" class="wifi-form">
-            <div class="option-copy">
-              <span data-i18n="hostSetup.wifi">Wi-Fi for guests</span>
-              <span class="option-hint" data-i18n="hostSetup.wifiHint">Shows a second QR code on the TV that connects phones to your Wi-Fi. Leave both empty to turn it off.</span>
-            </div>
-            <label class="confirm-field-label" for="wifi-ssid" data-i18n="hostSetup.wifiName">Wi-Fi name</label>
-            <input id="wifi-ssid" type="text" class="text-input" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" />
-            <label class="confirm-field-label" for="wifi-password" data-i18n="hostSetup.wifiPassword">Wi-Fi password</label>
-            <input id="wifi-password" type="text" class="text-input" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" />
-            <p id="wifi-error" class="modal-error" role="alert" hidden></p>
-            <button type="submit" id="wifi-save" class="modal-button primary" data-i18n="hostSetup.save">Save</button>
-          </form>
-        </div>
       </div>
 
       <!-- Row only shown when settings.showPersonalStats or showPartyStats is
@@ -730,7 +702,69 @@
           <input type="checkbox" id="install-banner-enabled-checkbox" />
         </label>
       </div>
+      <!-- Only the browser on the host computer gets this data (src/hostSetup.js),
+           so only it shows the row. Opens #host-setup-modal. -->
+      <div id="host-setup" class="settings-group" hidden>
+        <button type="button" class="settings-row" id="host-setup-open">
+          <span class="option-copy">
+            <span data-i18n="hostSetup.group">Setup on this computer</span>
+            <span id="host-setup-summary" class="option-hint"></span>
+            <span class="option-hint" data-i18n="hostSetup.groupHint">Song folder and guest Wi-Fi. Other devices don't see this.</span>
+          </span>
+          <span class="settings-row-value accent" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+          </span>
+        </button>
+      </div>
       <p id="app-version" class="app-version admin-only"></p>
+    </div>
+  </div>
+
+  <!-- Song folder and guest Wi-Fi, host computer only (src/hostSetup.js). -->
+  <div id="host-setup-modal" class="modal-overlay" hidden>
+    <div class="modal host-setup-window">
+      <div class="settings-sheet-head">
+        <h2 data-i18n="hostSetup.group">Setup on this computer</h2>
+        <button type="button" id="host-setup-close" class="icon-button settings-sheet-close" data-i18n-aria-label="hostSetup.close" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="settings-group">
+        <div class="settings-row" id="song-folder-row">
+          <div class="option-copy">
+            <span data-i18n="hostSetup.songFolder">Song folder</span>
+            <span id="song-folder-path" class="option-hint host-setup-path"></span>
+            <span id="song-folder-status" class="option-hint" role="status"></span>
+            <button type="button" id="song-folder-scan" class="settings-row-value accent" data-i18n="hostSetup.loadSongs" hidden>Load songs</button>
+          </div>
+          <button type="button" id="song-folder-change" class="settings-row-value accent" data-i18n="hostSetup.change">Change…</button>
+        </div>
+        <form id="wifi-form" class="wifi-form">
+          <div class="option-copy">
+            <span data-i18n="hostSetup.wifi">Wi-Fi for guests</span>
+            <span class="option-hint" data-i18n="hostSetup.wifiHint">Shows a second QR code on the TV that connects phones to your Wi-Fi.</span>
+          </div>
+          <div class="wifi-fields">
+            <div>
+              <label class="confirm-field-label" for="wifi-ssid" data-i18n="hostSetup.wifiName">Wi-Fi name</label>
+              <input id="wifi-ssid" type="text" class="text-input" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" />
+            </div>
+            <div>
+              <label class="confirm-field-label" for="wifi-password" data-i18n="hostSetup.wifiPassword">Wi-Fi password</label>
+              <div class="wifi-password-field">
+                <input id="wifi-password" type="password" class="text-input" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="64" />
+                <button type="button" id="wifi-password-show" aria-controls="wifi-password" data-i18n="hostSetup.show">Show</button>
+              </div>
+            </div>
+          </div>
+          <p id="wifi-error" class="modal-error" role="alert" hidden></p>
+          <div class="wifi-actions">
+            <button type="button" id="wifi-clear" class="settings-row-value danger" data-i18n="hostSetup.wifiClear" hidden>Clear credentials</button>
+            <span id="wifi-status" class="option-hint" role="status"></span>
+            <button type="submit" id="wifi-save" class="modal-button primary" data-i18n="hostSetup.save">Save</button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 

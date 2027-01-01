@@ -216,7 +216,8 @@ cd karaoke_app
 
 ### Song folder
 
-On the host computer, open **Settings** and choose **Change…** next to **Song folder**. By hand:
+On the host computer, open **Settings > Setup on this computer** and choose **Change…** next to
+**Song folder**. By hand:
 
 | Platform | Saved in | To change it |
 |---|---|---|

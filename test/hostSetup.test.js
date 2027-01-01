@@ -43,6 +43,7 @@ async function start(t, deps, { trustLoopback = true, songIndex = new SongIndex(
 test('setup is refused for guests, other websites and rebound host names', async (t) => {
   const guest = await start(t, {}, { trustLoopback: false });
   assert.equal((await guest.call('GET', '/api/host/setup')).status, 403);
+  assert.equal((await guest.call('POST', '/api/host/use-folder')).status, 403);
 
   const { call, port } = await start(t, { pickFolder: async () => assert.fail('the picker opened') });
   assert.equal((await call('POST', '/api/host/choose-folder', null, { origin: 'https://evil.example' })).status, 403);
@@ -56,7 +57,11 @@ test('choosing a folder saves it and the rescan reads the new one', async (t) =>
   const saved = [];
   const { call } = await start(t, { pickFolder: async () => folder, saveMediaDir: async (dir) => { saved.push(dir); }, probe: async () => null });
   assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'unset');
+  assert.equal((await call('POST', '/api/host/use-folder')).status, 409); // nothing picked yet
   assert.deepEqual((await call('POST', '/api/host/choose-folder')).body, { mediaDir: folder });
+  assert.deepEqual(saved, []); // the page may still ask about the queue
+  assert.equal((await call('GET', '/api/host/setup')).body.mediaDir, null);
+  assert.deepEqual((await call('POST', '/api/host/use-folder')).body, { mediaDir: folder });
   assert.deepEqual(saved, [folder]);
   assert.equal((await call('GET', '/api/host/setup')).body.folderStatus, 'unscanned');
   assert.equal((await call('POST', '/api/library/rescan')).body.songCount, 1);
@@ -76,6 +81,7 @@ test('songs downloaded without a song folder stay after one is chosen', async (t
   const songIndex = new SongIndex([{ id: 'dl', title: 'A', artist: 'B', filePath }, { id: 'gone', title: 'C', artist: 'D', filePath: gone }]);
   const { call } = await start(t, { pickFolder: async () => folder, saveMediaDir: async () => {} }, { songIndex });
   await call('POST', '/api/host/choose-folder');
+  await call('POST', '/api/host/use-folder');
   assert.equal((await call('POST', '/api/library/rescan')).body.songCount, 1);
   assert.deepEqual(songIndex.getAll().map((s) => s.id), ['dl']);
 });
@@ -93,6 +99,15 @@ test('a cancelled or unreadable choice changes nothing', async (t) => {
   const { call } = await start(t, { pickFolder: async () => picks.shift(), saveMediaDir: async () => assert.fail('saved') });
   assert.deepEqual((await call('POST', '/api/host/choose-folder')).body, { cancelled: true });
   assert.equal((await call('POST', '/api/host/choose-folder')).status, 500);
+  assert.equal((await call('GET', '/api/host/setup')).body.mediaDir, null);
+});
+
+test('a folder unplugged between choosing and confirming keeps the old one', async (t) => {
+  const folder = await tmpDir(t);
+  const { call } = await start(t, { pickFolder: async () => folder, saveMediaDir: async () => assert.fail('saved') });
+  await call('POST', '/api/host/choose-folder');
+  await fs.rm(folder, { recursive: true });
+  assert.equal((await call('POST', '/api/host/use-folder')).status, 500);
   assert.equal((await call('GET', '/api/host/setup')).body.mediaDir, null);
 });
 
