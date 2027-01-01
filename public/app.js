@@ -4020,6 +4020,10 @@
 
   function openSettingsSheet() {
     document.getElementById('settings-modal').hidden = false;
+    // Asked on every open: after an update, a page left open would show the old version.
+    api('GET', '/api/version').then(({ version }) => {
+      document.getElementById('app-version').textContent = `Karaoke Queue ${version}`;
+    }).catch(() => {});
     updateCurrentModeLabel();
     // Preset names need state.modes loaded — cheap/memoized, and only
     // admins ever see the row this backfills (it's inside .admin-only).
