@@ -33,7 +33,7 @@ const DEFAULT_STATE = {
   thumbnailsEnabled: true,
   thumbnailExtractionEnabled: true,
   thumbnailExtractionEnabledMemory: true,
-  showAdminPinInQrModal: true,
+  showAdminPinInQrModal: false,
   russianTransliterationSearch: true,
   showSearchResultDetails: false,
   showSearchResultChannel: true,

@@ -502,3 +502,13 @@ test('SongIndex.search(query, false) skips transliteration matching', () => {
   const index = new SongIndex([{ id: '1', title: 'Я не робот', artist: 'Лазарев' }]);
   assert.equal(index.search('Lazarev', false).length, 0);
 });
+
+test('search finds words spread over artist and title, in any order and without accents', () => {
+  const index = new SongIndex([
+    { id: 'a', title: 'Wonderwall', artist: 'Oasis' },
+    { id: 'b', title: 'Halo', artist: 'Beyoncé' },
+  ]);
+  assert.equal(index.search('oasis wonderwall')[0].id, 'a');
+  assert.equal(index.search('wonderwall oasis')[0].id, 'a');
+  assert.equal(index.search('beyonce halo')[0].id, 'b');
+});

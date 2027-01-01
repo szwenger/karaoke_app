@@ -16,7 +16,6 @@ const {
   findMatchingSong,
   collapseDuplicatesForDisplay,
   filterSongsForDisplay,
-  deriveFileDisplayName,
   artistLabel,
   filterArtists,
   rememberSongsById,
@@ -207,14 +206,6 @@ test('filterSongsForDisplay hides every downloaded song under one umbrella toggl
     filterSongsForDisplay(songs, { hiddenChannels: ['ChannelA'], hideCompilations: false, hideYoutubeDownloads: false }).map((s) => s.id),
     ['b', 'c'],
   );
-});
-
-test('deriveFileDisplayName strips a known extension and keeps just the file name', () => {
-  assert.equal(deriveFileDisplayName('D:\\Karaoke\\Sing King\\Ed Sheeran - Bad Habits.mkv'), 'Ed Sheeran - Bad Habits');
-  assert.equal(deriveFileDisplayName('/media/Sing King/Ed Sheeran - Bad Habits.mp4'), 'Ed Sheeran - Bad Habits');
-  assert.equal(deriveFileDisplayName('Song With No Extension'), 'Song With No Extension');
-  assert.equal(deriveFileDisplayName(''), '');
-  assert.equal(deriveFileDisplayName(null), '');
 });
 
 test('artistLabel localizes special catalogue entries', () => {

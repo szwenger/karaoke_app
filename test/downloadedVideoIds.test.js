@@ -5,21 +5,21 @@ const os = require('node:os');
 const path = require('node:path');
 const { DownloadedVideoIds, loadDownloadedVideoIds, saveDownloadedVideoIds } = require('../src/downloadedVideoIds');
 
-test('loadDownloadedVideoIds returns [] when the file does not exist yet', async () => {
+test('loadDownloadedVideoIds returns {} when the file does not exist yet', async () => {
   const ids = await loadDownloadedVideoIds(path.join(os.tmpdir(), 'karaoke-ids-does-not-exist', 'ids.json'));
-  assert.deepEqual(ids, []);
+  assert.deepEqual(ids, {});
 });
 
-test('loadDownloadedVideoIds returns [] for a corrupt or non-array file rather than throwing', async () => {
+test('loadDownloadedVideoIds returns {} for a corrupt file and reads the old list format rather than throwing', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-ids-corrupt-'));
   try {
     const badJson = path.join(dir, 'a.json');
     await fs.writeFile(badJson, 'not valid json{{{');
-    assert.deepEqual(await loadDownloadedVideoIds(badJson), []);
+    assert.deepEqual(await loadDownloadedVideoIds(badJson), {});
 
-    const notArray = path.join(dir, 'b.json');
-    await fs.writeFile(notArray, JSON.stringify({ oops: true }));
-    assert.deepEqual(await loadDownloadedVideoIds(notArray), []);
+    const oldFormat = path.join(dir, 'b.json');
+    await fs.writeFile(oldFormat, JSON.stringify(['abc']));
+    assert.deepEqual(await loadDownloadedVideoIds(oldFormat), { abc: null });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -29,8 +29,8 @@ test('saveDownloadedVideoIds then loadDownloadedVideoIds round-trips, creating t
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-ids-roundtrip-'));
   try {
     const idsPath = path.join(dir, 'nested', 'ids.json');
-    await saveDownloadedVideoIds(['abc', 'def'], idsPath);
-    assert.deepEqual(await loadDownloadedVideoIds(idsPath), ['abc', 'def']);
+    await saveDownloadedVideoIds({ abc: 'song-1', def: null }, idsPath);
+    assert.deepEqual(await loadDownloadedVideoIds(idsPath), { abc: 'song-1', def: null });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -40,13 +40,15 @@ test('DownloadedVideoIds.has() reflects the seeded ids, and add() extends it and
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-ids-add-'));
   try {
     const idsPath = path.join(dir, 'ids.json');
-    const store = new DownloadedVideoIds(['abc'], idsPath);
+    const store = new DownloadedVideoIds({ abc: null }, idsPath);
     assert.equal(store.has('abc'), true);
     assert.equal(store.has('xyz'), false);
 
-    await store.add('xyz');
+    await store.add('xyz', 'song-9');
+    assert.equal(store.songId('xyz'), 'song-9');
+    await store.replaceSong('song-9', 'song-10');
     assert.equal(store.has('xyz'), true);
-    assert.deepEqual((await loadDownloadedVideoIds(idsPath)).sort(), ['abc', 'xyz']);
+    assert.deepEqual(await loadDownloadedVideoIds(idsPath), { abc: null, xyz: 'song-10' });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -56,10 +58,10 @@ test('DownloadedVideoIds.add() does not duplicate an id that is already recorded
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-ids-dedupe-'));
   try {
     const idsPath = path.join(dir, 'ids.json');
-    await saveDownloadedVideoIds(['abc'], idsPath);
+    await saveDownloadedVideoIds({ abc: null }, idsPath);
     const store = await DownloadedVideoIds.load(idsPath);
     await store.add('abc');
-    assert.deepEqual(await loadDownloadedVideoIds(idsPath), ['abc']);
+    assert.deepEqual(await loadDownloadedVideoIds(idsPath), { abc: null });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

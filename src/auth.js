@@ -1,5 +1,14 @@
 const crypto = require('node:crypto');
 
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+// A browser sends Origin with every cross-site write and WebSocket. Programs
+// (the tray, curl) send none.
+function isSameOrigin(req) {
+  const { origin, host } = req.headers;
+  return !origin || origin === `http://${host}`;
+}
+
 // 4 digits (10,000 combinations) — deliberately not more. This is a
 // courtesy gate against random party guests messing with the queue, not a
 // defense against a determined attacker; only people already on the host's
@@ -58,7 +67,10 @@ class AdminAuth {
     const address = req.socket?.remoteAddress;
     if (!address) return false;
     const normalized = address.startsWith('::ffff:') ? address.slice(7) : address;
-    return normalized === '127.0.0.1' || normalized === '::1';
+    if (normalized !== '127.0.0.1' && normalized !== '::1') return false;
+    // Any website open in the host's browser can send requests to localhost.
+    // Checking Host stops DNS rebinding, Origin stops forged requests.
+    return LOCAL_HOSTS.includes((req.headers.host || '').replace(/:\d+$/, '')) && isSameOrigin(req);
   }
 
   middleware() {
@@ -72,4 +84,4 @@ class AdminAuth {
   }
 }
 
-module.exports = { AdminAuth, generatePin };
+module.exports = { AdminAuth, generatePin, isSameOrigin };

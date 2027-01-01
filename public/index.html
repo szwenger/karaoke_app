@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Karaoke Queue</title>
   <link rel="stylesheet" href="/styles.css" />
 
@@ -145,7 +145,7 @@
         <span class="pin-box" data-pin-box="3"></span>
         <input id="admin-pin-input" class="pin-real-input" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" data-i18n-aria-label="admin.pinPlaceholder" aria-label="PIN" />
       </div>
-      <p id="admin-pin-error" class="modal-error" hidden data-i18n="admin.incorrectPin">Incorrect PIN</p>
+      <p id="admin-pin-error" class="modal-error" role="alert" hidden></p>
       <div class="modal-actions">
         <button type="button" id="admin-pin-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
         <button type="button" id="admin-pin-submit" class="modal-button primary" data-i18n="admin.submit">Unlock</button>
@@ -232,8 +232,9 @@
        shell rather than a one-off style. -->
   <div id="confirm-modal" class="modal-overlay" hidden>
     <div class="modal">
-      <h2 data-i18n="confirm.title">Are you sure?</h2>
+      <h2 id="confirm-modal-heading" data-i18n="confirm.title">Are you sure?</h2>
       <p id="confirm-modal-message" class="modal-subtitle"></p>
+      <input id="confirm-modal-input" type="text" class="text-input" maxlength="60" autocomplete="off" aria-labelledby="confirm-modal-message" hidden />
       <div class="modal-actions">
         <button type="button" id="confirm-modal-cancel" class="modal-button secondary" data-i18n="admin.cancel">Cancel</button>
         <button type="button" id="confirm-modal-ok" class="modal-button primary" data-i18n="confirm.confirmButton">Confirm</button>
@@ -256,7 +257,7 @@
         server's address manually.
       </p>
       <div class="modal-actions">
-        <button type="button" id="qr-close" class="modal-button primary" data-i18n="admin.cancel">Cancel</button>
+        <button type="button" id="qr-close" class="modal-button primary" data-i18n="common.close">Close</button>
       </div>
     </div>
   </div>
@@ -304,12 +305,12 @@
             <button type="button" data-theme-choice="dark" data-i18n="settings.appearanceDark">Dark</button>
           </div>
         </div>
-        <div class="settings-row">
+        <button type="button" class="settings-row" id="settings-scan-to-join">
           <span data-i18n="qr.title">Scan to join</span>
-          <button type="button" id="settings-scan-to-join" class="settings-row-value accent" data-i18n-aria-label="qr.show" aria-label="Show join QR code">
+          <span class="settings-row-value accent" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="6" height="6" rx="1.6" /><rect x="14.5" y="3.5" width="6" height="6" rx="1.6" /><rect x="3.5" y="14.5" width="6" height="6" rx="1.6" /><path d="M14.5 15 h2.5 v2.5 M20.5 14.5 v6 h-6" /></svg>
-          </button>
-        </div>
+          </span>
+        </button>
         <!-- Only shown when settings.allowHideThumbnailsToggle is on (see
              updateHideThumbnailsRowVisibility() in app.js) — the choice
              itself is stored locally and outlives that setting being
@@ -370,15 +371,15 @@
           <span data-i18n="settings.showModeSelector">Show mode selector at startup</span>
           <input type="checkbox" id="show-mode-selector-checkbox" />
         </label>
-        <div class="settings-row">
+        <button type="button" class="settings-row" id="settings-manage-modes">
           <span data-i18n="settings.manageModes">Manage modes</span>
-          <div class="settings-row-value-group">
+          <span class="settings-row-value-group">
             <span id="settings-current-mode" class="settings-row-value"></span>
-            <button type="button" id="settings-manage-modes" class="settings-row-value accent" data-i18n-aria-label="settings.manageModes" aria-label="Manage modes">
+            <span class="settings-row-value accent" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="7" height="14" rx="1.4" /><rect x="14" y="5" width="7" height="14" rx="1.4" /></svg>
-            </button>
-          </div>
-        </div>
+            </span>
+          </span>
+        </button>
       </div>
 
       <p class="settings-eyebrow admin-only" data-i18n="settings.groupQueue">Queue</p>
@@ -759,11 +760,11 @@
       </div>
       <p class="settings-eyebrow" data-i18n="modes.subtitle">Pick a starting point for this party — you can fine-tune anything afterward.</p>
       <div class="modes-carousel-wrap">
-        <button type="button" id="modes-prev" class="icon-button modes-nav modes-nav-prev" aria-label="Previous mode">
+        <button type="button" id="modes-prev" class="icon-button modes-nav modes-nav-prev" data-i18n-aria-label="modes.previous" aria-label="Previous mode">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <ul id="modes-carousel" class="modes-carousel"></ul>
-        <button type="button" id="modes-next" class="icon-button modes-nav modes-nav-next" aria-label="Next mode">
+        <button type="button" id="modes-next" class="icon-button modes-nav modes-nav-next" data-i18n-aria-label="modes.next" aria-label="Next mode">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>
         </button>
       </div>

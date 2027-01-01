@@ -175,6 +175,13 @@ class StatsLog {
     return removed;
   }
 
+  // Moves a song's plays over to its new id and name after its file was renamed.
+  async replaceSong(oldId, { id, title, artist }) {
+    if (!this.#entries.some((e) => e.songId === oldId)) return;
+    this.#entries = this.#entries.map((e) => (e.songId === oldId ? { ...e, songId: id, title, artist } : e));
+    await this.#rewriteFile();
+  }
+
   // Merges an exported JSONL file into the log. Lines that aren't a play
   // record are counted as invalid; records already present (same song,
   // start time and device) are skipped, so re-importing a file is harmless.
