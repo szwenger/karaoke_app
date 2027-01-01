@@ -36,7 +36,7 @@ function Invoke-Installer([string]$Path, [string[]]$Arguments) {
     if (-not $done -or $p.ExitCode) {
         Get-Content $log -Tail 40 -ErrorAction SilentlyContinue | Write-Host
         Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*karaoke*' } | ForEach-Object { Write-Host "$($_.ProcessId) $($_.CommandLine)" }
-        taskkill /T /F /PID $p.Id *> $null
+        Stop-Process $p -Force -ErrorAction SilentlyContinue
         Fail $(if ($done) { "$Path exited with $($p.ExitCode)." } else { "$Path did not finish within 4 minutes." })
     }
 }
@@ -71,9 +71,15 @@ $env:KARAOKE_CONFIG_PATH = $configPath
 $env:KARAOKE_DATA_DIR = $dataDir
 $env:KARAOKE_CACHE_DIR = Join-Path $work 'cache'
 $env:KARAOKE_LOG_DIR = Join-Path $work 'logs'
-New-Item -ItemType Directory -Force $work | Out-Null
+# The CI machines have no graphics card: mpv starts and plays there, but shows nothing.
+$env:MPV_HOME = Join-Path $work 'mpv'
+New-Item -ItemType Directory -Force $env:MPV_HOME | Out-Null
+Set-Content (Join-Path $env:MPV_HOME 'mpv.conf') "vo=null`nao=null"
 $serverLog = Join-Path $work 'server.log'
 Step 'Run the server'
+# Stopping the app while mpv and ffmpeg were still starting froze about 3 in 10 CI
+# machines, so badly that not even the job's time limit worked. With pauses, 0 of 28.
+$pause = if ($SkipInstall) { 0 } else { 8 }
 $server = Start-Process (Join-Path $InstallDir 'runtime\node.exe') -ArgumentList 'src\server.js' -WorkingDirectory $InstallDir `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput $serverLog -RedirectStandardError "$serverLog.err"
 try {
@@ -84,12 +90,20 @@ try {
         if ((Get-Date) -gt $deadline) { Fail 'The server did not answer within 60 s.' }
         Start-Sleep -Milliseconds 500
     }
-    # Loopback is already admin (see src/auth.js).
+    Step 'Server answered'
+    Start-Sleep $pause
+    Step 'Change a setting'
     $reply = Invoke-WebRequest "$base/api/settings" -Method Post -ContentType 'application/json' -Body '{"catalogueEnabled":true}' -UseBasicParsing -TimeoutSec 10
     if ($reply.StatusCode -ne 200) { Fail "POST /api/settings answered $($reply.StatusCode)." }
-    Start-Sleep -Seconds 1
+    Start-Sleep -Seconds (1 + $pause)
+    Step 'Stop the server'
 } finally {
-    taskkill /T /F /PID $server.Id *> $null # the tree: the server may have started mpv
+    # The server and what it started (mpv, ffmpeg) all run from the install folder. Not
+    # taskkill /T: it goes by parent process numbers, which Windows reuses, so it could
+    # also stop a program of the CI machine itself.
+    Get-Process | Where-Object { $_.Path -like "$([WildcardPattern]::Escape($InstallDir))\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Step 'Stopped'
+    Start-Sleep $pause
     foreach ($log in $serverLog, "$serverLog.err") {
         if (Test-Path $log) { Write-Host "--- $log"; Get-Content $log }
     }
