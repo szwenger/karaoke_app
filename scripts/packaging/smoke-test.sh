@@ -67,7 +67,24 @@ runtime/bin/node -e '
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ catalogueEnabled: true }),
     });
     if (res.status !== 200) throw new Error(`POST /api/settings answered ${res.status}`);
+    if (process.env.KARAOKE_PLAYER === "tv") await checkTv();
     await sleep(1000);
+  }
+  // Connects like the TV app does and expects the idle video with its screen.
+  async function checkTv() {
+    const ws = new (require("ws"))(`${base.replace("http", "ws")}/tv`);
+    const urls = {};
+    ws.on("message", (data) => { const m = JSON.parse(data); if (m.url) urls[m.type] = m.url; });
+    await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+    ws.send(JSON.stringify({ type: "hello", id: "smoke" }));
+    for (let i = 0; i < 40 && !(urls.load && urls.screen); i += 1) await sleep(250);
+    for (const type of ["load", "screen"]) {
+      if (!urls[type]) throw new Error(`the TV got no ${type} message`);
+      const res = await fetch(base + urls[type]);
+      if (res.status !== 200 || (await res.arrayBuffer()).byteLength < 1000) throw new Error(`${type} answered ${res.status}`);
+    }
+    ws.close();
+    console.log("TV player works.");
   }
   main().catch((err) => { console.error(err.message); process.exit(1); });
 '
@@ -79,6 +96,8 @@ boot "$user_home" runuser -u smoke --
 # Again as root. The ordinary user can't write to the install folder anyway (and
 # the app only logs a failed write), so a stray write only shows when it succeeds.
 boot "$(mktemp -d)"
+# Once more with the TV app as the player instead of mpv.
+boot "$(mktemp -d)" env KARAOKE_PLAYER=tv
 
 if [ "$(listing)" != "$before" ]; then
   echo "The install folder $app changed while the app ran." >&2

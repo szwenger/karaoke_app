@@ -50,6 +50,7 @@ class PlaybackOrchestrator extends EventEmitter {
   #paused = false;
   #idleScreenShowing = false;
   #currentEntryId = null;
+  #songStatus = null; // 'loading' or 'failed', only from the TV player (src/tvPlayer.js)
   #connectedCount = 0;
   #overlayRefreshTimer = null;
   // Bumped on every playing/idle transition (song starts in #tryAdvance,
@@ -199,7 +200,15 @@ class PlaybackOrchestrator extends EventEmitter {
     if (!this.#idleOverlay || !this.#mpv) return;
     const generation = this.#overlayGeneration;
     let html;
-    if (this.#nowPlaying) {
+    if (this.#nowPlaying && this.#songStatus) {
+      html = renderRichOverlayHtml({
+        connectedCount: this.#connectedCount,
+        upcoming: [this.#nowPlaying, ...this.#upcomingSongs(5)],
+        qr: this.#qrInfo,
+        status: this.#songStatus,
+        nextFollows: this.#settings.getState().autoAdvance,
+      });
+    } else if (this.#nowPlaying) {
       // Only reachable via #scheduleOverlayRefresh() called from #tryAdvance
       // below — the normal "up next" overlay never renders while a song is
       // playing, this is the opt-in small corner join-QR instead (settings.
@@ -223,20 +232,23 @@ class PlaybackOrchestrator extends EventEmitter {
       }
     } else {
       const template = this.#settings.getState().idleOverlayTemplate === 'minimal' ? renderMinimalOverlayHtml : renderRichOverlayHtml;
-      const upcoming = this.#queue
-        .snapshot()
-        .slice(0, 6)
-        .map((item) => {
-          const song = this.#songIndex.getById(item.songId);
-          return { title: song ? song.title : item.songId, artist: song ? song.artist : null, addedBy: item.addedBy || null };
-        });
-      html = template({ connectedCount: this.#connectedCount, upcoming, qr: this.#qrInfo });
+      html = template({ connectedCount: this.#connectedCount, upcoming: this.#upcomingSongs(6), qr: this.#qrInfo });
     }
     const rendered = await this.#idleOverlay.render(this.#mpv, html);
     // A real song started while the render above was in flight — its
     // overlay-add already reached mpv by now, so undo it instead of leaving
     // it stuck on screen (see #overlayGeneration's comment).
     if (rendered && generation !== this.#overlayGeneration) await this.#idleOverlay.clear(this.#mpv);
+  }
+
+  #upcomingSongs(count) {
+    return this.#queue
+      .snapshot()
+      .slice(0, count)
+      .map((item) => {
+        const song = this.#songIndex.getById(item.songId);
+        return { title: song ? song.title : item.songId, artist: song ? song.artist : null, addedBy: item.addedBy || null };
+      });
   }
 
   // Called once from server.js whenever mpv (re)connects — establishes the
@@ -351,6 +363,20 @@ class PlaybackOrchestrator extends EventEmitter {
       // dw/dh it was pushed with at song start, silently mispositioned by
       // any resize/move made mid-song instead of following it like the idle
       // overlay already does.
+      this.#scheduleOverlayRefresh();
+      return;
+    }
+    if (message.event === 'pause-request') { // the TV's remote
+      this.setPaused(message.paused).catch((err) => log.warn('Could not pause:', err.message));
+      return;
+    }
+    if (message.event === 'song-status') {
+      if (!this.#nowPlaying) return;
+      this.#songStatus = message.status === 'playing' ? null : message.status;
+      if (!this.#songStatus) {
+        this.#overlayGeneration++; // takes the loading screen away, even one still being drawn
+        this.#idleOverlay?.clear(this.#mpv);
+      }
       this.#scheduleOverlayRefresh();
       return;
     }
@@ -569,7 +595,8 @@ class PlaybackOrchestrator extends EventEmitter {
     // and jump straight to the next song, cutting the intermission short.
     // next()/#endIntermission() both explicitly clear the timer before
     // calling this, so an intentional skip/natural end still goes through.
-    if (this.#nowPlaying || !this.#mpv || this.#intermissionTimer) return;
+    // waiting: no TV is connected (src/tvPlayer.js), so the songs stay in the queue.
+    if (this.#nowPlaying || !this.#mpv || this.#mpv.waiting || this.#intermissionTimer) return;
     const snapshot = this.#queue.snapshot();
     if (snapshot.length === 0) {
       await this.#refreshIdleScreen();
@@ -622,6 +649,7 @@ class PlaybackOrchestrator extends EventEmitter {
       startedAt: Date.now(),
     };
     this.#paused = false;
+    this.#songStatus = null;
     this.#queue.remove(nextItem.id);
     this.#emitChange();
     // Only actually shows anything if settings.showJoinQrDuringPlayback is

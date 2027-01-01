@@ -148,7 +148,11 @@ function page(bodyHtml, extraStyle = '') {
 // into the video via ffmpeg drawtext, in a different (system) font than
 // this panel; it was dropped entirely rather than re-styled to match, since
 // it was redundant with this kicker anyway.
-function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
+//
+// `status` turns it into the TV app's screen for a song that isn't playing (yet):
+// 'loading' or 'failed', with that song first in `upcoming`. Nothing plays behind those
+// two, so they bring their own background and QR codes.
+function renderRichOverlayHtml({ connectedCount, upcoming, qr, status = null, nextFollows = true }) {
   const style = `
     .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:${COLORS.textDim}; display:flex; align-items:center; gap:10px; }
     .pill{ position:absolute; top:40px; right:96px; display:flex; align-items:center; gap:10px; background:rgba(27,30,38,.72); border:1px solid rgba(255,255,255,.09); padding:10px 20px; border-radius:999px; font-size:18px; color:${COLORS.textDim}; }
@@ -167,6 +171,7 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     .empty{ font-family:'Unbounded',sans-serif; font-weight:600; font-size:34px; color:${COLORS.textDim}; }
     ${panelHeightCapStyle(qr)}
     ${sideListHeightCapStyle(qr)}
+    ${status ? statusStyle(qr) : ''}
   `;
 
   const pill = `<div class="pill"><span class="dot"></span>${connectedCount} connected</div>`;
@@ -199,15 +204,46 @@ function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
     .join('');
   const sidePanel = restHtml ? `<div class="side-panel"><p class="side-label">Coming up</p><ol class="queue">${restHtml}</ol></div>` : '';
 
+  const eyebrow = { loading: 'Getting ready', failed: 'Skipping this song' }[status] || 'Up next';
+  const statusHtml = {
+    loading: '<div class="bar"><i></i></div><p class="note">The song starts in a moment.</p>',
+    failed: `<p class="note">This song can't be played.${nextFollows && rest.length ? '<br>The next one starts in a few seconds.' : ''}</p>`,
+  }[status] || '';
+
   return page(
-    `<div class="panel">
+    `${status ? renderQrCards(qr) : ''}<div class="panel">
       ${kicker}
-      <p class="eyebrow" style="margin-top:24px;">Up next</p>
+      <p class="eyebrow" style="margin-top:24px;">${eyebrow}</p>
       <h1 class="headline">${nextWho}<span class="song">${escapeHtml(next.title)}</span></h1>
       ${next.artist ? `<p class="subline">${escapeHtml(next.artist)}</p>` : ''}
+      ${statusHtml}
     </div>${sidePanel}${pill}${qrCaptions}`,
     style,
   );
+}
+
+// Glows at the same places as in the background video, standing still.
+function statusStyle(qr = {}) {
+  const { hasAppQr = true, hasWifiQr = false } = qr;
+  return `
+    body{ background:radial-gradient(circle at 180px 130px, #4b3b99 110px, #4b3b9900 370px), radial-gradient(circle at 690px 780px, #943a44 70px, #943a4400 255px), radial-gradient(circle at 1880px 1060px, #28824f 90px, #28824f00 370px), #111318; }
+    .qr-card{ position:absolute; background:${QR_CARD_COLOR}; border-radius:32px; }
+    .qr-card svg{ display:block; width:100%; height:100%; }
+    .bar{ margin-top:44px; width:520px; height:10px; border-radius:5px; background:rgba(244,242,250,.22); overflow:hidden; }
+    .bar i{ display:block; width:30%; height:100%; border-radius:5px; background:${COLORS.text}; animation:go 1.8s ease-in-out infinite alternate; }
+    @keyframes go{ to{ transform:translateX(233%); } }
+    @media (prefers-reduced-motion:reduce){ .bar i{ animation:none; } }
+    .note{ margin:28px 0 0; font-size:30px; line-height:1.45; font-weight:500; color:${COLORS.text}; }
+    ${hasAppQr && hasWifiQr ? '.kicker{ display:none; } .headline .song{ -webkit-line-clamp:1; } .bar{ margin-top:20px; } .note{ margin-top:16px; }' : ''}
+  `;
+}
+
+// Same pattern (margin 1, level M) as the codes in the idle video, so they don't change when it goes.
+function renderQrCards(qr = {}) {
+  const { hasAppQr = true, hasWifiQr = false, url, ssid, password } = qr;
+  const { size, padding, app, wifi } = computeQrLayout({ hasAppQr, hasWifiQr });
+  const card = (pos, content) => `<div class="qr-card" style="left:${pos.x - padding}px; top:${pos.y - padding}px; width:${size + padding * 2}px; height:${size + padding * 2}px; padding:${padding}px;">${renderQrSvg(content, 1, 'M')}</div>`;
+  return (app && url ? card(app, url) : '') + (wifi && ssid && password ? card(wifi, buildWifiQrPayload(ssid, password)) : '');
 }
 
 // "Minimal" template: only what's unambiguously real and available right
@@ -291,8 +327,8 @@ const CORNER_QR_BADGE_SIZE = Math.round(CORNER_QR_SIZE * 0.2);
 // working idle-screen QR (idleScreen.js) gets its margin from the qrcode
 // library's own `margin` option, this hand-rolled SVG renderer just never
 // had an equivalent.
-function renderQrSvg(url, marginModules = 4) {
-  const qr = QRCode.create(url, { errorCorrectionLevel: 'H' });
+function renderQrSvg(url, marginModules = 4, errorCorrectionLevel = 'H') {
+  const qr = QRCode.create(url, { errorCorrectionLevel });
   const { size, data } = qr.modules;
   const total = size + marginModules * 2;
   let rects = '';

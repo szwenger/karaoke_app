@@ -30,6 +30,8 @@ const { Favorites } = require('./favorites');
 const { LyricsStore } = require('./lyricsStore');
 const { fetchLyrics } = require('./lyrics');
 const { buildIdleScreen, IDLE_SCREEN_PATH } = require('./idleScreen');
+const { TvPlayer, tvOverlay } = require('./tvPlayer');
+const { TvMedia } = require('./tvMedia');
 const { IdleOverlay } = require('./idleOverlay');
 const {
   checkYtDlpAvailable,
@@ -298,6 +300,7 @@ function createApp(
     pickFolder = platform.pickFolder,
     saveMediaDir = platform.saveMediaDir,
     configPath = CONFIG_PATH,
+    tvPlayer = null,
     onWifiChange = async () => {},
     updates = { check: async () => null },
     runInstaller = platform.runInstaller,
@@ -340,6 +343,22 @@ function createApp(
   // real HTTP rather than the file:// URLs the headless-Chromium overlay
   // renderer uses. Same LAN-only exposure as every other static file here.
   app.use('/assets', express.static(path.join(__dirname, '..', 'assets')));
+
+  if (tvPlayer) { // the TV app, see src/tvPlayer.js
+    app.get('/tv/screen', (req, res) => {
+      const html = tvPlayer.screenHtml();
+      if (html === null) return res.status(404).end();
+      res.set('Cache-Control', 'no-store').type('html').send(html);
+    });
+    app.get('/tv/media/:play', (req, res, next) => {
+      const file = tvPlayer.fileFor(req.params.play);
+      if (!file) return res.status(404).end();
+      // Answers Range requests, which skipping and resuming need. The cache may be in a dot folder.
+      res.sendFile(path.resolve(file), { dotfiles: 'allow' }, (err) => {
+        if (err && !res.headersSent) next(err);
+      });
+    });
+  }
 
   // Public: the control-center page's own in-app QR modal fetches this (the
   // TV/host side no longer does — mpv shows its own generated idle screen
@@ -1401,14 +1420,14 @@ function attachWebSocketServer(
   // Trailing options object, same injectable convention as createApp's
   // `ensureThumbnail`/`youtubeDeps` — lets tests use a short interval
   // instead of waiting out the real 15s cadence.
-  { heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS } = {},
+  { heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS, tvPlayer = null } = {},
 ) {
   const wss = new WebSocketServer({ server, verifyClient: ({ req }) => isSameOrigin(req) });
 
   const broadcast = (payload) => {
     const message = JSON.stringify(payload);
     for (const client of wss.clients) {
-      if (client.readyState === client.OPEN) client.send(message);
+      if (client.readyState === client.OPEN && !client.isTv) client.send(message);
     }
   };
 
@@ -1455,11 +1474,11 @@ function attachWebSocketServer(
   // are here" number this app has, since there's no guest-identity system. Recomputed from wss.clients rather than
   // hand-tracked with a counter, so it can't drift out of sync with reality.
   const notifyConnectedCount = () => {
-    const count = [...wss.clients].filter((client) => client.readyState === client.OPEN).length;
+    const count = [...wss.clients].filter((client) => client.readyState === client.OPEN && !client.isTv).length;
     orchestrator.setConnectedCount(count);
   };
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     // A ws client socket's 'error' event throws if nothing listens for it
     // (plain EventEmitter behavior) — one phone's connection resetting
     // (WiFi drop, etc.) would otherwise crash the entire process and take
@@ -1475,6 +1494,12 @@ function attachWebSocketServer(
     // screen's "N connected" count and leaking memory over a long party.
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
+
+    if (tvPlayer && req.url === '/tv') { // the TV app, not a guest
+      ws.isTv = true;
+      tvPlayer.attach(ws);
+      return;
+    }
 
     ws.send(JSON.stringify({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
     ws.send(JSON.stringify({ type: 'playback', ...playback.getState() }));
@@ -1629,6 +1654,18 @@ async function startMpv() {
   return { mpv, stopMpv };
 }
 
+function startTvPlayer(queue, songIndex) {
+  const tvPlayer = new TvPlayer({
+    media: new TvMedia(),
+    isIdleFile: (file) => path.dirname(file) === path.dirname(IDLE_SCREEN_PATH),
+  });
+  queue.on('change', () => {
+    tvPlayer.setUpcoming(queue.snapshot().slice(0, 2).map((item) => songIndex.getById(item.songId)?.filePath).filter(Boolean));
+  });
+  console.log('Playing on the TV app. Waiting for it to connect.');
+  return tvPlayer;
+}
+
 // MEDIA_DIR holds the song folder. It is set by the Windows installer or by
 // POST /api/host/choose-folder (saved through platform.saveMediaDir).
 // Rough relative weights for the boot splash's progress bar (see
@@ -1745,7 +1782,9 @@ async function main() {
     log.warn('yt-dlp not found on PATH — the YouTube download fallback will not work until it is installed.');
   }
   scanStatus.writeStatus({ phase: 'Starting mpv...', progress: BOOT_PROGRESS.scanEnd });
-  const { mpv, stopMpv } = await startMpv();
+  // mpv on this computer's screen, or the TV app.
+  const tvPlayer = process.env.KARAOKE_PLAYER === 'tv' ? startTvPlayer(queue, songIndex) : null;
+  const { mpv, stopMpv } = tvPlayer ? { mpv: tvPlayer, stopMpv: async () => {} } : await startMpv();
   const playback = new PlaybackController(mpv);
   // trustLoopback: true is what makes the host's own control-center tab
   // (opened by launch.bat at http://localhost:PORT/) come up pre-authenticated
@@ -1801,7 +1840,7 @@ async function main() {
   // idle screen itself: IdleOverlay.create() never throws, it resolves null
   // if Playwright/Chromium isn't available, and everything downstream
   // (PlaybackOrchestrator) already treats a null idleOverlay as "skip it".
-  const idleOverlay = await IdleOverlay.create();
+  const idleOverlay = tvPlayer ? tvOverlay : await IdleOverlay.create();
 
   // Tells the overlay's caption labels (see idleOverlayTemplates.js's
   // renderQrCaptions) whether the actual baked QR row (see idleScreen.js)
@@ -1861,9 +1900,9 @@ async function main() {
   };
 
   const updates = new UpdateChecker({ current: require('../package.json').version, assetSuffix: platform.getUpdateAssetSuffix() });
-  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, { onWifiChange, updates }, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress);
+  const app = createApp(queue, songIndex, playback, adminAuth, hostInfo, settings, orchestrator, ensureThumbnailExtracted, { onWifiChange, updates, tvPlayer }, statsLog, modePresets, downloadedVideos, favorites, lyrics, jobProgress);
   const server = http.createServer(app);
-  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress);
+  const wss = attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator, jobProgress, { tvPlayer });
 
   scanStatus.writeStatus({ phase: 'Starting web server...', progress: BOOT_PROGRESS.mpvEnd });
   // On wss, not server: ws passes the server's errors on and throws if nobody listens there.
