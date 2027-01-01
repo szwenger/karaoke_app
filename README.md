@@ -34,8 +34,8 @@ turns ordinary songs into karaoke videos.
 
 | On the TV, when nothing is playing |
 |:---:|
-| <img src="docs/screenshots/tv-idle.png" width="520" alt="TV idle screen with a join QR code"> |
-| **Idle screen** with a join QR code |
+| <img src="docs/screenshots/tv-idle.png" width="520" alt="TV idle screen with the next songs and a join QR code"> |
+| **Idle screen** with the next songs and a join QR code |
 
 *All songs and artists shown are fictional.*
 

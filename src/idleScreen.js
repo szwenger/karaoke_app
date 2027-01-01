@@ -50,6 +50,8 @@ const AMBIENT_TONES_HZ = [130.81, 164.81, 196.0]; // C3, E3, G3
 const QR_COLUMN_X = 1280;
 const QR_COLUMN_WIDTH = 560;
 const QR_SIZE_SINGLE = 420; // only one of app/WiFi QR present — the common case
+// Low in the column, not centered: leaves room above it for five "coming up" songs.
+const QR_BOTTOM_MARGIN_SINGLE = 102;
 
 // Dual-QR case (both app + WiFi configured): opposite bottom corners, not
 // stacked in the right column — a real phone camera framing one code often
@@ -98,7 +100,7 @@ function computeQrLayout({ hasAppQr, hasWifiQr }) {
   }
   const size = QR_SIZE_SINGLE;
   const x = centerX(size);
-  const y = Math.round((HEIGHT - cardSize(size)) / 2) + QR_CARD_PADDING;
+  const y = HEIGHT - QR_BOTTOM_MARGIN_SINGLE - cardSize(size) + QR_CARD_PADDING;
   if (hasWifiQr) return { size, padding: QR_CARD_PADDING, wifi: { x, y } };
   return { size, padding: QR_CARD_PADDING, app: { x, y } };
 }
