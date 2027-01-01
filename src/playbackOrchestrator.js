@@ -28,8 +28,7 @@ const OSD_DIMENSIONS_OBSERVE_ID = 1;
 
 // Drives what actually plays: pulls the next item off the Queue, loads its
 // file into mpv, and watches for mpv reporting the file has ended to
-// advance again. Neither Queue nor SongIndex know this exists (see
-// CLAUDE.md's architecture notes on those) — this is the one place that
+// advance again. Neither Queue nor SongIndex know this exists — this is the one place that
 // ties queue state + song data + mpv control together.
 //
 // A song that starts playing is *removed* from the Queue (dequeued, not
@@ -245,8 +244,7 @@ class PlaybackOrchestrator extends EventEmitter {
     // bitmap the way it rescales its own video layer on a window resize.
     // Confirmed live: resizing a real mpv window mid-overlay left the
     // "up next" text/QR captions at their old scale/position while the
-    // background correctly rescaled underneath them (see CLAUDE.md's
-    // idle-screen entry for the before/after). Observing osd-dimensions and
+    // background correctly rescaled underneath them. Observing osd-dimensions and
     // re-rendering on change (see #onMpvEvent's property-change handling)
     // fixes this generically for any resize, not just the boot-time size.
     if (this.#idleOverlay) {

@@ -1,8 +1,7 @@
 const { EventEmitter } = require('node:events');
 const { log } = require('./log');
 
-// This class itself is in-memory only, same as everything else in this app
-// (see plan.md) — it never touches disk. Durable persistence across a
+// This class itself is in-memory only, same as everything else in this app — it never touches disk. Durable persistence across a
 // restart is layered on top of it by the caller: main() in src/server.js
 // seeds the constructor from src/settingsPersistence.js's saved snapshot and
 // re-saves it on every 'change' event, so this class doesn't need to know
@@ -50,7 +49,7 @@ const DEFAULTS = {
   installBannerEnabled: false,
   // Which HTML/CSS template (src/idleOverlayTemplates.js) the live "up
   // next" panel on the idle/in-between-songs screen uses — see
-  // src/idleOverlay.js and CLAUDE.md's idle-screen entry. 'rich' is the
+  // src/idleOverlay.js. 'rich' is the
   // fuller party-vibe design (kicker, connected-count pill, big "up next"
   // display); 'minimal' shows the same underlying data with no decorative
   // framing. Both only ever show data the app actually has right now (see
@@ -62,10 +61,7 @@ const DEFAULTS = {
   // song ending and the next auto-starting. 0 is deliberately the default:
   // this app's original, simplest behavior must stay reachable as a named,
   // one-setting choice as more features get layered on top, not something
-  // you have to reconstruct by disabling several other things (see
-  // docs/feedback.md section 6 and CLAUDE.md's Settings entry for the
-  // broader "mode preset" principle this is the first concrete instance
-  // of). Only takes effect when autoAdvance is also on and the queue
+  // you have to reconstruct by disabling several other things. Only takes effect when autoAdvance is also on and the queue
   // actually has a next song — see PlaybackOrchestrator's #startIntermission.
   intermissionSeconds: 0,
   // Whether an explicit skip (next(), see src/playbackOrchestrator.js) goes
@@ -92,7 +88,7 @@ const DEFAULTS = {
   // classic-behavior-stays-reachable principle.
   idleScreenMuted: false,
   // Whether/how the queue UI shows who added each song (Queue.add's
-  // addedBy/avatar fields — see docs/feedback.md 1.1). 'off' (default)
+  // addedBy/avatar fields). 'off' (default)
   // keeps the queue exactly as it looked before this feature existed; an
   // admin opts in and picks which field(s) to show. Same
   // classic-behavior-stays-reachable-as-one-named-default principle as
@@ -113,7 +109,7 @@ const DEFAULTS = {
   // Whether re-adding a song that's already in the queue asks for
   // confirmation first (see queueSong() in public/app.js, shared by local
   // search tap-to-add and the YouTube modal's "use existing" button). Off by
-  // default so tap-to-add stays instant (docs/feedback.md 1.4); an admin
+  // default so tap-to-add stays instant; an admin
   // opts in to add the extra step.
   confirmDuplicateQueueAdd: false,
   // Reveals a personal, per-device "hide song thumbnails" toggle (stored in
@@ -124,7 +120,7 @@ const DEFAULTS = {
   // hides the control (explicit request — a guest shouldn't have to re-hide
   // thumbnails every time an admin flips this).
   allowHideThumbnailsToggle: false,
-  // Stats/recommendations (src/statsLog.js, docs/superpowers/specs — the
+  // Stats/recommendations (src/statsLog.js — the
   // 2026-09-13 metadata/stats design). logServerStats is a pure background
   // logging switch (no UI surface of its own), so it defaults ON — unlike
   // the two below, there's nothing to "reveal" by turning it on, and off
@@ -134,8 +130,7 @@ const DEFAULTS = {
   logServerStats: true,
   showPartyStats: false,
   showRecommendations: false,
-  // Full-library browse (Recently added / Most played sorts, docs/feedback.md
-  // live-party feedback) below the recommendations panel — same admin-opt-in
+  // Full-library browse (Recently added / Most played sorts) below the recommendations panel — same admin-opt-in
   // shape as showRecommendations right above it.
   showLibraryBrowse: false,
   // Same shape as showPartyStats — admin opt-in, off by default — but gates
@@ -143,7 +138,7 @@ const DEFAULTS = {
   // stats used to be always-on/unconditional, which cluttered the settings
   // sheet for a party where the admin doesn't want that surface at all.
   showPersonalStats: false,
-  // Guest identity (docs/feedback.md 1.1) — two independent flags, same
+  // Guest identity — two independent flags, same
   // open-by-default-except-new-surface split used everywhere else in this
   // file. requireSingerIdentity forces the account-name modal on first join
   // (see public/app.js's initAccountModal "required mode") before it's just
@@ -156,7 +151,7 @@ const DEFAULTS = {
   requireSingerIdentity: false,
   allowRemoveOwnSong: false,
   // Cross-file "same song, different karaoke channel" duplicate grouping +
-  // picker (see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md)
+  // picker
   // — default ON since it's meant to help every guest by default; the escape
   // hatch is turning it off if the fuzzy-matching heuristic misfires on a
   // real library, unlike the opt-in-reveal flags elsewhere in this file.
@@ -210,12 +205,10 @@ const DEFAULTS = {
   showSearchResultDetails: false,
   showSearchResultChannel: true,
   showSearchResultDuration: true,
-  // Artist catalogue (book button in the header → full-page A-Z artist index,
-  // docs/superpowers/specs/2026-09-17-catalogue-design.md). New UI surface, so
+  // Artist catalogue (book button in the header → full-page A-Z artist index). New UI surface, so
   // admin opt-in and off by default, same shape as showPartyStats.
   catalogueEnabled: false,
-  // Main-search channel/compilation filters (CLAUDE.md's "Next up" #2, see
-  // public/app.js's filterSongsForDisplay) — a filter icon next to the search
+  // Main-search channel/compilation filters — a filter icon next to the search
   // box lets each guest hide individual channels and/or compilations from
   // their own search results. This flag only gates whether the filter icon
   // itself is shown; the actual choices are per-guest/per-device (localStorage,
@@ -223,7 +216,7 @@ const DEFAULTS = {
   // admin-facing per-filter toggle. New UI surface, off by default, same shape
   // as showPartyStats/catalogueEnabled.
   searchFiltersEnabled: false,
-  // Queue fairness (docs/feedback.md 1.2, src/queue.js's Queue#add) — 'fifo'
+  // Queue fairness — 'fifo'
   // (default) keeps the classic "whoever taps first plays first" behavior;
   // 'round-robin' inserts a new song right after the last song from anyone
   // who has queued fewer songs than this singer, so one enthusiastic guest
@@ -240,7 +233,7 @@ const DEFAULTS = {
   // added). Volume joins the same gate at launch, no separate flag.
   restrictPlaybackSlidersToAdmin: true,
   // Small "scan to join" QR badge in a screen corner while a real song is
-  // playing (docs/feedback.md live-test feedback, 2026-09-20) — the baked
+  // playing — the baked
   // idle-screen QR only ever shows while nothing's playing, so late arrivals
   // during a song previously had nothing to scan until the next intermission.
   // New UI surface with a real (if small) on-screen footprint during actual
@@ -258,8 +251,7 @@ const DEFAULTS = {
   // (which has no per-row star at all, see attachLongPressFavorite) still
   // gets a visible "you favorited this" indicator.
   favoriteStarBadge: true,
-  // Lyrics for YouTube-downloaded songs (docs/superpowers/specs/2026-09-20-lyrics-design.md,
-  // src/lyrics.js/src/lyricsStore.js) — unlike favoritesEnabled/catalogueEnabled,
+  // Lyrics for YouTube-downloaded songs — unlike favoritesEnabled/catalogueEnabled,
   // defaults ON: it adds no visible UI surface until a song actually has
   // lyrics and a guest opens the fullscreen view, unlike a star on every row.
   lyricsEnabled: true,

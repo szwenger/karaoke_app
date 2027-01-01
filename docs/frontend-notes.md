@@ -1,6 +1,6 @@
 # Frontend / PWA / i18n — detailed history
 
-Moved out of CLAUDE.md. Read before touching `public/*`.
+Read before touching `public/*`.
 
 ## Gotcha: `display` + `[hidden]`
 
@@ -100,8 +100,7 @@ CSS class (same pattern as `.playback-controls-only`).
 
 ## "Warm Room" redesign (2026-09-12, from a Claude Design canvas handoff)
 
-Full re-skin + structural change, not just new colors — see `docs/feedback.md` 1.6 and
-`plan.md`'s dated Interim section for the original request.
+Full re-skin + structural change, not just new colors.
 
 - New warm sand/off-white (light) / near-black warm (dark) palette on the same `--bg`/
   `--surface`/`--text`/`--accent`/etc. token names, plus one new token, `--accent-2` (warm
@@ -124,8 +123,7 @@ Full re-skin + structural change, not just new colors — see `docs/feedback.md`
   invisible functional input (stretched to cover the row) — `updatePinBoxesDisplay()` just
   mirrors `.value` on every `input` event; login logic itself untouched.
 - Placeholder account/avatar picker (`#account-modal`) — name + avatar grid, persisted to
-  `localStorage`, explicitly **not** wired to `Queue.add`'s `addedBy` field yet (see
-  `docs/feedback.md` 1.1 — this is the UI surface built ahead of the actual hookup).
+  `localStorage`, explicitly **not** wired to `Queue.add`'s `addedBy` field yet.
 - Real per-row thumbnails in Search and Queue (not just the now-playing bar), with a plain
   diagonal-stripe placeholder when `hasThumbnail` is false. Needed one backend addition:
   `enrichQueueSnapshot()` now also spreads `hasThumbnail` into every queue item.

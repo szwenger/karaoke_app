@@ -26,9 +26,8 @@ const HEIGHT = 1080;
 // animation — baked once via a headless browser (scripts/bake-idle-background.js,
 // scripts/idle-background-source.html), committed like public/icons/*.png, not
 // regenerated at boot. Replaced an earlier version of this file that
-// approximated the same look with hand-written ffmpeg geq/gblur filters; see
-// CLAUDE.md's idle-screen entry for why (real anti-aliased CSS blur/opacity/
-// easing vs. a hand-rolled approximation of it).
+// approximated the same look with hand-written ffmpeg geq/gblur filters, which
+// can't match real anti-aliased CSS blur, opacity and easing.
 const BACKGROUND_VIDEO_PATH = path.join(__dirname, '..', 'assets', 'idle-background.mp4');
 const BG_COLOR = '0x111318'; // dark theme background, see public/styles.css --bg
 
@@ -43,8 +42,7 @@ const AMBIENT_TONES_HZ = [130.81, 164.81, 196.0]; // C3, E3, G3
 // "up next" overlay panel (see idleOverlayTemplates.js, which anchors its
 // panel to the left at x<=780) by a wide margin — found necessary after a
 // real composited screenshot showed the panel's headline text literally
-// overlapping the old bottom-center QR row's caption text (see CLAUDE.md's
-// idle-screen entry for the before/after). Two independently-authored
+// overlapping the old bottom-center QR row's caption text. Two independently-authored
 // coordinate systems (this file's ffmpeg filtergraph, the overlay's CSS)
 // can't negotiate space with each other at runtime, so both now derive their
 // numbers from the one function below instead of two sets of hand-tuned
@@ -55,8 +53,7 @@ const QR_SIZE_SINGLE = 420; // only one of app/WiFi QR present — the common ca
 
 // Dual-QR case (both app + WiFi configured): opposite bottom corners, not
 // stacked in the right column — a real phone camera framing one code often
-// caught the other in the same shot when they sat 40px apart (see
-// docs/feedback.md 2.4.2). Bottom-left DOES sit in the same x-range as the
+// caught the other in the same shot when they sat 40px apart. Bottom-left DOES sit in the same x-range as the
 // "up next" text panel (idleOverlayTemplates.js, x:96-796) — the exact
 // collision this file's right-hand column was originally built to avoid
 // (see the QR_COLUMN_X comment below) — so idleOverlayTemplates.js caps the
@@ -144,8 +141,7 @@ async function generateQrPngs({ url, ssid, password, size, padding }, tmpDir) {
 // Builds the full ffmpeg argv for the compose pass: the pre-baked
 // BACKGROUND_VIDEO_PATH (see its own comment above) + QR code(s) + a soft
 // ambient audio bed, muxed into one looping mp4. No text/drawtext here at
-// all anymore — see this file's top comment and CLAUDE.md's idle-screen
-// entry: title/caption text moved to the live HTML overlay
+// all anymore — see this file's top comment: title/caption text moved to the live HTML overlay
 // (idleOverlayTemplates.js) so there's exactly one renderer, and one font
 // family, responsible for every piece of text on screen, instead of two
 // independently-tuned ones that could (and did) end up mismatched and

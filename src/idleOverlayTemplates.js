@@ -91,7 +91,7 @@ function panelHeightCapStyle(qr = {}) {
 
 // Caps the right-side "coming up" list (see renderRichOverlayHtml's
 // `.side-panel`, added so the panel's own next-up headline no longer has to
-// share space with the rest of the queue — see CLAUDE.md's "Next up" list).
+// share space with the rest of the queue).
 // It shares the QR column's own x-range in the single-QR layout (the QR sits
 // vertically centered there — see QR_COLUMN_X below), so unlike
 // panelHeightCapStyle above (which only ever worries about a dual-QR's
@@ -115,7 +115,7 @@ function sideListHeightCapStyle(qr = {}) {
 // clear of the QR column on the right (x>=1280, see src/idleScreen.js) — a
 // real composited screenshot once showed the panel's own headline text
 // overlapping the (then bottom-center) QR captions, which is what forced
-// this reorganization; see CLAUDE.md's idle-screen entry for the before/after.
+// this reorganization.
 function page(bodyHtml, extraStyle = '') {
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -134,7 +134,7 @@ function page(bodyHtml, extraStyle = '') {
 // adapted to only claim what's actually real. `addedBy` is a real,
 // already-wired Queue field (see src/queue.js's `add(songId, addedBy)`) but
 // nothing in the frontend populates it yet (no guest-identity feature
-// exists — see docs/feedback.md 1.1), so it's almost always null in
+// exists), so it's almost always null in
 // practice today; this template shows it when present and just omits the
 // name line otherwise, rather than inventing a placeholder name for every
 // row. `connectedCount` is genuinely live (open WebSocket count, see
@@ -144,7 +144,7 @@ function page(bodyHtml, extraStyle = '') {
 // text now — a separate big centered "Karaoke Queue" title used to be baked
 // into the video via ffmpeg drawtext, in a different (system) font than
 // this panel; it was dropped entirely rather than re-styled to match, since
-// it was redundant with this kicker anyway (see CLAUDE.md).
+// it was redundant with this kicker anyway.
 function renderRichOverlayHtml({ connectedCount, upcoming, qr }) {
   const style = `
     .kicker{ font-weight:700; font-size:22px; letter-spacing:.06em; text-transform:uppercase; color:${COLORS.textDim}; display:flex; align-items:center; gap:10px; }

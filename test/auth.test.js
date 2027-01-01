@@ -65,7 +65,7 @@ test('middleware() rejects missing/invalid tokens with 401 and allows valid ones
   assert.deepEqual(run({ authorization: `Bearer ${token}` }), { nextCalled: true, statusCode: undefined, body: undefined });
 });
 
-// docs/feedback.md 1.10/6.1: the host machine's own control-center tab
+// The host machine's own control-center tab
 // should be pre-authenticated as admin, since a request over loopback can
 // only come from a process already running on that same trusted machine.
 test('middleware() bypasses the token check for loopback requests only when trustLoopback is enabled', () => {

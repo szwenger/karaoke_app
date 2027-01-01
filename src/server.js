@@ -64,10 +64,9 @@ const HEARTBEAT_INTERVAL_MS = 15_000;
 // under (a real MEDIA_DIR, or the APP_LOCAL_MEDIA_ROOT fallback used when
 // MEDIA_DIR is unset/unreachable, see src/youtube.js's resolveDownloadsRoot),
 // so this needs no mediaDir/effectiveMediaDir of its own to check against.
-// Used to scope the metadata-edit feature below to exactly what
-// docs/feedback.md's live-test feedback asked for: downloaded songs only,
-// never the read-only scanned library (see CLAUDE.md's "Explicitly out of
-// scope" — "no song-library editing UI, index is read-only").
+// Used to scope the metadata-edit feature below to
+// downloaded songs only,
+// never the read-only scanned library.
 function isDownloadedSongPath(filePath) {
   // Guards against test fixtures/edge cases with no filePath at all (real
   // scanned/downloaded songs always have one) — never a real 500 over what's
@@ -337,8 +336,7 @@ function createApp(
   app.use(express.static(path.join(__dirname, '..', 'public')));
   // Serves assets/fonts/*.ttf (self-hosted Manrope/Unbounded/Space Mono,
   // already committed for the TV-side idle overlay — see src/idleOverlayTemplates.js)
-  // and assets/avatars/*.jfif (candidate avatar picker images, see
-  // docs/feedback.md 1.6) to the guest webapp itself, which needs them over
+  // and assets/avatars/*.jfif (candidate avatar picker images) to the guest webapp itself, which needs them over
   // real HTTP rather than the file:// URLs the headless-Chromium overlay
   // renderer uses. Same LAN-only exposure as every other static file here.
   app.use('/assets', express.static(path.join(__dirname, '..', 'assets')));
@@ -551,8 +549,8 @@ function createApp(
     }
   }));
 
-  // sort=alphabetical/recent/mostPlayed (settings.showLibraryBrowse,
-  // docs/feedback.md live-party feedback: no way to browse/find the full
+  // sort=alphabetical/recent/mostPlayed (settings.showLibraryBrowse:
+  // without it there is no way to browse/find the full
   // library, e.g. a just-downloaded YouTube song, without typing a query
   // that happens to match it) — applies on top of whatever search() already
   // returned, including a plain "list everything" call (empty q). Anything
@@ -600,8 +598,7 @@ function createApp(
     res.json({ count: songIndex.getAll().length });
   });
 
-  // Favorites (settings.favoritesEnabled) — global, no accounts (see
-  // CLAUDE.md's "Explicitly out of scope"), open to every guest like the
+  // Favorites (settings.favoritesEnabled) — global, no accounts, open to every guest like the
   // rest of the queue/search surface; the setting only gates whether the
   // frontend shows the star UI at all, same convention as searchFiltersEnabled.
   app.get('/api/favorites', (req, res) => {
@@ -621,8 +618,7 @@ function createApp(
     res.json({ ok: true });
   }));
 
-  // Main-search filters (settings.searchFiltersEnabled — see CLAUDE.md's
-  // "Next up" #2 and public/app.js's filterSongsForDisplay). Public and
+  // Main-search filters (settings.searchFiltersEnabled). Public and
   // ungated, same convention as /api/artists above: the setting only gates
   // whether the frontend shows the filter icon that fetches this. Distinct
   // channel names only (no per-channel song counts needed by the toggle
@@ -631,7 +627,7 @@ function createApp(
   // those that also happen to be compilations.
   //
   // libraryChannels excludes every YouTube-fallback download's own channel
-  // subfolder (docs/feedback.md live-party feedback): each download nests
+  // subfolder: each download nests
   // under its own per-video channel (see POST /api/youtube/download above),
   // so a party doing a handful of one-off downloads used to flood this list
   // with one-song channels a guest would never actually want to toggle.
@@ -678,8 +674,7 @@ function createApp(
     res.json(publicSongs([song])[0]);
   });
 
-  // Caps concurrent lazy thumbnail extractions across simultaneous requests
-  // (docs/superpowers/sdd post-ship-round2-findings.md §1b-ii) — a burst of
+  // Caps concurrent lazy thumbnail extractions across simultaneous requests — a burst of
   // fresh search results each triggering a first-time extraction could
   // otherwise spawn an unbounded pile of concurrent ffmpeg processes. Cache
   // hits (the common case once "Optimize library" has run) resolve almost
@@ -703,8 +698,7 @@ function createApp(
   }
 
   // Lazily extracted and cached on first request (see src/thumbnails.js) —
-  // most files have no embedded cover art at all (see the Song index notes
-  // in CLAUDE.md), so extracting eagerly for every song at scan time would
+  // most files have no embedded cover art at all, so extracting eagerly for every song at scan time would
   // mostly be wasted work.
   app.get('/api/songs/:id/thumbnail', asyncRoute(async (req, res) => {
     const song = songIndex.getById(req.params.id);
@@ -736,7 +730,7 @@ function createApp(
     res.json(publicSongs(songIndex.getAll().filter((s) => s.duplicateGroupId === song.duplicateGroupId)));
   });
 
-  // Artist catalogue (docs/superpowers/specs/2026-09-17-catalogue-design.md).
+  // Artist catalogue.
   // Public, not gated on settings.catalogueEnabled — that only gates whether
   // the frontend shows the entry point, same as /api/stats/party. :key is an
   // opaque namespaced key from GET /api/artists ("artist:ac/dc"); the client
@@ -759,7 +753,7 @@ function createApp(
   // relativePath::size::mtimeMs cache key is unchanged (src/scanCache.js) —
   // so a rescan after a handful of files changed only actually probes those
   // few, not the whole library. Replacing songIndex wholesale with the fresh
-  // scan result is what prunes gone files (docs/feedback.md 9.1) — anything
+  // scan result is what prunes gone files — anything
   // missing from the new list just isn't there anymore, no separate "is this
   // still on disk" check needed.
   app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
@@ -847,7 +841,7 @@ function createApp(
   // does lazily per-request, but as one deliberate pass over every song
   // missing a cached thumbnail — for a user willing to wait through a
   // one-time prep run instead of hitting lazy-extraction latency live
-  // during a party (docs/feedback.md 9.4). Same concurrency cap and
+  // during a party. Same concurrency cap and
   // time-throttled progress logging as buildSongIndex()'s scan, so a large
   // library doesn't look hung.
   app.post('/api/library/optimize', adminAuth.middleware(), asyncRoute(async (req, res) => {
@@ -888,15 +882,14 @@ function createApp(
   // Public, same reasoning as GET /api/settings — showPartyStats only gates
   // whether the frontend *renders* this data (see updatePartyStatsVisibility
   // in public/app.js), not whether the route exists; matches how
-  // showQueueEta/showModeSelector etc. work (no route gating, see CLAUDE.md's
-  // Settings entry).
+  // showQueueEta/showModeSelector etc. work (no route gating).
   app.get('/api/stats/party', (req, res) => {
     res.json(statsLog.getPartyStats());
   });
 
   // deviceId (see public/app.js's getDeviceId()) scopes this to one device's
   // own history — there's no auth on it (same trust model as everything else
-  // in this app, see CLAUDE.md's Admin auth entry), but nothing links a
+  // in this app), but nothing links a
   // deviceId back to a real identity either.
   app.get('/api/stats/personal', (req, res) => {
     const deviceId = String(req.query.deviceId || '');
@@ -1008,18 +1001,17 @@ function createApp(
     res.json(await resolveYoutubeArtistTitle(rawTitle, channel, lookupRecordingImpl));
   }));
 
-  // Confirmed Artist/Songname from the frontend's confirm modal (see plan.md)
+  // Confirmed Artist/Songname from the frontend's confirm modal
   // are what's actually saved as the filename and the song index's
   // title/artist — MusicBrainz only enriches embedded tags afterward, it
-  // never overrides these (see CLAUDE.md's Song index notes on why filename
-  // stays authoritative over embedded tags in this app).
+  // never overrides these.
   // Wrapped in try/catch top to bottom — found via a real environment, not
   // hypothetical: Express 4's async route handlers don't auto-forward a
   // rejected promise to an error handler (fixed in Express 5, not what this
   // app is on), so an unhandled rejection here (e.g. fs.mkdir failing
   // because MEDIA_DIR points at a drive that momentarily isn't mounted —
-  // exactly the "USB drive remounting under a different letter" scenario
-  // the Song index entry in CLAUDE.md already worries about) meant the
+  // exactly the "USB drive remounting under a different letter" scenario)
+  // meant the
   // request never got any response at all, not even an error one. A test
   // client awaiting that response then hangs forever, which — because the
   // hang happens *inside* the awaited request, before the test's own
@@ -1064,8 +1056,7 @@ function createApp(
       const downloadsDir = getDownloadsDir(effectiveMediaDir);
       // Nested one level by channel (sanitized the same way artist/title
       // are) so "channel = nearest containing folder" (src/songIndex.js's
-      // resolveChannel) is one rule for every file, scanned or downloaded —
-      // see docs/superpowers/specs/2026-09-15-duplicate-version-detection-design.md.
+      // resolveChannel) is one rule for every file, scanned or downloaded.
       // Falls back to a generic "YouTube" bucket when no channel was sent
       // (e.g. an older/API-only caller).
       const channelName = sanitizeFilenameComponent(channel || '');
@@ -1119,7 +1110,7 @@ function createApp(
       // MusicBrainz is tried first; Yandex Music (src/yandexMusic.js) is a
       // fallback consulted only when MusicBrainz genuinely finds nothing —
       // added by explicit request for better coverage of Russian/CIS artists,
-      // which MusicBrainz's own catalog is weak on (see CLAUDE.md). Both are
+      // which MusicBrainz's own catalog is weak on. Both are
       // best-effort/never-throwing; either failing or finding nothing just
       // means less enrichment on top of the confirmed-artist/title floor
       // above, never a failed download.
@@ -1151,7 +1142,7 @@ function createApp(
       }
       reportProgress('cover', 'done');
 
-      // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+      // Lyrics — same
       // best-effort, never-fail contract as the enrichment above. The song's
       // id doesn't exist yet (buildSongRecord hasn't run) so the result is
       // only stored once `record` is built, below.
@@ -1194,16 +1185,14 @@ function createApp(
       // Surfaced to the frontend so a guest/admin sees *why* an artist/title
       // guess wasn't enriched further, instead of a silently plain-looking
       // result indistinguishable from a real MusicBrainz/Yandex miss vs this
-      // app just not trying — see docs/feedback.md's "make imported metadata
-      // editable" entry for the fix-it-afterward path this points at.
+      // app just not trying.
       res.status(201).json({ song: publicSongs([record])[0], queueItem: withOwnerKey(queueItem), metadataFound: Boolean(enrichment) });
     } catch (err) {
       if (!controller.signal.aborted) res.status(502).json({ error: err.message });
     }
   }));
 
-  // Narrow carve-out of CLAUDE.md's "no song-library editing UI, index is
-  // read-only" rule (docs/feedback.md live-test feedback, 2026-09-20):
+  // Narrow exception to the rule that the song library is read-only:
   // MusicBrainz/Yandex auto-tagging (see POST /api/youtube/download above)
   // isn't always right, and until now there was no way to fix a wrong
   // artist/title afterward short of hand-editing the file. Scoped to exactly
@@ -1216,7 +1205,7 @@ function createApp(
   // this reason (provider tags are unreliable) — leaving the old, wrong
   // filename in place would mean a later rescan silently reverts this edit
   // right back. A renamed file gets a new id (ids are a hash of the path
-  // relative to mediaDir, see CLAUDE.md's Song index entry) — handled the
+  // relative to mediaDir) — handled the
   // same way a rescan already handles any file appearing/disappearing:
   // replace the record wholesale. Queue entries, favorites and play history
   // that point at the old id are moved to the new one.
@@ -1270,7 +1259,7 @@ function createApp(
     }
     reportProgress('cover', 'done');
 
-    // Lyrics (docs/superpowers/specs/2026-09-20-lyrics-design.md) — same
+    // Lyrics — same
     // best-effort, never-fail contract as the enrichment above. The song's
     // id doesn't exist yet (buildSongRecord hasn't run) so the result is
     // only stored once `record` is built, below.
@@ -1335,7 +1324,7 @@ function createApp(
     res.json({ ownerKey: ownerKey(singerFromRequest(req.query).deviceId) });
   });
 
-  // "Remove my own song" (settings.allowRemoveOwnSong, docs/feedback.md 1.1):
+  // "Remove my own song" (settings.allowRemoveOwnSong):
   // bypasses the restrictQueueControlsToAdmin gate entirely when the request
   // names a deviceId that matches this specific item's own addedBy deviceId
   // (Queue.add stores it, see src/queue.js) — checked per-request, not
@@ -1424,9 +1413,7 @@ function attachWebSocketServer(
   // queued, now stale. Broadcasting that stale argument re-added the
   // already-started song to every client's queue list right after the
   // nowPlaying broadcast, producing a normal (non-highlighted) queue row for
-  // the song that's already playing (docs/superpowers/sdd
-  // post-ship-round2-findings.md §3 — reproduced in
-  // test/playbackOrchestrator.test.js and test/server.test.js). Reading
+  // the song that's already playing. Reading
   // current state instead means a "late" redelivery of this listener just
   // re-broadcasts the same, still-correct snapshot — redundant, never stale.
   queue.on('change', () => broadcast({ type: 'queue', queue: enrichQueueSnapshot(queue.snapshot(), songIndex) }));
@@ -1436,7 +1423,7 @@ function attachWebSocketServer(
   // Ephemeral, per-request signal (no persistent "model" to emit a change on)
   // — routes in createApp() emit on this shared EventEmitter instead of
   // calling broadcast() directly, since broadcast() is private to this
-  // closure. See docs/superpowers/specs/2026-09-20-lyrics-design.md.
+  // closure.
   jobProgress.on('progress', (payload) => broadcast({ type: 'jobProgress', ...payload }));
   // The library was rescanned or a song was renamed: lists already shown are out of date.
   jobProgress.on('library', () => broadcast({ type: 'library' }));
@@ -1444,8 +1431,7 @@ function attachWebSocketServer(
   // Real open-connection count, feeding the idle overlay's "N connected"
   // line (see PlaybackOrchestrator#setConnectedCount /
   // src/idleOverlayTemplates.js) — the only genuinely live "how many people
-  // are here" number this app has, since there's no guest-identity system
-  // (see docs/feedback.md 1.1). Recomputed from wss.clients rather than
+  // are here" number this app has, since there's no guest-identity system. Recomputed from wss.clients rather than
   // hand-tracked with a counter, so it can't drift out of sync with reality.
   const notifyConnectedCount = () => {
     const count = [...wss.clients].filter((client) => client.readyState === client.OPEN).length;
@@ -1504,7 +1490,7 @@ function attachWebSocketServer(
 }
 
 // Actually launches mpv now (Phase 5 — previously only an IPC *client*
-// existed, see CLAUDE.md; nothing spawned mpv or loaded anything into it).
+// existed; nothing spawned mpv or loaded anything into it).
 // Spawn failure is non-fatal, matching this app's existing
 // graceful-degradation pattern for missing mpv/MEDIA_DIR/network: the
 // server still starts, MpvClient just keeps retrying the pipe in the
@@ -1662,7 +1648,7 @@ async function buildSongIndex({ statusPath } = {}) {
     // "every N files" wouldn't. Without the onFilesFound warning + this
     // heartbeat, a multi-minute scan produces zero output and is
     // indistinguishable from a hang — found via real use, not a
-    // hypothetical (see plan.md's Interim section).
+    // hypothetical.
     let lastLogAt = Date.now();
     // channelParserRules (config.local.json, plus the older channelFilenameOrder
     // key folded in — see resolveChannelParserRules in config.js): per-channel-
@@ -1742,7 +1728,7 @@ async function main() {
   const playback = new PlaybackController(mpv);
   // trustLoopback: true is what makes the host's own control-center tab
   // (opened by launch.bat at http://localhost:PORT/) come up pre-authenticated
-  // as admin with no PIN step — see src/auth.js and docs/feedback.md 1.10/6.1.
+  // as admin with no PIN step — see src/auth.js.
   // Only main() (a real boot) opts into this; every test constructs its own
   // AdminAuth directly and gets the plain-token-only default.
   const adminAuth = new AdminAuth(undefined, { trustLoopback: true });
@@ -1757,7 +1743,7 @@ async function main() {
   // so it should survive a restart rather than be shadowed by it. Every
   // subsequent live change re-saves this same file (see the settings.on('change')
   // listener below), which is what makes admin-panel edits durable at all —
-  // previously nothing ever persisted them (see CLAUDE.md's Settings entry).
+  // previously nothing ever persisted them.
   const persistedSettings = await loadPersistedSettings();
   const settings = new Settings({ ...config.defaultSettings, ...persistedSettings });
   settings.on('change', (state) => {
@@ -1790,8 +1776,7 @@ async function main() {
   }
 
   // Live "up next" panel composited on top of the idle background via mpv's
-  // own overlay-add command — see src/idleOverlay.js and CLAUDE.md's
-  // idle-screen entry for the spike this grew out of. Best-effort like the
+  // own overlay-add command — see src/idleOverlay.js for the spike this grew out of. Best-effort like the
   // idle screen itself: IdleOverlay.create() never throws, it resolves null
   // if Playwright/Chromium isn't available, and everything downstream
   // (PlaybackOrchestrator) already treats a null idleOverlay as "skip it".

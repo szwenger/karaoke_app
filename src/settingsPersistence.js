@@ -5,8 +5,7 @@ const { paths } = require('./paths');
 const { writeJsonAtomic } = require('./atomicWrite');
 
 // Snapshot of the live Settings state (src/settings.js), auto-saved on every
-// admin-panel change so it survives a server restart — see CLAUDE.md's
-// Settings entry. Lives in /data, not .cache/: this is real party
+// admin-panel change so it survives a server restart. Lives in /data, not .cache/: this is real party
 // configuration an admin set on purpose, not a regenerable cache (same
 // not-disposable convention as src/statsLog.js's play log).
 const DEFAULT_STATE_PATH = path.join(paths.dataDir, 'settings.json');

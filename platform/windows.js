@@ -10,9 +10,8 @@ const MOBILE_HOTSPOT_IP_PATTERN = /IPv4 Address[.\s]*:\s*(192\.168\.137\.\d+)/;
 
 // Windows ffmpeg builds generally aren't compiled with fontconfig, so
 // drawtext needs an explicit fontfile= path or it fails outright — this is
-// the one sanctioned place to know that (see src/idleScreen.js, and
-// CLAUDE.md's Core architectural rule about process.platform branches living
-// only in this adapter layer, not scattered through the app). Candidates are
+// the one sanctioned place to know that (see src/idleScreen.js):
+// process.platform branches live only in this adapter layer. Candidates are
 // checked in order; the first one that actually exists on this machine wins.
 const SYSTEM_FONT_CANDIDATES = [
   'C:\\Windows\\Fonts\\segoeui.ttf',
@@ -90,8 +89,7 @@ function checkRubberbandSupport() {
   });
 }
 
-// Windows Mobile Hotspot (the API confirmed working in the Phase 0 spike, see
-// plan.md) has no scriptable start/stop from netsh or a stable PowerShell
+// Windows Mobile Hotspot (the API confirmed working in the Phase 0 spike) has no scriptable start/stop from netsh or a stable PowerShell
 // cmdlet — only the WinRT NetworkOperatorTetheringManager API or the Settings
 // GUI. Automating that is a known follow-up, not yet implemented here: this
 // detects whether it's already running and reports its IP, and otherwise

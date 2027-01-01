@@ -1,6 +1,6 @@
 # Test-writing gotchas specific to this codebase
 
-Moved out of CLAUDE.md. Read before writing/debugging any test in `test/`.
+Read before writing/debugging any test in `test/`.
 
 1. **Raw WS message-before-open races** (`test/server.test.js`): register `open`/`message`
    listeners synchronously, before awaiting either — the server can send its first message
