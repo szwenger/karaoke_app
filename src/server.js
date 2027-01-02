@@ -377,7 +377,8 @@ function createApp(
   });
 
   app.get('/api/version', (req, res) => {
-    res.json({ version: require('../package.json').version });
+    // tv: this server has no window or tray of its own (see admin.pinHelperTextTv).
+    res.json({ version: require('../package.json').version, tv: !!tvPlayer });
   });
 
   // Admin-only PIN lookup for the tray's "Show admin PIN" menu item — kept
@@ -1736,6 +1737,11 @@ async function buildSongIndex({ statusPath } = {}) {
           const progress = BOOT_PROGRESS.scanStart + scanFraction * (BOOT_PROGRESS.scanEnd - BOOT_PROGRESS.scanStart);
           scanStatus.writeStatus({ phase: 'Scanning library...', done, total, progress }, statusPath);
           lastLogAt = now;
+          // Keeps what is already read if a long first scan gets interrupted. The save after the
+          // scan is the one that counts.
+          if (done < total) {
+            saveScanCache(cache).catch((err) => log.warn('Failed to save scan cache (next scan will be slower):', err.message));
+          }
         }
       },
     });

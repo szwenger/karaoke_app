@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { writeJsonAtomic } = require('./atomicWrite');
 const { log } = require('./log');
 const { paths } = require('./paths');
 
@@ -20,8 +21,7 @@ async function loadScanCache(cachePath = DEFAULT_CACHE_PATH) {
 }
 
 async function saveScanCache(cache, cachePath = DEFAULT_CACHE_PATH) {
-  await fs.mkdir(path.dirname(cachePath), { recursive: true });
-  await fs.writeFile(cachePath, JSON.stringify(cache), 'utf8');
+  await writeJsonAtomic(cachePath, cache); // also saved during a scan, which may be interrupted
 }
 
 // Bump whenever songIndex.js's ffprobe() return shape gains/changes a field
