@@ -168,7 +168,7 @@ An installed copy keeps its files in your home folder:
 The server runs on the NAS in a Docker container, and the TV app plays the songs. Both have to be in the
 same home network.
 
-#### 1. Server on TrueNAS
+#### Step 1: server on TrueNAS
 
 1. **Data folder:** under **Datasets**, add a dataset such as `karaoke-data` with the preset **Apps**.
    Settings, statistics, the queue and YouTube downloads are kept there.
@@ -182,13 +182,13 @@ same home network.
 4. **Check:** open `http://<address of the NAS>:3000` on your phone. The first start reads the whole
    library, which can take several minutes, and the page only opens after that.
 
-#### 1. Server with Docker elsewhere
+#### Step 1 without TrueNAS: Docker
 
 Download [`docker-compose.yml`](docker-compose.yml), change the two folders and the PIN, and set `user`
 to one that can read the songs and write to the data folder. Then run `docker compose up -d`. It has to
 be Linux, because the container uses the network of the host.
 
-#### 2. App on the Fire TV
+#### Step 2: app on the Fire TV
 
 1. Install **Downloader** from the Amazon app store.
 2. Allow it to install apps: open **Settings > My Fire TV > Developer options > Install unknown apps**
