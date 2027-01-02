@@ -209,19 +209,21 @@ class StatsLog {
   // `weighted` (used only for "Hot", see HOT_HALF_LIFE_MS above) ranks by
   // recency-decayed score instead of raw count; `count` is still the real
   // play count either way, just no longer what ordering is based on.
-  getTopSongs({ windowDays = null, limit = 5, weighted = false } = {}) {
+  // `songIdOf` maps a play to the id it counts for (see SongIndex.findPlayed).
+  getTopSongs({ windowDays = null, limit = 5, weighted = false, songIdOf = (e) => e.songId } = {}) {
     const cutoff = windowDays ? Date.now() - windowDays * 24 * 60 * 60 * 1000 : null;
     const now = Date.now();
     const counts = new Map();
     for (const entry of this.#entries) {
       if (cutoff !== null && entry.startedAt < cutoff) continue;
       const weight = weighted ? 2 ** (-(now - entry.startedAt) / HOT_HALF_LIFE_MS) : 1;
-      const existing = counts.get(entry.songId);
+      const songId = songIdOf(entry);
+      const existing = counts.get(songId);
       if (existing) {
         existing.count += 1;
         existing.score += weight;
       } else {
-        counts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1, score: weight });
+        counts.set(songId, { songId, title: entry.title, artist: entry.artist, count: 1, score: weight });
       }
     }
     return [...counts.values()]
@@ -231,7 +233,7 @@ class StatsLog {
   }
 
   // Party-wide aggregates, viewable by everyone (settings.showPartyStats).
-  getPartyStats() {
+  getPartyStats(songIdOf) {
     const totalPlaysAllTime = this.#entries.length;
     const uniqueDevices = new Set(this.#entries.map((e) => e.deviceId).filter(Boolean)).size;
 
@@ -263,16 +265,16 @@ class StatsLog {
       hourlyDistribution,
       avgSongsPerSession,
       longestSession,
-      topSongsWeek: this.getTopSongs({ windowDays: 7, limit: 5 }),
-      topSongsMonth: this.getTopSongs({ windowDays: 30, limit: 5 }),
-      topSongsYear: this.getTopSongs({ windowDays: 365, limit: 5 }),
+      topSongsWeek: this.getTopSongs({ windowDays: 7, limit: 5, songIdOf }),
+      topSongsMonth: this.getTopSongs({ windowDays: 30, limit: 5, songIdOf }),
+      topSongsYear: this.getTopSongs({ windowDays: 365, limit: 5, songIdOf }),
     };
   }
 
   // Personal, richer breakdown for one device (settings has no gate for this
   // — it's always on, same category as the theme/language prefs it sits next
   // to in the settings sheet's "This device" group).
-  getPersonalStats(deviceId) {
+  getPersonalStats(deviceId, songIdOf = (e) => e.songId) {
     const mine = this.#entries.filter((e) => e.deviceId === deviceId).sort((a, b) => a.startedAt - b.startedAt);
     if (mine.length === 0) {
       return { totalSongs: 0, totalSeconds: 0, topArtists: [], firstSungAt: null, mostSungSong: null, biggestNight: null };
@@ -284,9 +286,10 @@ class StatsLog {
     const songCounts = new Map();
     for (const entry of mine) {
       if (entry.artist) artistCounts.set(entry.artist, (artistCounts.get(entry.artist) || 0) + 1);
-      const existing = songCounts.get(entry.songId);
+      const songId = songIdOf(entry);
+      const existing = songCounts.get(songId);
       if (existing) existing.count += 1;
-      else songCounts.set(entry.songId, { songId: entry.songId, title: entry.title, artist: entry.artist, count: 1 });
+      else songCounts.set(songId, { songId, title: entry.title, artist: entry.artist, count: 1 });
     }
     const topArtists = [...artistCounts.entries()]
       .sort((a, b) => b[1] - a[1])

@@ -604,11 +604,13 @@ function createApp(
   // 'favorites' FILTERS down to only favorited songs (unlike the other three,
   // which just reorder) — most-recently-favorited first, per
   // favorites.ids()'s own ordering (see src/favorites.js).
+  const songIdOf = (play) => songIndex.findPlayed(play)?.id ?? play.songId;
+
   function sortSongs(songs, sort) {
     if (sort === 'alphabetical') return [...songs].sort((a, b) => a.title.localeCompare(b.title));
     if (sort === 'recent') return [...songs].sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
     if (sort === 'mostPlayed') {
-      const counts = new Map(statsLog.getTopSongs({ windowDays: null, limit: Infinity }).map((s) => [s.songId, s.count]));
+      const counts = new Map(statsLog.getTopSongs({ limit: Infinity, songIdOf }).map((s) => [s.songId, s.count]));
       return [...songs].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
     }
     if (sort === 'favorites') {
@@ -698,8 +700,8 @@ function createApp(
   // `random` alone covers a party with no stats yet. Frontend only renders a
   // section that isn't empty.
   app.get('/api/songs/recommendations', (req, res) => {
-    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true }), songIndex, RECOMMENDATION_LIMIT);
-    const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ windowDays: null, limit: Infinity }), songIndex, RECOMMENDATION_LIMIT);
+    const hot = resolveTopSongs(statsLog.getTopSongs({ windowDays: 7, limit: Infinity, weighted: true, songIdOf }), songIndex, RECOMMENDATION_LIMIT);
+    const bestOfAllTime = resolveTopSongs(statsLog.getTopSongs({ limit: Infinity, songIdOf }), songIndex, RECOMMENDATION_LIMIT);
     const random = pickRandomSongs(songIndex.getAll(), RECOMMENDATION_LIMIT);
     res.json({
       hot: publicSongs(hot),
@@ -962,7 +964,7 @@ function createApp(
   // in public/app.js), not whether the route exists; matches how
   // showQueueEta/showModeSelector etc. work (no route gating).
   app.get('/api/stats/party', (req, res) => {
-    res.json(statsLog.getPartyStats());
+    res.json(statsLog.getPartyStats(songIdOf));
   });
 
   // deviceId (see public/app.js's getDeviceId()) scopes this to one device's
@@ -972,7 +974,7 @@ function createApp(
   app.get('/api/stats/personal', (req, res) => {
     const deviceId = String(req.query.deviceId || '');
     if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
-    res.json(statsLog.getPersonalStats(deviceId));
+    res.json(statsLog.getPersonalStats(deviceId, songIdOf));
   });
 
   // ---- Stats management (admin) ----
@@ -986,7 +988,7 @@ function createApp(
   // Every logged song with its play count, for the admin's "delete one
   // song's plays" picker.
   app.get('/api/stats/songs', adminAuth.middleware(), (req, res) => {
-    res.json(statsLog.getTopSongs({ limit: Infinity }));
+    res.json(statsLog.getTopSongs({ limit: Infinity, songIdOf }));
   });
 
   // from/to are inclusive host-local days (YYYY-MM-DD), matching the
@@ -1019,7 +1021,7 @@ function createApp(
   }));
 
   app.delete('/api/stats/songs/:songId', adminAuth.middleware(), asyncRoute(async (req, res) => {
-    res.json({ removed: await statsLog.deleteWhere((e) => e.songId === req.params.songId) });
+    res.json({ removed: await statsLog.deleteWhere((e) => songIdOf(e) === req.params.songId) });
   }));
 
   app.delete('/api/stats', adminAuth.middleware(), asyncRoute(async (req, res) => {

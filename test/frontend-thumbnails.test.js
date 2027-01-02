@@ -24,20 +24,39 @@ const { StatsLog } = require('../src/statsLog');
 // passes against both the broken and the fixed markup) — this static check
 // is the one part of the regression that's actually deterministic: it reads
 // the real served file and fails the instant songThumbHtml goes back to
-// loading="lazy" or a data-src/observer pattern, regardless of what any
+// loading="lazy" or an observer pattern, regardless of what any
 // particular browser's lazy-load heuristics happen to do that day.
-test('songThumbHtml renders thumbnails eagerly — no loading="lazy", no data-src deferral', async () => {
+//
+// loadThumbs() does use data-src, but only as a queue: it sets src on every
+// waiting image itself, a few at a time, and never asks the browser whether one
+// is visible enough to load. That is what the test below runs.
+test('every cover gets loaded, a few at a time, on-screen ones first, without lazy loading', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  const match = source.match(/function songThumbHtml\(song\) \{[\s\S]*?\n  \}/);
-  assert.ok(match, 'could not find songThumbHtml in public/app.js — did it move or get renamed?');
-  // Only the actual returned template literal, not the surrounding comments
-  // (which reference loading="lazy" in prose, describing why it was removed).
-  const returnLine = match[0].match(/return song\.hasThumbnail[\s\S]*?: '<div class="song-thumb-placeholder"[^;]*;/);
-  assert.ok(returnLine, 'could not find the return statement inside songThumbHtml');
-  const markup = returnLine[0];
-  assert.doesNotMatch(markup, /loading=["']lazy["']/, 'must not defer via native loading="lazy" — see the Ed Sheeran repro in git history');
-  assert.doesNotMatch(markup, /data-src=/, 'must not defer via a data-src/IntersectionObserver pattern — also failed in real-world testing');
-  assert.match(markup, /<img class="song-thumb" src="/, 'must set src= directly so the browser fetches immediately');
+  const html = source.match(/function songThumbHtml\(song\) \{[\s\S]*?\n  \}/)[0];
+  const loader = source.match(/const MAX_THUMBS_LOADING[\s\S]*?function loadThumbs\(\) \{[\s\S]*?\n  \}/)[0];
+  assert.doesNotMatch(html.replace(/^\s*\/\/.*$/gm, ''), /loading=["']lazy["']/);
+  assert.doesNotMatch(loader, /IntersectionObserver/);
+
+  const started = [];
+  const image = (n) => ({
+    dataset: { src: `/${n}` },
+    offsetParent: n === 11 ? null : {}, // one in a hidden tab
+    getBoundingClientRect: () => ({ top: n * 100, bottom: n * 100 + 50, height: 50 }),
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    set src(url) { started.push({ url, img: this }); },
+  });
+  const images = Array.from({ length: 12 }, (_, n) => image(n)).reverse();
+  const document = { querySelectorAll: () => images.filter((i) => i.dataset.src) };
+  new Function('document', 'window', `${loader}; loadThumbs();`)(document, { innerHeight: 400 });
+
+  assert.deepEqual(started.map((s) => s.url).sort(), ['/0', '/1', '/2', '/3']);
+  for (let n = 0; n < started.length; n++) {
+    assert.ok(started.length - n <= 4, 'never more than 4 at once');
+    started[n].img.listeners[n % 2 ? 'load' : 'error'](); // a failed one frees its place too
+  }
+  assert.equal(new Set(started.map((s) => s.url)).size, 12);
+  assert.equal(started.at(-1).url, '/11', 'the hidden one comes last, but it does come');
 });
 
 // This is the one test in the suite that drives a real browser (playwright,

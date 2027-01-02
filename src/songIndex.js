@@ -340,8 +340,12 @@ function toWords(text) {
   return String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+const nameKey = (song) => (song.title && song.artist ? JSON.stringify([song.title, song.artist]) : null);
+
 class SongIndex {
   #songs = [];
+  #byId = new Map();
+  #byName = new Map();
   #words = []; // per song, same order as #songs: { plain, translit }
   #fuse;
   #fuseWithTranslit;
@@ -364,6 +368,13 @@ class SongIndex {
       titleTranslit: cyrillicToLatin(song.title),
       artistTranslit: cyrillicToLatin(song.artist),
     }));
+    this.#byId = new Map();
+    this.#byName = new Map();
+    for (const song of this.#songs) {
+      const name = nameKey(song);
+      if (!this.#byId.has(song.id)) this.#byId.set(song.id, song);
+      if (name && !this.#byName.has(name)) this.#byName.set(name, song);
+    }
     this.#words = this.#songs.map((song) => {
       const plain = toWords(`${song.artist ?? ''} ${song.title ?? ''}`).join(' ');
       return { plain, translit: `${plain} ${toWords(`${song.artistTranslit ?? ''} ${song.titleTranslit ?? ''}`).join(' ')}` };
@@ -381,7 +392,14 @@ class SongIndex {
   }
 
   getById(id) {
-    return this.#songs.find((song) => song.id === id) || null;
+    return this.#byId.get(id) || null;
+  }
+
+  // The song a logged play belongs to. Ids are a hash of the path, so the same
+  // song has another id on another system (\ or /) or after moving to another
+  // folder; an imported stats log is then matched by title and artist.
+  findPlayed(play) {
+    return this.getById(play.songId) || this.#byName.get(nameKey(play)) || null;
   }
 
   getArtists() {
