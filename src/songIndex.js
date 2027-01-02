@@ -317,9 +317,9 @@ async function mapWithConcurrency(items, limit, fn, onItemDone, isCancelled) {
 // on a cache hit. Mutated in place; the caller owns loading/saving it.
 async function scanMediaFolder(
   mediaDir,
-  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelParserRules, isCancelled } = {},
+  { probe = ffprobe, concurrency = DEFAULT_PROBE_CONCURRENCY, onProgress, onFilesFound, cache, channelParserRules, isCancelled, subfolder = '' } = {},
 ) {
-  const filePaths = await walk(mediaDir);
+  const filePaths = await walk(path.join(mediaDir, subfolder));
   onFilesFound?.(filePaths.length);
   const effectiveProbe = cache ? wrapProbeWithCache(probe, cache, mediaDir) : probe;
   const songs = await mapWithConcurrency(

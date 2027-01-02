@@ -1715,9 +1715,10 @@ function startTvPlayer(queue, songIndex) {
 // the web server coming up are comparatively quick and fixed-ish.
 const BOOT_PROGRESS = { scanStart: 0.05, scanEnd: 0.7, mpvEnd: 0.9 };
 
-// Songs downloaded while there was no song folder. Few, so not cached.
+// Songs downloaded while there was no song folder, or a read-only one. Few, so not cached. Only
+// their own subfolder: the app's folder can also hold the idle video and songs converted for a TV.
 function scanFallbackDownloads() {
-  return scanMediaFolder(APP_LOCAL_MEDIA_ROOT, { channelParserRules: resolveChannelParserRules(loadConfig()) })
+  return scanMediaFolder(APP_LOCAL_MEDIA_ROOT, { subfolder: DOWNLOADS_DIRNAME, channelParserRules: resolveChannelParserRules(loadConfig()) })
     .catch(() => []); // nothing was downloaded there yet
 }
 
