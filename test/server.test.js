@@ -2798,6 +2798,24 @@ test('POST /api/library/rescan with background: answers at once, reports progres
   }
 });
 
+test("buildSongIndex(): finds downloads in the app's own folder, but not the idle video or converted songs next to them", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-own-folder-'));
+  try {
+    for (const file of ['songs/A - One.mp4', 'data/karaoke_app-downloads/B - Two.mp4', 'data/cache/idle/idle.mp4', 'data/cache/tv/abc.mp4']) {
+      await fs.mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+      await fs.writeFile(path.join(dir, file), '');
+    }
+    // A separate process, because the folders are read once when the app is loaded.
+    const code = `require(${JSON.stringify(require.resolve('../src/server'))}).buildSongIndex({ statusPath: ${JSON.stringify(path.join(dir, 'status.json'))} })
+      .then((index) => { console.log('titles=' + index.getAll().map((s) => s.title).sort()); process.exit(); })`;
+    const env = { ...process.env, MEDIA_DIR: path.join(dir, 'songs'), KARAOKE_DATA_DIR: path.join(dir, 'data'), KARAOKE_CACHE_DIR: path.join(dir, 'data', 'cache'), KARAOKE_LOG_DIR: path.join(dir, 'logs') };
+    const { stdout } = await require('node:util').promisify(require('node:child_process').execFile)(process.execPath, ['-e', code], { env });
+    assert.match(stdout, /^titles=One,Two$/m);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('buildSongIndex(): with MEDIA_DIR unset, writes a status entry explaining there is nothing to scan', async () => {
   const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
   const previousMediaDir = process.env.MEDIA_DIR;
