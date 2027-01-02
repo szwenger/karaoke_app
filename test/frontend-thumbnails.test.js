@@ -156,3 +156,37 @@ test('search result thumbnails all load on their own, with no scrolling and no m
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+// The dialog was still inert when its field got the focus, so the PIN needed an
+// extra tap and an iPhone never opened its keyboard.
+test('the PIN field has the focus right after opening it from the settings', async (t) => {
+  let browser;
+  try {
+    browser = await require('playwright').chromium.launch();
+  } catch (err) {
+    t.skip(`could not launch headless Chromium (${err.message})`);
+    return;
+  }
+  const { server, tmpDir, baseUrl } = await startServer([]);
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => localStorage.setItem('karaoke.profileName', 'Test'));
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    // Within the click itself, because that is all an iPhone accepts.
+    const focused = await page.evaluate(() => {
+      document.getElementById('settings-toggle').click();
+      return new Promise((resolve) => setTimeout(() => {
+        document.getElementById('settings-admin-pill').click();
+        resolve(document.activeElement.id);
+      }, 300));
+    });
+    assert.equal(focused, 'admin-pin-input');
+    await page.keyboard.type('12');
+    assert.equal(await page.inputValue('#admin-pin-input'), '12');
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

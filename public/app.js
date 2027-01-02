@@ -3342,6 +3342,7 @@
       cancelButton.addEventListener('click', onCancel);
       modal.addEventListener('click', onOverlay);
       modal.hidden = false;
+      syncDialogs();
       if (askForText) input.focus();
     });
   }
@@ -3957,6 +3958,7 @@
       pinError.hidden = true;
       modal.hidden = false;
       updatePinBoxesDisplay(pinInput);
+      syncDialogs();
       pinInput.focus();
     }
     function closeModal() {
@@ -5016,6 +5018,11 @@
       .reduce((top, el) => (top && Number(getComputedStyle(top).zIndex) > Number(getComputedStyle(el).zIndex) ? top : el), null);
   }
 
+  // Opened over another dialog, a dialog is inert until this has run, and then
+  // focusing a field in it does nothing. It runs by itself, but only after the
+  // current handler, and an iPhone opens its keyboard only from within the tap.
+  let syncDialogs = () => {};
+
   function initDialogs() {
     const dialogs = [...document.querySelectorAll(DIALOG_SELECTOR)];
     const returnFocusTo = new Map(); // open dialog -> what had focus before it
@@ -5050,6 +5057,7 @@
       target?.focus({ preventScroll: true });
     }
 
+    syncDialogs = sync;
     const observer = new MutationObserver(sync);
     for (const el of dialogs) observer.observe(el, { attributes: true, attributeFilter: ['hidden'] });
     sync();
