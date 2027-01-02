@@ -20,5 +20,6 @@ ENV NODE_ENV=production KARAOKE_PLAYER=tv MEDIA_DIR=/songs KARAOKE_DATA_DIR=/dat
 USER node
 VOLUME /data
 EXPOSE 3000
-HEALTHCHECK --start-period=10m CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/tv/info').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+# Rare after the start: each check starts a Node process, more work than the idle server itself.
+HEALTHCHECK --interval=10m --start-period=10m --start-interval=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/tv/info').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "src/server.js"]

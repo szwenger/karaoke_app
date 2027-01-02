@@ -1478,7 +1478,7 @@ test('GET /api/version reports the version from package.json', async () => {
   const { server, baseUrl } = await startServer();
   try {
     const res = await request(baseUrl, 'GET', '/api/version');
-    assert.deepEqual(res.json(), { version: require('../package.json').version });
+    assert.deepEqual(res.json(), { version: require('../package.json').version, tv: false });
   } finally {
     await closeServer(server);
   }

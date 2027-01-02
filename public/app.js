@@ -4052,8 +4052,12 @@
   function openSettingsSheet() {
     document.getElementById('settings-modal').hidden = false;
     // Asked on every open: after an update, a page left open would show the old version.
-    api('GET', '/api/version').then(({ version }) => {
+    api('GET', '/api/version').then(({ version, tv }) => {
       document.getElementById('app-version').textContent = `Karaoke Queue ${version}`;
+      // A server without a screen has no tray menu that shows the PIN.
+      const pinHelper = document.querySelector('#admin-modal .modal-subtitle');
+      pinHelper.dataset.i18n = tv ? 'admin.pinHelperTextTv' : 'admin.pinHelperText';
+      pinHelper.textContent = t(pinHelper.dataset.i18n);
     }).catch(() => {});
     updateCurrentModeLabel();
     // Preset names need state.modes loaded — cheap/memoized, and only
