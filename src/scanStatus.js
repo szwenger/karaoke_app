@@ -27,6 +27,10 @@ function isCancelled(cancelPath = DEFAULT_CANCEL_PATH) {
   return fs.existsSync(cancelPath);
 }
 
+function requestCancel(cancelPath = DEFAULT_CANCEL_PATH) {
+  fs.writeFileSync(cancelPath, '');
+}
+
 function clearCancelFlag(cancelPath = DEFAULT_CANCEL_PATH) {
   try {
     fs.unlinkSync(cancelPath);
@@ -35,4 +39,4 @@ function clearCancelFlag(cancelPath = DEFAULT_CANCEL_PATH) {
   }
 }
 
-module.exports = { writeStatus, isCancelled, clearCancelFlag, DEFAULT_STATUS_PATH, DEFAULT_CANCEL_PATH };
+module.exports = { writeStatus, isCancelled, requestCancel, clearCancelFlag, DEFAULT_STATUS_PATH, DEFAULT_CANCEL_PATH };

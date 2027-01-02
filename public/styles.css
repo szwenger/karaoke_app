@@ -418,6 +418,12 @@ body.is-admin .admin-only {
   display: revert;
 }
 
+/* `revert` above also undoes the browser's own rule for [hidden]. */
+#rescan-eyebrow[hidden],
+#rescan-group[hidden] {
+  display: none;
+}
+
 .queue-controls-only {
   display: none;
 }

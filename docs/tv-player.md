@@ -24,4 +24,5 @@ The queue is kept in `data/queue.json` (`src/queuePersistence.js`), so it is sti
 - The song folder is read-only. Settings, queue, statistics, cache and YouTube downloads go into the data folder.
 - `KARAOKE_ADMIN_PIN` (exactly 4 digits) sets the admin PIN. With it, nobody is admin without the PIN, not even on the NAS itself. The server doesn't start if it is empty or has another length.
 - The song folder is set in the install file. Guest Wi-Fi can't be set.
+- New songs: "Rescan library" in the admin settings on a phone, or a restart. A first scan that gets interrupted continues where it stopped.
 - It uses the network of the NAS directly, so the QR code shows the right address. Port 3000, or set `PORT`. The app only finds port 3000 by itself.

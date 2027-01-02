@@ -799,9 +799,18 @@ function createApp(
   // scan result is what prunes gone files — anything
   // missing from the new list just isn't there anymore, no separate "is this
   // still on disk" check needed.
-  app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
+  // For the button in the phone settings: what GET /api/library/rescan reports.
+  let rescan = { running: false, done: 0, total: 0 };
+
+  async function rescanLibrary() {
+    const current = { running: true, done: 0, total: 0 };
+    rescan = current;
+    const finish = (status, body) => {
+      Object.assign(current, { running: false, cancelled: Boolean(body.cancelled), failed: status !== 200 });
+      return { status, body };
+    };
     const scannedDir = mediaDir;
-    if (!scannedDir) return res.status(503).json({ error: 'no media folder configured' });
+    if (!scannedDir) return finish(503, { error: 'no media folder configured' });
     let songs;
     try {
       const cache = await loadScanCache();
@@ -811,7 +820,9 @@ function createApp(
         probe,
         channelParserRules: resolveChannelParserRules(loadConfig()),
         isCancelled: scanStatus.isCancelled,
+        onFilesFound: (total) => { current.total = total; },
         onProgress: (done, total) => {
+          current.done = done;
           // Throttled to ~10s (matching buildSongIndex()'s own status-write
           // throttle) rather than firing on every file — a large library
           // rescan can tick hundreds of times a second, which was hammering
@@ -849,18 +860,19 @@ function createApp(
       // ever needed.
       log.warn(`Library rescan failed to read ${scannedDir}: ${err.message}`);
       scanStatus.writeStatus({ phase: 'Rescan failed', finished: true, error: err.message });
-      return res.status(503).json({ error: `Media folder not reachable: ${scannedDir}` });
+      scanStatus.clearCancelFlag(); // or it would stop the next scan
+      return finish(503, { error: `Media folder not reachable: ${scannedDir}` });
     }
     // The folder was changed during this scan: its songs must not replace the new folder's.
     if (scannedDir !== mediaDir) {
       scanStatus.clearCancelFlag(); // it was meant for this scan, not for the new folder's
       scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
-      return res.status(409).json({ error: 'the song folder was changed during the scan' });
+      return finish(409, { error: 'the song folder was changed during the scan' });
     }
     if (scanStatus.isCancelled()) {
       scanStatus.clearCancelFlag();
       scanStatus.writeStatus({ phase: 'Rescan cancelled', finished: true });
-      return res.json({ cancelled: true, songCount: songIndex.getAll().length });
+      return finish(200, { cancelled: true, songCount: songIndex.getAll().length });
     }
     needsScan = false;
     // Songs downloaded while there was no song folder live in the app's own folder.
@@ -876,8 +888,31 @@ function createApp(
     queue.pruneMissingSongs(newIds);
     jobProgress.emit('library');
     scanStatus.writeStatus({ phase: 'Rescan complete', finished: true });
-    res.json({ songCount: songs.length, added, removed });
+    return finish(200, { songCount: songs.length, added, removed });
+  }
+
+  // `background` answers at once: a phone gives up on a request that takes minutes.
+  app.post('/api/library/rescan', adminAuth.middleware(), asyncRoute(async (req, res) => {
+    const start = () => rescanLibrary().catch((err) => {
+      Object.assign(rescan, { running: false, failed: true });
+      throw err;
+    });
+    if (req.body?.background) {
+      if (!rescan.running) start().catch((err) => log.warn('Library rescan failed:', err.message));
+      return res.status(202).json({});
+    }
+    const { status, body } = await start();
+    res.status(status).json(body);
   }));
+
+  app.get('/api/library/rescan', adminAuth.middleware(), (req, res) => {
+    res.json({ ...rescan, songCount: songIndex.getAll().length });
+  });
+
+  app.post('/api/library/rescan/cancel', adminAuth.middleware(), (req, res) => {
+    if (rescan.running) scanStatus.requestCancel();
+    res.json({});
+  });
 
   // Admin-only batch thumbnail pre-extraction ("Optimize library"): runs the
   // exact same ensureThumbnail() every GET /api/songs/:id/thumbnail already
