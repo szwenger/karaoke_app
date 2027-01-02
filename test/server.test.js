@@ -1443,6 +1443,27 @@ test('GET /api/songs/recommendations always returns random, and hot/bestOfAllTim
   }
 });
 
+test('plays imported from another system count for the same song under its id here', async () => {
+  const song = { id: 'linux-id', title: 'Song A', artist: 'Artist A', hasThumbnail: false };
+  const other = { id: 'other-id', title: 'Song B', artist: 'Artist B', hasThumbnail: false };
+  const play = (songId, startedAt) => ({ songId, title: 'Song A', artist: 'Artist A', duration: 200, deviceId: 'd1', addedBy: null, startedAt });
+  const logPath = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-stats-')), 'stats-log.jsonl');
+  const statsLog = new StatsLog([play('windows-id', Date.now() - 2000), play('linux-id', Date.now() - 1000)], logPath);
+  const adminAuth = new AdminAuth('4242');
+  const { server, baseUrl } = await startServer({ songIndex: new SongIndex([other, song]), statsLog, adminAuth });
+  try {
+    const get = async (url) => (await request(baseUrl, 'GET', url)).json();
+    const reco = await get('/api/songs/recommendations');
+    assert.deepEqual(reco.hot.map((s) => s.id), ['linux-id']);
+    assert.deepEqual(reco.bestOfAllTime.map((s) => s.id), ['linux-id']);
+    assert.equal((await get('/api/songs?sort=mostPlayed'))[0].id, 'linux-id');
+    assert.deepEqual((await get('/api/stats/party')).topSongsMonth.map((s) => [s.songId, s.count]), [['linux-id', 2]]);
+    assert.equal((await get('/api/stats/personal?deviceId=d1')).mostSungSong.count, 2);
+  } finally {
+    closeServer(server);
+  }
+});
+
 test('GET /api/admin/display-info is public and returns the PIN only when showAdminPinInQrModal is on', async () => {
   const adminAuth = new AdminAuth('4242');
   const hostInfo = { pin: adminAuth.getPin(), url: 'http://192.168.137.1:3000', qrDataUrl: 'data:image/png;base64,xyz' };

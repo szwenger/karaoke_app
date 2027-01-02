@@ -602,15 +602,43 @@
     // depends on browser intersection timing this container apparently doesn't
     // give it). Thumbnails are small (tens of KB, cached to disk after first
     // extraction) and the server already caps concurrent ffmpeg extractions
-    // (withThumbnailConcurrencyLimit in src/server.js), so eager loading has no
-    // real downside here — just images that reliably show up.
+    // (withThumbnailConcurrencyLimit in src/server.js). Every image does get
+    // loaded, just a few at a time (loadThumbs).
     // onload adds .loaded to stop the CSS pulse (styles.css) — a plain
     // inline handler since there's nothing to clean up per-element and this is
     // the one shared render path for every thumbnail in the app
     // (search/queue/recommendations/picker). A failed one: see onImageError.
-    return song.hasThumbnail && state.settings.thumbnailsEnabled && !thumbnailsHiddenLocally()
-      ? `<img class="song-thumb" src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" />`
-      : '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
+    if (!song.hasThumbnail || !state.settings.thumbnailsEnabled || thumbnailsHiddenLocally()) {
+      return '<div class="song-thumb-placeholder" aria-hidden="true"></div>';
+    }
+    clearTimeout(thumbTimer);
+    thumbTimer = setTimeout(loadThumbs); // once the caller has put the HTML on the page
+    return `<img class="song-thumb" data-src="/api/songs/${encodeURIComponent(song.id)}/thumbnail" alt="" onload="this.classList.add('loaded')" />`;
+  }
+
+  // A browser opens only 6 connections to one server. With hundreds of covers
+  // requested at once, each needing a first extraction, a search waited behind
+  // all of them (9 s measured). So: a few at a time, those on screen first.
+  const MAX_THUMBS_LOADING = 4;
+  const thumbsLoading = new Set();
+  let thumbTimer;
+  function loadThumbs() {
+    while (thumbsLoading.size < MAX_THUMBS_LOADING) {
+      const waiting = [...document.querySelectorAll('img.song-thumb[data-src]')];
+      const img = waiting.find((i) => {
+        const { top, bottom, height } = i.getBoundingClientRect();
+        return height > 0 && bottom > 0 && top < window.innerHeight;
+      }) || waiting.find((i) => i.offsetParent) || waiting[0];
+      if (!img) return;
+      const done = () => {
+        if (thumbsLoading.delete(img)) loadThumbs();
+      };
+      thumbsLoading.add(img);
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      img.src = img.dataset.src;
+      delete img.dataset.src;
+    }
   }
 
   const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -630,7 +658,7 @@
       img.dataset.tries = tries + 1;
       img.classList.add('song-thumb-placeholder');
       img.src = BLANK_IMAGE;
-      if (tries < THUMB_RETRIES) setTimeout(() => { if (img.isConnected) img.src = url; }, THUMB_RETRY_MS);
+      if (tries < THUMB_RETRIES) setTimeout(() => { img.dataset.src = url; loadThumbs(); }, THUMB_RETRY_MS);
     }
   }
   document.addEventListener('error', onImageError, true); // image errors don't bubble
@@ -950,16 +978,12 @@
   // just normal flow and the *page* scrolls instead, so a container-scroll
   // listener alone never fires on mobile. Bounding-rect distance from the
   // viewport works the same way regardless of which element actually owns
-  // the scrollbar, so one check covers both layouts — hence listening on
-  // both the container and the window. offsetParent check skips the
+  // the scrollbar, so one check covers both layouts. Scroll events don't
+  // bubble, hence one capturing listener on the window: it hears whichever
+  // element scrolls (naming the element broke when the layout changed). offsetParent check skips the
   // (irrelevant, display:none) hidden tab on mobile, so scrolling the Queue
   // tab can't silently drain the other tab's pending batch.
-  // scrollContainerId is the element that actually scrolls on desktop
-  // (overflow-y: auto in styles.css); listId is the <ul> whose last row's
-  // position is checked — the same element for #search-results, but
-  // #search-browse-list's scrolling ancestor is its #search-browse wrapper
-  // (it also holds the sort <select>), so the two differ there.
-  function attachInfiniteScroll(scrollContainerId, listId, hasPending, appendBatch) {
+  function attachInfiniteScroll(listId, hasPending, appendBatch) {
     function maybeLoadMore() {
       if (!hasPending()) return;
       const list = document.getElementById(listId);
@@ -967,8 +991,7 @@
       if (!lastRow || list.offsetParent === null) return;
       if (lastRow.getBoundingClientRect().bottom <= window.innerHeight + 200) appendBatch();
     }
-    document.getElementById(scrollContainerId).addEventListener('scroll', maybeLoadMore, { passive: true });
-    window.addEventListener('scroll', maybeLoadMore, { passive: true });
+    window.addEventListener('scroll', maybeLoadMore, { passive: true, capture: true });
   }
 
   function renderSearchResults(rawSongs) {
@@ -1184,7 +1207,7 @@
     document.getElementById('search-browse-sort').addEventListener('change', (e) => {
       loadLibraryBrowse(e.target.value);
     });
-    attachInfiniteScroll('search-browse', 'search-browse-list', () => state.browseResultsPending.length > 0, appendBrowseResultsBatch);
+    attachInfiniteScroll('search-browse-list', () => state.browseResultsPending.length > 0, appendBrowseResultsBatch);
   }
 
   function initSearch() {
@@ -1243,7 +1266,7 @@
     attachLongPressFavorite('search-results');
     attachLongPressFavorite('search-recommendations');
 
-    attachInfiniteScroll('search-results', 'search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
+    attachInfiniteScroll('search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
   }
 
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
