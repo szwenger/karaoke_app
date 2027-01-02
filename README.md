@@ -87,7 +87,7 @@ Several of these features are off by default. An admin can enable them in **Sett
 | Windows | Supported (installer or from source) |
 | Linux | Supported, developed on Fedora with GNOME. Testing with a real TV, phones and hotspot is still pending. |
 | NAS or home server (Docker, x86_64) | Supported together with the TV app, developed on TrueNAS |
-| TV app | Fire TV with Fire OS, tested on a Fire TV Stick (3rd generation) and a Fire TV Stick 4K. Other Android TV devices from Android 7.1 may work, but are untested. Newer sticks with Vega OS can't install it. |
+| TV app | Fire TV with Fire OS, tested on a Fire TV Stick (3rd generation) and a Fire TV Stick 4K. Other Android TV devices from Android 7.1 may work, but are untested. Sticks with Vega OS, such as the Fire TV Stick 4K Select, [can't install it](https://www.aftvnews.com/these-are-the-fire-tvs-that-dont-support-sideloading-or-downloader-due-to-vega-os-replacing-fire-os/). |
 | macOS | Not supported yet |
 
 ## Requirements
