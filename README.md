@@ -18,9 +18,14 @@
 ## Why
 
 Karaoke apps want accounts, subscriptions or a stream of whatever they licensed. This one plays
-**your own song files** through [mpv](https://mpv.io/) on one computer, and every guest controls
-it from their own phone browser with nothing to install. It runs on your network, with no
-cloud and no sign-up.
+**your own song files**, and every guest controls it from their own phone browser with nothing to
+install. It runs on your network, with no cloud and no sign-up.
+
+There are two ways to run it:
+
+- **On a computer** connected to the TV. It plays the songs itself, through [mpv](https://mpv.io/).
+- **On a NAS or home server**, with the [TV app](#on-a-nas-with-the-tv-app) playing on a Fire TV. No
+  computer has to be on.
 
 Need songs to sing? Its sister project [Karaoke Companion](https://github.com/szwenger/karaoke_companion)
 turns ordinary songs into karaoke videos.
@@ -70,6 +75,7 @@ turns ordinary songs into karaoke videos.
 - Mode presets and detailed feature toggles in the settings panel
 - A TV idle screen with join and Wi-Fi QR codes
 - Optional YouTube search and download for songs missing from your library
+- A NAS version with an app for the TV, so no computer has to be on
 - A system tray icon to open the control center, show the PIN or quit
 
 Several of these features are off by default. An admin can enable them in **Settings**.
@@ -80,9 +86,14 @@ Several of these features are off by default. An admin can enable them in **Sett
 |---|---|
 | Windows | Supported (installer or from source) |
 | Linux | Supported, developed on Fedora with GNOME. Testing with a real TV, phones and hotspot is still pending. |
+| NAS or home server (Docker, x86_64) | Supported together with the TV app, developed on TrueNAS |
+| TV app | Fire TV with Fire OS, tested on a Fire TV Stick (3rd generation) and a Fire TV Stick 4K. Other Android TV devices from Android 7.1 may work, but are untested. Newer sticks with Vega OS can't install it. |
 | macOS | Not supported yet |
 
 ## Requirements
+
+For running it from source. The Windows installer and the NAS version include everything, and the Linux
+packages bring or install what they need.
 
 | Software | Purpose | Required |
 |---|---|---|
@@ -151,6 +162,60 @@ An installed copy keeps its files in your home folder:
 | Settings, favorites, statistics, fallback downloads | `~/.local/share/karaoke-app/` |
 | Caches (thumbnails, song scan) | `~/.cache/karaoke-app/` |
 | Logs | `~/.local/state/karaoke-app/` |
+
+### On a NAS, with the TV app
+
+The server runs on the NAS in a Docker container, and the TV app plays the songs. Both have to be in the
+same home network.
+
+#### 1. Server on TrueNAS
+
+1. **Data folder:** under **Datasets**, add a dataset such as `karaoke-data` with the preset **Apps**.
+   Settings, statistics, the queue and YouTube downloads are kept there.
+2. **Song folder:** open the permissions of the dataset with your songs, choose **Add Item** and set
+   *Who* to **User**, *User* to **apps**, *Permissions* to **Read** and *Flags* to **Inherit**. Tick
+   **Apply permissions recursively** and save. The user list is long: type `apps` to find it.
+3. **Install:** go to **Apps > Discover Apps**, open the menu with the three dots and choose
+   **Install via YAML**. Name the app `karaoke` and paste the content of
+   [`docker-compose.yml`](docker-compose.yml). Change the two folders to yours and enter a PIN of
+   4 digits between the quotes. The server doesn't start without a PIN.
+4. **Check:** open `http://<address of the NAS>:3000` on your phone. The first start reads the whole
+   library, which can take several minutes, and the page only opens after that.
+
+#### 1. Server with Docker elsewhere
+
+Download [`docker-compose.yml`](docker-compose.yml), change the two folders and the PIN, and set `user`
+to one that can read the songs and write to the data folder. Then run `docker compose up -d`. It has to
+be Linux, because the container uses the network of the host.
+
+#### 2. App on the Fire TV
+
+1. Install **Downloader** from the Amazon app store.
+2. Allow it to install apps: open **Settings > My Fire TV > Developer options > Install unknown apps**
+   and turn on Downloader. If there are no developer options, open **About** and press the middle button
+   seven times on the name of the stick.
+3. Open Downloader and enter this address:
+   ```
+   github.com/szwenger/karaoke_app/releases/latest/download/karaoke-tv.apk
+   ```
+4. Open **Karaoke**. It finds the server by itself and shows the QR code for your guests. If it doesn't,
+   choose **Enter address** and type the one of your NAS, for example `192.168.0.50:3000`.
+
+With a computer and [adb](https://developer.android.com/tools/adb) you can also use
+`adb connect <address of the Fire TV>` and `adb install karaoke-tv.apk`.
+
+#### Good to know
+
+- **New songs:** log in as admin on your phone and choose **Settings > Rescan library**.
+- **Song files stay untouched.** The server can only read them. If a TV can't play a format, for example
+  FLAC or 4K on some sticks, the server converts a copy before the song starts. The copies take up to
+  10 GB in the data folder.
+- **Several TVs:** one TV plays at a time. Another one offers to take over.
+- **Updating the server:** press **Update** on the app in TrueNAS, which looks for new versions once a day.
+  With Docker, run `docker compose pull` and `docker compose up -d`.
+- **Updating the TV app:** install the new version the same way, over the old one.
+- **Not available on a NAS:** the Wi-Fi QR code, and changing the song folder in the settings. The folder
+  is set in `docker-compose.yml`.
 
 ### From source
 
@@ -269,7 +334,8 @@ The older `channelFilenameOrder` key still works.
 
 ## Admin controls and security
 
-There are no user accounts. A random 4-digit PIN is generated at every start. You can read it
+There are no user accounts. On a NAS you choose the 4-digit PIN yourself in `docker-compose.yml`, and
+nobody is signed in without it. On a computer, a random PIN is generated at every start. You can read it
 from the tray menu or the console. The join QR dialog can show it too, if you turn that on in the
 settings. The control center on the host computer is signed in automatically.
 
@@ -278,6 +344,15 @@ settings. The control center on the host computer is signed in automatically.
 > expose it to the internet.
 
 ## Troubleshooting
+
+**The app on the NAS stops right after starting.** The PIN in the YAML has to be exactly 4 digits, in
+quotes. The log of the container says so if that is the reason. Otherwise check that the user in the YAML
+may write to the data folder.
+
+**No songs on the NAS.** The user in the YAML needs read access to the song folder and to every file in it.
+
+**The TV app doesn't find the server.** TV and NAS have to be in the same network, not a guest network.
+The app only looks on port 3000. With another port, enter the address including the port.
 
 **Phones can't connect (Linux).** Open the port in the firewall. On your own hotspot, Fedora
 blocks it by default:

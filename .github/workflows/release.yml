@@ -147,8 +147,48 @@ jobs:
             docker push "$IMAGE:$tag"
           done
 
+  tv-app:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Build the app
+        working-directory: tv
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TV_KEYSTORE_BASE64 }}
+          KARAOKE_TV_KEYSTORE_PASSWORD: ${{ secrets.TV_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KARAOKE_TV_KEYSTORE="$RUNNER_TEMP/karaoke-tv.p12"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KARAOKE_TV_KEYSTORE"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo 'A release needs the signing key (secrets TV_KEYSTORE_BASE64 and TV_KEYSTORE_PASSWORD).' >&2
+            exit 1
+          fi
+          gradle --no-daemon assembleRelease
+          mkdir -p ../dist
+          # No version in the name, so the download link in the README always leads to the newest one.
+          cp app/build/outputs/apk/release/app-release*.apk ../dist/karaoke-tv.apk
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs ../dist/karaoke-tv.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-app
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
   release:
-    needs: [smoke, smoke-windows, container]
+    needs: [smoke, smoke-windows, container, tv-app]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -161,6 +201,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-app
           path: dist
       - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
         env:
