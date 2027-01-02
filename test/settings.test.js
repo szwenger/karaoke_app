@@ -39,6 +39,7 @@ const DEFAULT_STATE = {
   showSearchResultChannel: true,
   showSearchResultDuration: true,
   catalogueEnabled: false,
+  artistPhotosEnabled: true,
   searchFiltersEnabled: false,
   queueOrderMode: 'fifo',
   restrictPlaybackSlidersToAdmin: true,

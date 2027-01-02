@@ -64,7 +64,9 @@ turns ordinary songs into karaoke videos.
 
 - Fast search across your local library, including Latin-letter queries for Russian titles
 - A shared, live-updating queue with a now-playing bar
-- Lyrics, plus optional favorites, recommendations, party statistics and an A–Z artist catalogue
+- Lyrics, plus optional favorites, recommendations, party statistics and an A–Z artist catalogue.
+  On a wide screen the catalogue shows the artist's covers and photo. For the photo the server sends
+  the name of the opened artist to Wikimedia; you can turn that off in the settings
 - English, German and Russian interface, with light and dark themes
 - Installable as a web app, but works straight from the browser
 

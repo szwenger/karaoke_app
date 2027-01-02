@@ -76,11 +76,11 @@ test('every cover gets loaded, a few at a time, on-screen ones first, without la
 const TINY_JPEG_BASE64 =
   '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k=';
 
-async function startServer(songs) {
+async function startServer(songs, initialSettings, deps) {
   const queue = new Queue();
   const songIndex = new SongIndex(songs);
   const playback = new PlaybackController(null);
-  const settings = new Settings();
+  const settings = new Settings(initialSettings);
   const orchestrator = new PlaybackOrchestrator(null, queue, songIndex, settings);
   const statsLog = new StatsLog();
 
@@ -89,7 +89,7 @@ async function startServer(songs) {
   await fs.writeFile(jpgPath, Buffer.from(TINY_JPEG_BASE64, 'base64'));
   const ensureThumbnail = async () => jpgPath; // every song "extracts" instantly to the same fixture
 
-  const app = createApp(queue, songIndex, playback, new AdminAuth(), undefined, settings, orchestrator, ensureThumbnail, undefined, statsLog);
+  const app = createApp(queue, songIndex, playback, new AdminAuth(), undefined, settings, orchestrator, ensureThumbnail, deps, statsLog);
   const server = http.createServer(app);
   attachWebSocketServer(server, queue, songIndex, playback, settings, orchestrator);
   server.listen(0);
@@ -183,6 +183,54 @@ test('the PIN field has the focus right after opening it from the settings', asy
     assert.equal(focused, 'admin-pin-input');
     await page.keyboard.type('12');
     assert.equal(await page.inputValue('#admin-pin-input'), '12');
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('the catalogue shows covers and a photo next to the list on a wide screen, and nothing new on a phone', async (t) => {
+  let browser;
+  try {
+    browser = await require('playwright').chromium.launch();
+  } catch (err) {
+    t.skip(`could not launch headless Chromium (${err.message})`);
+    return;
+  }
+  const song = (id, album) => ({ id, title: `Title ${id}`, artist: 'ABBA', album, filePath: `/media/${id}.mp4`, hasThumbnail: true, thumbnailStreamIndex: 1, mtimeMs: 1 });
+  const songs = [song('a', 'Gold'), song('b', 'Gold'), song('c', 'Arrival'), { ...song('d'), thumbnailStreamIndex: null }];
+  const artistPhotos = {
+    find: async () => ({ file: 'x.jpg', author: 'Someone', license: 'CC BY 4.0', page: 'https://commons.wikimedia.org/' }),
+    filePath: () => path.join(__dirname, '..', 'public', 'icons', 'icon-192.png'),
+  };
+  const { server, tmpDir, baseUrl } = await startServer(songs, { catalogueEnabled: true }, { artistPhotos });
+  try {
+    for (const wide of [true, false]) {
+      const page = await browser.newPage({ viewport: { width: wide ? 1400 : 390, height: 844 } });
+      const requests = [];
+      page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+      await page.addInitScript(() => localStorage.setItem('karaoke.profileName', 'Test'));
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.click('#catalogue-toggle');
+      if (wide) await page.waitForSelector('.stage-floater img');
+      await page.click('.catalogue-artist-row');
+      await page.waitForSelector('#catalogue-song-list .song-item');
+      await page.waitForTimeout(600);
+      const slots = await page.$$eval('.stage-slot', (all) => all.map((s) => s.dataset.id));
+      if (wide) {
+        assert.deepEqual(slots, ['a', 'c'], 'one cover per album, no frames of a video');
+        assert.equal(await page.textContent('.stage-credit'), 'Someone, CC BY 4.0');
+        await page.hover('#catalogue-song-list [data-id="c"]');
+        assert.equal(await page.textContent('.stage-line'), 'Title c');
+        assert.equal(await page.getAttribute('.stage-slot.on', 'data-id'), 'c');
+      } else {
+        assert.deepEqual(slots, []);
+        assert.deepEqual(requests.filter((r) => /covers|photo/.test(r)), []);
+      }
+      await page.close();
+    }
   } finally {
     await browser.close();
     server.closeAllConnections();

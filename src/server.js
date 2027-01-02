@@ -19,6 +19,7 @@ const { loadScanCache, saveScanCache } = require('./scanCache');
 const scanStatus = require('./scanStatus');
 const { ensureThumbnailExtracted } = require('./thumbnails');
 const { StatsLog, loadStatsLog } = require('./statsLog');
+const { ArtistPhotos } = require('./artistPhoto');
 const { loadConfig, resolveChannelParserRules, CONFIG_PATH } = require('./config');
 const { UpdateChecker } = require('./updateCheck');
 const { requireHost, folderStatus, wifiProblem, saveWifi } = require('./hostSetup');
@@ -146,6 +147,7 @@ function enrichQueueSnapshot(snapshot, songIndex) {
 }
 
 const RECOMMENDATION_LIMIT = 5;
+const CATALOGUE_COVERS = 42;
 
 // 'YYYY-MM-DD' → timestamp of that day's local midnight, or null if it isn't
 // a real calendar date (the round-trip check rejects e.g. 2026-02-31).
@@ -305,6 +307,7 @@ function createApp(
     onWifiChange = async () => {},
     updates = { check: async () => null },
     runInstaller = platform.runInstaller,
+    artistPhotos = new ArtistPhotos(),
   } = youtubeDeps;
   // Not const: the host can pick another folder while the app runs (below).
   let { mediaDir = process.env.MEDIA_DIR } = youtubeDeps;
@@ -788,6 +791,38 @@ function createApp(
     const songs = songIndex.getArtistSongs(req.params.key);
     if (!songs) return res.status(404).json({ error: 'not found' });
     res.json(publicSongs(songs));
+  });
+
+  // For the desktop catalogue while no artist is open: covers of random
+  // artists. Only real covers, a frame of a karaoke video is mostly lyrics.
+  app.get('/api/catalogue/covers', (req, res) => {
+    const covers = [];
+    for (const { key } of pickRandomSongs(songIndex.getArtists().filter((a) => !a.special), Infinity)) {
+      const [song] = pickRandomSongs(songIndex.getArtistSongs(key).filter((s) => s.thumbnailStreamIndex != null), 1);
+      if (song) covers.push({ key, songId: song.id });
+      if (covers.length === CATALOGUE_COVERS) break;
+    }
+    res.json(covers);
+  });
+
+  // One photo, or two for a duo like "A, B" that has none of its own. Only
+  // artists from the library, so nobody can make the server look up anything else.
+  app.get('/api/artists/:key/photos', asyncRoute(async (req, res) => {
+    const artist = songIndex.getArtists().find((a) => a.key === req.params.key);
+    if (!artist) return res.status(404).json({ error: 'not found' });
+    if (artist.special || !settings.getState().artistPhotosEnabled) return res.json([]);
+    let photos = [await artistPhotos.find(artist.name)];
+    const names = artist.name.split(/\s*[,&]\s*/).filter(Boolean);
+    if (!photos[0] && names.length > 1) photos = await Promise.all(names.slice(0, 2).map((name) => artistPhotos.find(name)));
+    res.json(photos.filter(Boolean).map(({ file, ...credit }) => ({ url: `/api/artist-photos/${file}`, ...credit })));
+  }));
+
+  app.get('/api/artist-photos/:file', (req, res) => {
+    const filePath = artistPhotos.filePath(req.params.file);
+    if (!filePath) return res.status(404).end();
+    res.sendFile(filePath, { maxAge: '1d' }, (err) => {
+      if (err && !res.headersSent) res.status(404).end();
+    });
   });
 
   // Admin-only, unconditionally (not gated by a restrict* setting — this is

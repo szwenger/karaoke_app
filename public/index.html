@@ -402,6 +402,13 @@
         </label>
         <label class="switch-row">
           <div class="option-copy">
+            <span data-i18n="settings.artistPhotosEnabled">Artist photos in the catalogue</span>
+            <span class="option-hint" data-i18n="settings.artistPhotosEnabledHint">Only on a wide screen. Looks up the name of an opened artist at Wikimedia</span>
+          </div>
+          <input type="checkbox" id="artist-photos-enabled-checkbox" />
+        </label>
+        <label class="switch-row">
+          <div class="option-copy">
             <span data-i18n="settings.searchFiltersEnabled">Search filters</span>
             <span class="option-hint" data-i18n="settings.searchFiltersEnabledHint">Filter icon in search lets each guest hide channels or compilations on their own device</span>
           </div>
@@ -1163,6 +1170,7 @@
         </div>
       </div>
     </div>
+    <div id="catalogue-stage" class="catalogue-stage"></div>
   </div>
 
   <!-- Full-screen now-playing view (settings.nowPlayingFullscreenEnabled) —
@@ -1258,6 +1266,7 @@
 
   <script src="/vendor/sortable.min.js"></script>
   <script src="/i18n.js"></script>
+  <script src="/catalogueStage.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

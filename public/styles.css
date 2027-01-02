@@ -4380,3 +4380,271 @@ body.np-fs-open {
     white-space: nowrap;
   }
 }
+
+/* ---- Artist catalogue on a wide screen: the list moves to the left, covers
+   and artist photo fill the rest (public/catalogueStage.js). ---- */
+.catalogue-stage {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .catalogue:not([hidden]) {
+    display: grid;
+    grid-template-columns: clamp(24rem, 40vw, 38rem) minmax(0, 1fr);
+    padding: 0;
+  }
+
+  .catalogue-view {
+    grid-area: 1 / 1;
+    width: 100%;
+    min-height: 0;
+    max-width: none;
+    height: 100vh;
+    padding: 0.9rem 1.5rem 0 2rem;
+  }
+
+  .catalogue-stage {
+    --stage-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    display: block;
+    grid-area: 1 / 2;
+    position: relative;
+    height: 100vh;
+    overflow: hidden;
+  }
+}
+
+.stage-layer {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.35s var(--stage-ease), transform 0.45s var(--stage-ease);
+}
+
+@starting-style {
+  .stage-layer {
+    opacity: 0;
+  }
+}
+
+.stage-layer.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stage-drift {
+  -webkit-mask: linear-gradient(90deg, transparent, #000 12%);
+  mask: linear-gradient(90deg, transparent, #000 12%);
+}
+
+.stage-drift.leaving {
+  transform: scale(1.06);
+}
+
+.stage-artist {
+  inset: 1rem 1rem 1rem 0.25rem;
+  border-radius: 28px;
+  overflow: hidden;
+  background: #17131f;
+}
+
+.stage-artist.leaving {
+  transform: scale(0.97);
+}
+
+.stage-art {
+  position: absolute;
+  inset: 0;
+}
+
+.stage-floater,
+.stage-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.stage-floater {
+  will-change: transform;
+  animation: stage-rise var(--time) linear var(--delay) infinite;
+}
+
+@keyframes stage-rise {
+  from { transform: translateY(calc(100vh + 20px)) rotate(var(--from)); }
+  to { transform: translateY(-280px) rotate(var(--to)); }
+}
+
+.stage-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12%;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.55);
+  transition: transform 0.2s var(--stage-ease), opacity 0.2s ease;
+}
+
+.stage-card {
+  display: flex;
+  align-items: flex-end;
+  padding: 9%;
+  text-align: left;
+  color: #fff;
+  background: rgba(24, 18, 38, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  font-family: "Unbounded", sans-serif;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.stage-card span {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stage-photo {
+  position: absolute;
+  inset: -40px;
+  display: flex;
+  filter: blur(9px);
+  transition: opacity 0.6s ease;
+}
+
+.stage-photo.soft {
+  filter: blur(46px) saturate(1.2);
+}
+
+.stage-photo img {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+  object-position: 50% 25%;
+}
+
+.stage-photo img + img {
+  margin-left: -22%;
+  -webkit-mask: linear-gradient(90deg, transparent, #000 38%);
+  mask: linear-gradient(90deg, transparent, #000 38%);
+}
+
+.stage-photo.entering {
+  opacity: 0;
+}
+
+.stage-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(14, 11, 20, 0.34), rgba(14, 11, 20, 0.3) 55%, rgba(14, 11, 20, 0.84));
+}
+
+.stage-slot {
+  transition: transform 0.7s var(--stage-ease), opacity 0.35s var(--stage-ease);
+  transition-delay: var(--wait, 0ms);
+}
+
+.stage-slot.entering {
+  opacity: 0;
+}
+
+.stage-bob {
+  animation: stage-bob var(--time) ease-in-out var(--delay) infinite alternate;
+}
+
+@keyframes stage-bob {
+  from { transform: translate(-3px, -7px) rotate(-0.8deg); }
+  to { transform: translate(3px, 7px) rotate(0.8deg); }
+}
+
+.stage-art.has-on .stage-slot:not(.on) .stage-cover {
+  opacity: 0.45;
+}
+
+.stage-slot.on {
+  z-index: 1;
+}
+
+.stage-slot.on .stage-cover {
+  transform: scale(1.14);
+}
+
+.stage-name {
+  position: absolute;
+  left: 3rem;
+  right: 3rem;
+  bottom: 2.6rem;
+  color: #fff;
+  font: 700 clamp(1.7rem, 3.4vw, 4.2rem) / 1.08 "Unbounded", sans-serif;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.stage-line {
+  margin-top: 0.5rem;
+  font: 600 1.05rem / 1.5 "Manrope", sans-serif;
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-credit {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 0.9rem;
+  max-width: calc(100% - 2.5rem);
+  display: flex;
+  gap: 1rem;
+  font-size: 0.75rem;
+}
+
+.stage-credit a {
+  min-width: 0;
+  color: #e9e4f2;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stage-credit a:hover {
+    text-decoration: underline;
+  }
+
+  .stage-floater:hover {
+    z-index: 3 !important; /* over the inline depth */
+  }
+
+  .stage-floater:hover .stage-cover {
+    transform: scale(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-floater,
+  .stage-bob {
+    animation-play-state: paused;
+  }
+
+  .stage-slot,
+  .stage-layer {
+    transition-property: opacity;
+  }
+
+  .stage-layer.leaving {
+    transform: none;
+  }
+}

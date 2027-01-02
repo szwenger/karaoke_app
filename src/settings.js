@@ -208,6 +208,9 @@ const DEFAULTS = {
   // Artist catalogue (book button in the header → full-page A-Z artist index). New UI surface, so
   // admin opt-in and off by default, same shape as showPartyStats.
   catalogueEnabled: false,
+  // Artist photos behind the catalogue on a wide screen. The server sends the
+  // name of an opened artist to Wikimedia (src/artistPhoto.js).
+  artistPhotosEnabled: true,
   // Main-search channel/compilation filters — a filter icon next to the search
   // box lets each guest hide individual channels and/or compilations from
   // their own search results. This flag only gates whether the filter icon
@@ -294,6 +297,7 @@ const VALIDATORS = {
   showSearchResultChannel: (v) => typeof v === 'boolean',
   showSearchResultDuration: (v) => typeof v === 'boolean',
   catalogueEnabled: (v) => typeof v === 'boolean',
+  artistPhotosEnabled: (v) => typeof v === 'boolean',
   searchFiltersEnabled: (v) => typeof v === 'boolean',
   queueOrderMode: (v) => v === 'fifo' || v === 'round-robin',
   restrictPlaybackSlidersToAdmin: (v) => typeof v === 'boolean',
