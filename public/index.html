@@ -655,6 +655,21 @@
         </div>
       </div>
 
+      <!-- Only on a server without its own screen: the host computer has this in its tray menu. -->
+      <p id="rescan-eyebrow" class="settings-eyebrow admin-only" data-i18n="rescan.group" hidden>Library</p>
+      <div id="rescan-group" class="settings-group admin-only" hidden>
+        <div class="settings-row stats-manage-row">
+          <div class="option-copy">
+            <span data-i18n="rescan.title">Rescan library</span>
+            <span id="rescan-hint" class="option-hint"></span>
+            <span id="rescan-count" class="option-hint"></span>
+          </div>
+          <div class="settings-row-value-group">
+            <button type="button" id="rescan-button" class="settings-row-value accent"></button>
+          </div>
+        </div>
+      </div>
+
       <!-- Stats data management (see initStatsManagement() in app.js). Deliberately
            outside #stats-subcard: cleaning up or restoring history works with
            logging off too. Every delete goes through confirmDialog(). -->

@@ -2756,6 +2756,48 @@ test('POST /api/library/rescan: a pre-set cancel flag stops the scan and leaves 
   }
 });
 
+test('POST /api/library/rescan with background: answers at once, reports progress, can be cancelled', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'karaoke-rescan-background-'));
+  try {
+    for (const n of [1, 2, 3]) await fs.writeFile(path.join(dir, `Artist - Song ${n}.mp4`), '');
+    const songIndex = new SongIndex();
+    const adminAuth = new AdminAuth('1234');
+    const token = adminAuth.login('1234');
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const youtubeDeps = { mediaDir: dir, probe: async () => { await gate; return null; } };
+    const { server, baseUrl } = await startServer({ songIndex, adminAuth, youtubeDeps });
+    const status = async () => (await request(baseUrl, 'GET', '/api/library/rescan', undefined, { token })).json();
+    const until = async (check) => { for (;;) { const s = await status(); if (check(s)) return s; await new Promise((r) => setTimeout(r, 10)); } };
+    try {
+      for (const [method, url] of [['GET', '/api/library/rescan'], ['POST', '/api/library/rescan/cancel']]) {
+        assert.equal((await request(baseUrl, method, url)).status, 401);
+      }
+      assert.equal((await request(baseUrl, 'POST', '/api/library/rescan', { background: true }, { token })).status, 202);
+      await until((s) => s.running && s.total === 3);
+      await request(baseUrl, 'POST', '/api/library/rescan/cancel', {}, { token });
+      release();
+      const cancelled = await until((s) => !s.running);
+      assert.equal(cancelled.cancelled, true);
+      assert.equal(cancelled.songCount, 0);
+
+      await request(baseUrl, 'POST', '/api/library/rescan', { background: true }, { token });
+      const done = await until((s) => !s.running);
+      assert.deepEqual([done.cancelled, done.failed, done.done, done.songCount], [false, false, 3, 3]);
+
+      await fs.rm(dir, { recursive: true });
+      await request(baseUrl, 'POST', '/api/library/rescan', { background: true }, { token });
+      const failed = await until((s) => !s.running);
+      assert.deepEqual([failed.failed, failed.songCount], [true, 3]);
+    } finally {
+      closeServer(server);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(scanStatus.DEFAULT_CANCEL_PATH, { force: true });
+  }
+});
+
 test('buildSongIndex(): with MEDIA_DIR unset, writes a status entry explaining there is nothing to scan', async () => {
   const statusPath = path.join(os.tmpdir(), `karaoke-test-boot-status-${Date.now()}.json`);
   const previousMediaDir = process.env.MEDIA_DIR;

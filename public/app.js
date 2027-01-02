@@ -3437,6 +3437,56 @@
     }
   }
 
+  // ---- Rescan library (only with a TV app as the player) ----
+
+  let rescan = { running: false, songCount: 0 };
+  let rescanTimer = null;
+
+  function renderRescan() {
+    const number = (n) => n.toLocaleString(window.i18n.getLocale());
+    document.getElementById('rescan-hint').textContent = rescan.running
+      ? t('rescan.progress').replace('{done}', number(rescan.done)).replace('{total}', number(rescan.total))
+      : t('rescan.hint');
+    document.getElementById('rescan-count').textContent = rescan.running ? '' : t('rescan.count').replace('{count}', number(rescan.songCount));
+    document.getElementById('rescan-button').textContent = t(rescan.running ? 'admin.cancel' : 'rescan.start');
+  }
+
+  // Asks until the scan is over, also with the settings closed, then says how it ended.
+  async function followRescan() {
+    clearTimeout(rescanTimer);
+    const wasRunning = rescan.running;
+    try {
+      rescan = await api('GET', '/api/library/rescan');
+      renderRescan();
+      if (wasRunning && !rescan.running) {
+        showToast(rescan.failed ? t('rescan.failed')
+          : rescan.cancelled ? t('rescan.cancelled')
+            : t('rescan.done').replace('{count}', rescan.songCount.toLocaleString(window.i18n.getLocale())));
+      }
+    } catch (err) {
+      if (err.status === 401) rescan.running = false; // logged out meanwhile
+    }
+    clearTimeout(rescanTimer); // another call may have started one while this one waited
+    if (rescan.running) rescanTimer = setTimeout(followRescan, 1000);
+  }
+
+  function initRescan() {
+    renderRescan();
+    document.getElementById('rescan-button').addEventListener('click', async () => {
+      try {
+        if (rescan.running) {
+          await api('POST', '/api/library/rescan/cancel');
+        } else {
+          await api('POST', '/api/library/rescan', { background: true });
+          rescan = { ...rescan, running: true, done: 0, total: 0 };
+        }
+        followRescan();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
   function initStatsManagement() {
     document.getElementById('stats-export').addEventListener('click', async () => {
       try {
@@ -4058,6 +4108,8 @@
       const pinHelper = document.querySelector('#admin-modal .modal-subtitle');
       pinHelper.dataset.i18n = tv ? 'admin.pinHelperTextTv' : 'admin.pinHelperText';
       pinHelper.textContent = t(pinHelper.dataset.i18n);
+      for (const id of ['rescan-eyebrow', 'rescan-group']) document.getElementById(id).hidden = !tv;
+      if (tv && state.isAdmin) followRescan();
     }).catch(() => {});
     updateCurrentModeLabel();
     // Preset names need state.modes loaded — cheap/memoized, and only
@@ -4919,6 +4971,7 @@
       updateCurrentModeLabel();
       renderHostSetup();
       renderUpdateBanner();
+      renderRescan();
     });
   }
 
@@ -5063,6 +5116,7 @@
     initAccountModal();
     initAdmin();
     initAdminSettings();
+    initRescan();
     initStatsManagement();
     initModesModal();
     initStatsModal();
