@@ -22,6 +22,15 @@ function generatePin() {
 // Tokens are in-memory only, same as the PIN itself — a server restart
 // regenerates both and invalidates every previously-issued token, which is
 // fine (there are no persistent accounts).
+// Undefined without the setting. An empty PIN or one that can't be typed in the app stops the server, instead
+// of leaving it with one nobody knows.
+function readFixedPin(env = process.env) {
+  const pin = env.KARAOKE_ADMIN_PIN;
+  if (pin === undefined) return undefined;
+  if (!/^\d{4}$/.test(pin)) throw new Error('KARAOKE_ADMIN_PIN must be exactly 4 digits.');
+  return pin;
+}
+
 class AdminAuth {
   #pin;
   #tokens = new Set();
@@ -84,4 +93,4 @@ class AdminAuth {
   }
 }
 
-module.exports = { AdminAuth, generatePin, isSameOrigin };
+module.exports = { AdminAuth, readFixedPin, generatePin, isSameOrigin };

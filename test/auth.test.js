@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { AdminAuth, generatePin } = require('../src/auth');
+const { AdminAuth, readFixedPin, generatePin } = require('../src/auth');
 
 test('generatePin always produces a zero-padded 4-digit string', () => {
   for (let i = 0; i < 200; i++) {
@@ -95,4 +95,12 @@ test('middleware() bypasses the token check for loopback requests only when trus
   assert.equal(run(trustingMiddleware, '127.0.0.1', { origin: 'http://localhost:3000' }), true);
   assert.equal(run(trustingMiddleware, '127.0.0.1', { origin: 'http://evil.example' }), false);
   assert.equal(run(trustingMiddleware, '127.0.0.1', { host: 'evil.example', origin: 'http://evil.example' }), false);
+});
+
+test('readFixedPin takes exactly 4 digits and refuses anything else', () => {
+  assert.equal(readFixedPin({}), undefined);
+  assert.equal(readFixedPin({ KARAOKE_ADMIN_PIN: '0042' }), '0042');
+  for (const pin of ['', '42', '12345', 'abcd', '12 4']) {
+    assert.throws(() => readFixedPin({ KARAOKE_ADMIN_PIN: pin }), /exactly 4 digits/);
+  }
 });

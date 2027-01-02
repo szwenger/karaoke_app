@@ -1,0 +1,11 @@
+*
+!LICENSE
+!config.example.json
+!package.json
+!package-lock.json
+!scripts/copy-vendor.js
+!src
+!platform
+!public
+!assets
+public/vendor

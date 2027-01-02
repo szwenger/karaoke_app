@@ -12,7 +12,7 @@ const { spawnMpv } = require('./mpvProcess');
 const { scanMediaFolder, SongIndex, buildSongRecord, ffprobe, mapWithConcurrency, DEFAULT_PROBE_CONCURRENCY } = require('./songIndex');
 const { PlaybackController } = require('./playback');
 const { PlaybackOrchestrator } = require('./playbackOrchestrator');
-const { AdminAuth, isSameOrigin } = require('./auth');
+const { readFixedPin, AdminAuth, isSameOrigin } = require('./auth');
 const { buildHostInfo } = require('./hostInfo');
 const { Settings } = require('./settings');
 const { loadScanCache, saveScanCache } = require('./scanCache');
@@ -1770,6 +1770,7 @@ function installCrashSafetyNet() {
 }
 
 async function main() {
+  const fixedPin = readFixedPin(); // before the net below, so a wrong one stops the start
   installCrashSafetyNet();
   const queue = new Queue();
   const songIndex = await buildSongIndex();
@@ -1793,7 +1794,9 @@ async function main() {
   // as admin with no PIN step — see src/auth.js.
   // Only main() (a real boot) opts into this; every test constructs its own
   // AdminAuth directly and gets the plain-token-only default.
-  const adminAuth = new AdminAuth(undefined, { trustLoopback: true });
+  // A server without a screen gets its PIN from KARAOKE_ADMIN_PIN. Then nobody is admin without
+  // it: requests passed on by a proxy on the same machine would look like the host's own.
+  const adminAuth = new AdminAuth(fixedPin, { trustLoopback: !fixedPin });
   // Loaded before Settings so config.local.json's optional `defaultSettings`
   // object (same file as wifiSsid/wifiPassword — see src/config.js) can seed
   // the flags below with different boot-time defaults; an admin can still

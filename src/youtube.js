@@ -34,13 +34,13 @@ function getDownloadsDir(mediaDir) {
 async function resolveDownloadsRoot(mediaDir) {
   if (mediaDir) {
     try {
-      await fs.access(mediaDir);
+      await fs.access(mediaDir, fs.constants.W_OK);
       return mediaDir;
     } catch {
       // Worth a warning, not silence: a download landing in the app's own
       // folder instead of the real library (with no explanation) looked
       // exactly like a bug the one time this was actually hit for real.
-      log.warn(`MEDIA_DIR (${mediaDir}) isn't reachable — this download will land in the app's fallback folder instead of your library.`);
+      log.warn(`MEDIA_DIR (${mediaDir}) isn't reachable or is read-only — this download will land in the app's fallback folder instead of your library.`);
     }
   }
   return APP_LOCAL_MEDIA_ROOT;
