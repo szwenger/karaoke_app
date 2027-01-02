@@ -17,6 +17,10 @@ The queue is kept in `data/queue.json` (`src/queuePersistence.js`), so it is sti
 - Two TVs: the one opened last plays. One that only reconnects by itself doesn't take over.
 - Anyone on the home network can connect as a TV, as with everything a guest can reach.
 
+## Building the app
+
+`gradle assembleDebug` in `tv/` (Gradle 8.9, Java 17, Android SDK). The release workflow builds `karaoke-tv.apk` and signs it with the key in the secrets `TV_KEYSTORE_BASE64` and `TV_KEYSTORE_PASSWORD`. Android only installs an update that is signed with the same key, so the key must never be replaced. A tag without the key fails; a run by hand builds an unsigned app.
+
 ## On a NAS
 
 `Dockerfile` builds the server with Node, ffmpeg and yt-dlp, without mpv. `docker-compose.yml` is the install file. `scripts/packaging/test-container.sh <image>` checks an image, and the release workflow runs it.

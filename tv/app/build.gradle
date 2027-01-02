@@ -14,6 +14,19 @@ android {
         versionCode major * 10000 + minor * 100 + patch
         versionName appVersion
     }
+    // The release workflow sets these. Without them the release build is unsigned and can't be installed.
+    def keystore = System.getenv('KARAOKE_TV_KEYSTORE')
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv('KARAOKE_TV_KEYSTORE_PASSWORD')
+                keyAlias 'karaoke'
+                keyPassword System.getenv('KARAOKE_TV_KEYSTORE_PASSWORD')
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.release
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     lint { checkReleaseBuilds false }
     sourceSets.main.assets.srcDirs += '../../assets/fonts' // the built-in screens use the same fonts

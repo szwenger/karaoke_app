@@ -9,6 +9,7 @@ services:
     restart: unless-stopped
     environment:
       KARAOKE_ADMIN_PIN: "" # 4 digits, for the admin settings on a phone
+      TZ: Europe/Berlin # your time zone, for the hours and days in the stats
     volumes:
       - /mnt/POOL/SONGS:/songs:ro
       - /mnt/POOL/KARAOKE-DATA:/data
