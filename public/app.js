@@ -950,16 +950,12 @@
   // just normal flow and the *page* scrolls instead, so a container-scroll
   // listener alone never fires on mobile. Bounding-rect distance from the
   // viewport works the same way regardless of which element actually owns
-  // the scrollbar, so one check covers both layouts — hence listening on
-  // both the container and the window. offsetParent check skips the
+  // the scrollbar, so one check covers both layouts. Scroll events don't
+  // bubble, hence one capturing listener on the window: it hears whichever
+  // element scrolls (naming the element broke when the layout changed). offsetParent check skips the
   // (irrelevant, display:none) hidden tab on mobile, so scrolling the Queue
   // tab can't silently drain the other tab's pending batch.
-  // scrollContainerId is the element that actually scrolls on desktop
-  // (overflow-y: auto in styles.css); listId is the <ul> whose last row's
-  // position is checked — the same element for #search-results, but
-  // #search-browse-list's scrolling ancestor is its #search-browse wrapper
-  // (it also holds the sort <select>), so the two differ there.
-  function attachInfiniteScroll(scrollContainerId, listId, hasPending, appendBatch) {
+  function attachInfiniteScroll(listId, hasPending, appendBatch) {
     function maybeLoadMore() {
       if (!hasPending()) return;
       const list = document.getElementById(listId);
@@ -967,8 +963,7 @@
       if (!lastRow || list.offsetParent === null) return;
       if (lastRow.getBoundingClientRect().bottom <= window.innerHeight + 200) appendBatch();
     }
-    document.getElementById(scrollContainerId).addEventListener('scroll', maybeLoadMore, { passive: true });
-    window.addEventListener('scroll', maybeLoadMore, { passive: true });
+    window.addEventListener('scroll', maybeLoadMore, { passive: true, capture: true });
   }
 
   function renderSearchResults(rawSongs) {
@@ -1184,7 +1179,7 @@
     document.getElementById('search-browse-sort').addEventListener('change', (e) => {
       loadLibraryBrowse(e.target.value);
     });
-    attachInfiniteScroll('search-browse', 'search-browse-list', () => state.browseResultsPending.length > 0, appendBrowseResultsBatch);
+    attachInfiniteScroll('search-browse-list', () => state.browseResultsPending.length > 0, appendBrowseResultsBatch);
   }
 
   function initSearch() {
@@ -1243,7 +1238,7 @@
     attachLongPressFavorite('search-results');
     attachLongPressFavorite('search-recommendations');
 
-    attachInfiniteScroll('search-results', 'search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
+    attachInfiniteScroll('search-results', () => state.searchResultsPending.length > 0, appendSearchResultsBatch);
   }
 
   // Shared by local search tap-to-add and the YouTube modal's "use existing"
